@@ -122,15 +122,38 @@ class Agent:
         await asyncio.gather(*tasks)
 
 
+_mutex = None
+
+
+def single_instance(name: str) -> bool:
+    """One agent per device per Windows session (the watchdog task starts it every few minutes)."""
+    global _mutex
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    k32.CreateMutexW.restype = ctypes.c_void_p
+    _mutex = k32.CreateMutexW(None, False, f"Local\\FSOIAgent-{name}")
+    return k32.GetLastError() != 183                 # ERROR_ALREADY_EXISTS
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m fsoi.agent", description="First Step of Income device agent")
     ap.add_argument("--config", type=Path, help="agent.toml (default %%LOCALAPPDATA%%\\FirstStepOfIncome\\agent.toml)")
     ap.add_argument("--once", action="store_true", help="take one snapshot, print it, exit")
+    ap.add_argument("--log-file", action="store_true", help="log to <home>/agent.log (for background tasks)")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
-                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cfg = config_mod.load(args.config)
+    handlers: list[logging.Handler] = []
+    if args.log_file or sys.stderr is None:          # pythonw has no console
+        from logging.handlers import RotatingFileHandler
+        cfg.home.mkdir(parents=True, exist_ok=True)
+        handlers.append(RotatingFileHandler(cfg.home / "agent.log", maxBytes=2_000_000, backupCount=3, encoding="utf-8"))
+    else:
+        handlers.append(logging.StreamHandler())
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, handlers=handlers,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     agent = Agent(cfg)
     if args.once:
         async def once():
@@ -139,6 +162,9 @@ def main(argv: list[str] | None = None) -> int:
                 await agent.cdp.close()
             return st
         print(json.dumps(asyncio.run(once()), indent=1))
+        return 0
+    if not single_instance(cfg.device_id):
+        log.info("agent %s already running", cfg.device_id)
         return 0
     try:
         asyncio.run(agent.run())

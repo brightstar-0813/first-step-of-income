@@ -89,6 +89,24 @@ py -3.12 -m fsoi.agent           # run (state also in %LOCALAPPDATA%\FirstStepOf
 Chrome must already run with remote debugging on. Each new CDP connection triggers
 "Allow remote debugging?", which the `BidBotAllowRemoteDebugging` task clicks.
 
+## VPS runtime (phase 2) — no RDP session needed
+
+Run once, from an elevated PowerShell, as the desktop user:
+
+```powershell
+vps\install-runtime.ps1     # power/screen-saver off, keeper + Chrome + agent tasks
+vps\set-autologon.ps1       # YOU run this: prompts for the Windows password, stores it as an LSA secret
+```
+
+| Task | Trigger | Does |
+|------|---------|------|
+| `BidBotSessionWatch` (apply-control) | logon + every 5 min | RDP disconnect → `tscon` to console, so Chrome keeps drawing |
+| `FSOI-Chrome` | logon | Chrome not running → starts it with `--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows` and opens the bot window; a running Chrome is never restarted |
+| `FSOI-Agent` | logon + every 5 min | the agent (single instance; log `%LOCALAPPDATA%\FirstStepOfIncome\agent.log`) |
+
+After a reboot: auto-logon → console session → the tasks above. The anti-throttle flags only apply
+to a Chrome started by `start-chrome.ps1`; `runtime.log` says when a running Chrome lacks them.
+
 ## Rules enforced in code
 
 These are the apply-control hard rules:
@@ -105,7 +123,6 @@ These are the apply-control hard rules:
 
 | # | Phase |
 |---|-------|
-| 2 | VPS runtime: auto-logon, console-session keeper (no RDP needed), Chrome anti-throttle flags, boot start and watchdog |
 | 3 | Orchestrator v1: queue gate, Start / Pause, hand-off detection, Mark applied after confirm-check |
 | 4 | Hub: tasks, approvals, `Q<n>`, Mission Control views |
 | 5 | Site playbooks + LLM gateway (provider = the user's selected AI engine) |
