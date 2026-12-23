@@ -184,3 +184,7 @@ See `linux/README.md` (Xvfb + Chrome + agent as systemd user units).
 - Phase 2 acceptance: one hour of generation with RDP disconnected.
 - Tailscale between the PC and the VPS (needs your login).
 - `drive` mode is off by default (`observe`); switch per person on the hub once you trust it.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

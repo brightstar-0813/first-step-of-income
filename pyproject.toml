@@ -3,6 +3,7 @@ name = "first-step-of-income"
 version = "0.2.0"
 description = "First Step of Income — control hub + device agents for BrightStar Bid Bot and capture bots"
 requires-python = ">=3.11"
+license = { text = "MIT" }
 dependencies = ["websockets>=12", "httpx>=0.27"]
 
 [project.optional-dependencies]
