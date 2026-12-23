@@ -2,7 +2,7 @@
   Turn Windows auto-logon on (or off) for this VPS, so that after a reboot the desktop session —
   and with it Chrome, the bot and the agent — comes back without anyone opening RDP.
 
-  YOU run this yourself in an elevated PowerShell; it asks for the password in a Windows prompt.
+  YOU run this yourself in an elevated PowerShell; it asks for the password in the console (hidden input) and checks it before storing it.
   The password is stored the way Sysinternals Autologon does it: as the LSA secret
   "DefaultPassword" (encrypted, readable only by SYSTEM) — never in the registry in plain text,
   never in a file, never printed. Claude / scripts never see it.
@@ -66,8 +66,23 @@ if ($Disable) {
     return
 }
 
-$cred = Get-Credential -UserName "$Domain\$UserName" -Message 'Windows password for auto-logon (stored as an LSA secret)'
-if (-not $cred) { 'Cancelled.'; return }
+# Console prompt (hidden input). Get-Credential's dialog does not show in some terminals and then
+# returns nothing at once.
+"Auto-logon for $Domain\$UserName"
+$pw = Read-Host -AsSecureString 'Windows password (hidden; Enter on empty = cancel)'
+if (-not $pw -or $pw.Length -eq 0) { 'Cancelled.'; return }
+$cred = New-Object System.Management.Automation.PSCredential("$Domain\$UserName", $pw)
+
+# Check the password before storing it, so a typo can't leave a broken auto-logon.
+Add-Type -AssemblyName System.DirectoryServices.AccountManagement
+$ctxType = [System.DirectoryServices.AccountManagement.ContextType]::Machine
+if ($Domain -ne $env:COMPUTERNAME) { $ctxType = [System.DirectoryServices.AccountManagement.ContextType]::Domain }
+$ctx = New-Object System.DirectoryServices.AccountManagement.PrincipalContext($ctxType, $Domain)
+try {
+    $ok = $ctx.ValidateCredentials($UserName, $cred.GetNetworkCredential().Password)
+} finally { $ctx.Dispose() }
+if (-not $ok) { 'Wrong password - nothing changed. Run again.'; return }
+
 $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($cred.Password)
 try {
     [FsoiLsa]::Store('DefaultPassword', $bstr, $cred.Password.Length)
