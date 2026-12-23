@@ -7,6 +7,8 @@ from pathlib import Path
 
 
 def default_user_data_dir() -> Path:
+    if os.name != "nt":
+        return Path.home() / ".config" / "google-chrome"
     return Path(os.environ.get("LOCALAPPDATA", "")) / "Google" / "Chrome" / "User Data"
 
 

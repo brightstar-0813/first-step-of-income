@@ -27,33 +27,51 @@ Each feature can be used on its own or combined.
 | Mode | What runs |
 |------|-----------|
 | Bid-bot only | The extension, as today. The agent is optional. |
-| Capture only | Capture bots, started and watched by the agent. *(phase 7)* |
-| Remote view | The hub shows the bot state of every device. **(phase 1, available now)** |
-| Remote control | Start, Pause and approvals from the hub, through the bot's own controls. *(phase 3+)* |
-| Integrated auto | Capture → queue → generate → apply, run by the Python orchestrator; CAPTCHAs go to the hub screen. *(phase 3–6)* |
+| Capture only | Capture bots (`[[capture]]` in agent.toml), listed and started from the hub's Captures tab. |
+| Remote view | The hub shows the bot state of every device (orchestrator `off` / `observe`). |
+| Remote control | Start / Pause / Stop, Batch mode, Allow auto submit, Mark applied — from the hub, through the bot's own controls. |
+| Integrated auto | Orchestrator `drive`: a paused row is filled and advanced by the Python playbook; anything unclear → `Q<n>`, CAPTCHA → hub screen. |
 | Claude Code mode | apply-control skills, as today. The operator lock stops two controllers acting on one person. |
 
-## Status: phases 0–1
+## What is built
 
-- `fsoi/protocol`: JSON messages (`hello`, `state`, `command`, `result`, `event`).
-- `fsoi/agent`:
-  - attaches to the running Chrome through `DevToolsActivePort`, using one persistent CDP connection;
-  - finds the bot windows and reads state **read-only** with the apply-control scripts (`scripts/cdp/bot-state.js`);
-  - reads only people listed in `enabled_persons`;
-  - holds the operator locks;
-  - runs guards: read-only script check, LinkedIn block, person allowlist.
-- `fsoi/hub`:
-  - device registry (tokens stored as SHA-256 hashes), agent WebSocket, REST, live Devices page;
-  - only read-only commands (`refresh`, `ping`) for now.
+- `fsoi/protocol`: JSON messages `hello`, `state`, `command`, `result`, `event`, `task`, `frame`;
+  read actions vs control actions.
+- `fsoi/agent` (device side):
+  - `chrome` / `cdp` / `extension`: one persistent CDP connection; the unpacked bot is re-loaded if Chrome dropped it
+    (never reloaded while loaded, never uninstalled).
+  - `botreader`: read-only bot state per enabled person.
+  - `actuator`: acts only like a user — CDP mouse / key / insertText events at positions found by read-only
+    locate scripts (`fsoi/agent/js/*.js`, guard-checked); never LinkedIn.
+  - `botcontrol`: Start (only on the user's go), Pause, Stop, Batch mode and Allow auto submit (only from the user),
+    Mark applied (only after confirm-check; one click, then verify).
+  - `orchestrator` (per person `off` / `observe` / `drive`): paused row → hand-off task (`observe`) or the
+    playbook (`drive`): panel Autofill → Custom Q&A → remaining fields → Next → Submit only if Allow auto submit is
+    on → confirm-check → Mark applied → close the tab → resume the batch.
+  - `answers`: facts file + standard answers; EEO / authorization / sponsorship / years only from facts, else `Q<n>`;
+    never a Decline-type option.
+  - `tasks`: `Q<n>` questions / CAPTCHA / hand-offs and `M<n>` mail cards (`tasks.json`).
+  - `screencast`: CAPTCHA virtual screen — streams only the tab of an open CAPTCHA / hand-off task; your clicks and
+    keys are relayed as input events. Stops when the task is answered or after 15 min.
+  - `capture`: runs capture projects (`node src\capture.js`), one at a time per project, output masked.
+  - `mail`: reads the Outlook tab, turns unread positive job mail into `M<n>` cards. It never sends anything.
+- `fsoi/llm`: LLM gateway; provider from your choice: `follow-bot` (the bot's AI engine), `openai`, `anthropic`,
+  `codex` (CLI) or `none`. Used only for open text questions, grounded on the profile summary. Keys from env only.
+- `fsoi/hub` (local PC): device registry (token hashes), agent WebSocket, REST, tasks table, UI tabs
+  Devices & bots · Tasks · CAPTCHA screen · Captures · Mail · Events. Control actions need the UI's
+  `X-FSOI-Intent: user` header (no cross-site posts).
 
 ## Setup
 
 Requirements: Python 3.11+ on both machines.
 
 ```powershell
-py -3.12 -m pip install -e ".[hub,dev]"     # hub machine
-py -3.12 -m pip install -e .                # VPS (agent only)
+hub\install-hub.ps1 [-BindHost <PC tailscale IP>]          # local PC: requirements + logon task FSOI-Hub
+vps\install-agent.ps1 -DeviceId vps-1 -HubUrl ws://<PC tailscale IP>:8790/ws/agent -Persons person-a
+                                                          # VPS: requirements + agent.toml template + runtime tasks
 ```
+
+Or by hand: `py -3.12 -m pip install -r requirements.txt`.
 
 ### Hub (local PC)
 
@@ -76,7 +94,43 @@ device_id = "vps-1"
 hub_url = "ws://<PC tailscale IP>:8790/ws/agent"   # empty = standalone
 token = "<token from add-device>"                  # or env FSOI_DEVICE_TOKEN
 enabled_persons = ["person-a"]             # bot profile ids this device may touch
-poll_seconds = 30
+poll_seconds = 15
+orchestrator_default = "observe"           # off | observe | drive (change per person on the hub)
+
+[llm]
+provider = "follow-bot"                    # follow-bot | openai | anthropic | codex | none
+# openai_model = "gpt-5.1"   anthropic_model = "claude-sonnet-5-5"   codex_cmd = "codex"
+
+[[capture]]
+name = "ai"
+dir = 'C:\brightstar-ai-job-capture'      # cmd = ["node", "src\\capture.js"], csv = 'download\jobs_latest.csv'
+```
+
+API keys: env `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` only.
+
+#### Person facts (local only, never committed)
+
+`%LOCALAPPDATA%\FirstStepOfIncome\people\<person>.toml` — what the playbook may answer without asking:
+
+```toml
+work_authorized = "Yes"
+sponsorship = "No"
+sms_consent = "No"
+gender = ""        # EEO values: the person's real value; empty = ask (Q<n>)
+race = ""
+hispanic = ""
+veteran = ""
+disability = ""
+clearance = ""
+how_heard = "Job board"
+summary = "One paragraph about the person's real experience (for open questions)."
+
+[years]
+python = 8
+
+[[qa]]
+q = "notice period"
+a = "Immediately"
 ```
 
 Then run:
@@ -111,22 +165,22 @@ to a Chrome started by `start-chrome.ps1`; `runtime.log` says when a running Chr
 
 These are the apply-control hard rules:
 
-- Act only for enabled people.
-- Bot page and service-worker evaluation is read-only: no `chrome.storage` writes, no clicks, no value writes, no `fetch`, never touch passwords.
-- Never LinkedIn.
-- Submit and Batch mode only from the profile file *(phase 3)*.
-- Mark applied only after a confirmation page *(phase 3)*.
-- Never invent EEO, authorization or salary answers → `Q<n>` *(phase 5)*.
-- CAPTCHA is solved by a human on the hub screen, never bypassed *(phase 6)*.
+- Act only for enabled people (`enabled_persons`).
+- Bot page and service-worker evaluation is read-only: no `chrome.storage` writes, no clicks, no value writes,
+  no `fetch`, never touch passwords. Acting = input events at located positions only.
+- Never LinkedIn (targets, rows, Mark applied).
+- Start only on the user's go; Submit and Batch mode only from the user.
+- Mark applied only after a confirmation page.
+- Never invent EEO, authorization, sponsorship, years or salary beyond the standard rule → `Q<n>`; never "Decline".
+- CAPTCHA is solved by a human on the hub screen, never bypassed; the screen streams only that tab.
+- Mail: read-only scan; replies only through the mail-check flow.
 
-## Roadmap
+## Linux VPS
 
-| # | Phase |
-|---|-------|
-| 3 | Orchestrator v1: queue gate, Start / Pause, hand-off detection, Mark applied after confirm-check |
-| 4 | Hub: tasks, approvals, `Q<n>`, Mission Control views |
-| 5 | Site playbooks + LLM gateway (provider = the user's selected AI engine) |
-| 6 | CAPTCHA virtual screen (tab-only CDP screencast + input relay) |
-| 7 | Capture-bot management |
-| 8 | Mail lane; optional LLM browser-agent fallback |
-| 9 | Multi-device, installers, Linux VPS |
+See `linux/README.md` (Xvfb + Chrome + agent as systemd user units).
+
+## Open
+
+- Phase 2 acceptance: one hour of generation with RDP disconnected.
+- Tailscale between the PC and the VPS (needs your login).
+- `drive` mode is off by default (`observe`); switch per person on the hub once you trust it.

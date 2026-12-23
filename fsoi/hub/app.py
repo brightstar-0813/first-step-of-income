@@ -28,6 +28,7 @@ class Hub:
         self.agents: dict[str, WebSocket] = {}
         self.ui: set[WebSocket] = set()
         self.pending: dict[str, asyncio.Future] = {}
+        self.frames: dict[str, dict] = {}         # device -> last CAPTCHA screen frame (memory only)
 
     def is_admin(self, host: str | None, key: str | None) -> bool:
         if host in LOOPBACK:
@@ -89,14 +90,40 @@ def create_app(db: HubDB, admin_key: str = "") -> FastAPI:
         require_admin(request)
         return hub.db.events(min(limit, 500))
 
+    @app.get("/api/tasks")
+    def tasks(request: Request, status: str | None = None, limit: int = 200):
+        require_admin(request)
+        return hub.db.tasks(status, min(limit, 500))
+
+    @app.post("/api/devices/{device_id}/tasks/{task_id}/answer")
+    async def answer(device_id: str, task_id: str, request: Request):
+        require_admin(request)
+        require_user_intent(request)
+        body = await request.json()
+        return await hub.command(device_id, "task.answer", {"task_id": task_id, "answer": str(body.get("answer", ""))[:2000]})
+
+    @app.get("/api/devices/{device_id}/frame")
+    def frame(device_id: str, request: Request):
+        require_admin(request)
+        return hub.frames.get(device_id) or {}
+
+    def require_user_intent(request: Request) -> None:
+        # Control actions come only from the user's click in the hub UI (custom header = no cross-site form posts).
+        if request.headers.get("x-fsoi-intent") != "user":
+            raise HTTPException(403, "control actions need the hub UI (X-FSOI-Intent: user)")
+
     @app.post("/api/devices/{device_id}/command")
     async def command(device_id: str, request: Request):
         require_admin(request)
         body = await request.json()
         action = str(body.get("action", ""))
-        if action not in P.READ_ACTIONS:
-            raise HTTPException(400, f"action {action!r} not available yet")
-        return await hub.command(device_id, action, body.get("args"))
+        if action not in P.ALL_ACTIONS:
+            raise HTTPException(400, f"unknown action {action!r}")
+        if action in P.CONTROL_ACTIONS:
+            require_user_intent(request)
+            hub.db.add_event(device_id, "command", f"user: {action} {json_brief(body.get('args'))}")
+        timeout = 180 if action in ("mail.scan", "bot.mark_applied") else 60
+        return await hub.command(device_id, action, body.get("args"), timeout=timeout)
 
     @app.websocket("/ws/agent")
     async def ws_agent(ws: WebSocket):
@@ -128,9 +155,18 @@ def create_app(db: HubDB, admin_key: str = "") -> FastAPI:
                     fut = hub.pending.get(msg["command_id"])
                     if fut and not fut.done():
                         fut.set_result(msg)
+                elif msg["type"] == P.TASK:
+                    task = msg["task"]
+                    if isinstance(task, dict) and task.get("id"):
+                        hub.db.save_task(device_id, task)
+                        await hub.broadcast({"type": "task", "id": device_id, "task": task})
+                elif msg["type"] == P.FRAME:
+                    f = {"target": msg["target"], "data": msg["data"], "w": msg.get("w"), "h": msg.get("h"), "ts": P.now()}
+                    hub.frames[device_id] = f
+                    await hub.broadcast({"type": "frame", "id": device_id, **f})
                 elif msg["type"] == P.EVENT:
                     hub.db.add_event(device_id, str(msg["kind"]), str(msg["text"]), str(msg.get("level", "info")))
-                    await hub.broadcast({"type": "event", "id": device_id, "kind": msg["kind"], "text": msg["text"]})
+                    await hub.broadcast({"type": "event", "id": device_id, "kind": msg["kind"], "text": msg["text"], "level": msg.get("level", "info")})
         except (WebSocketDisconnect, asyncio.TimeoutError, P.ProtocolError):
             pass
         finally:
@@ -156,6 +192,11 @@ def create_app(db: HubDB, admin_key: str = "") -> FastAPI:
             hub.ui.discard(ws)
 
     return app
+
+
+def json_brief(args) -> str:
+    import json
+    return json.dumps(args or {}, separators=(",", ":"))[:200]
 
 
 def new_admin_key() -> str:

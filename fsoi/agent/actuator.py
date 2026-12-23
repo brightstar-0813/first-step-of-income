@@ -1,0 +1,135 @@
+"""Acting on a page like the user: real mouse / keyboard input through CDP ``Input.*``.
+
+No DOM writes and no synthetic ``element.click()``: every action is a trusted input event at the
+element's on-screen position, found by the read-only ``js/locate.js`` / ``js/form-fields.js``.
+"""
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+from .cdp import CDPClient, CDPError
+from .guards import GuardViolation, assert_not_linkedin, assert_read_only_script
+
+JS_DIR = Path(__file__).parent / "js"
+_cache: dict[str, str] = {}
+
+KEYS = {
+    "Enter": (13, "\r"), "Tab": (9, ""), "Escape": (27, ""), "Backspace": (8, ""), "Delete": (46, ""),
+    "ArrowDown": (40, ""), "ArrowUp": (38, ""), "ArrowLeft": (37, ""), "ArrowRight": (39, ""),
+    "Home": (36, ""), "End": (35, ""), "PageDown": (34, ""), "PageUp": (33, ""), "Space": (32, " "),
+}
+
+
+def agent_script(name: str) -> str:
+    """Agent-owned read-only page script (``fsoi/agent/js/<name>.js``), guard-checked once."""
+    if name not in _cache:
+        src = (JS_DIR / f"{name}.js").read_text(encoding="utf-8")
+        assert_read_only_script(src, name)
+        _cache[name] = src
+    return _cache[name]
+
+
+class Page:
+    """One attached page target. ``async with Page(cdp, target_id) as p: ...``"""
+
+    def __init__(self, cdp: CDPClient, target_id: str, *, scripts=None, check_url: bool = True):
+        self.cdp, self.target_id, self.scripts, self.check_url = cdp, target_id, scripts, check_url
+        self.sid: str | None = None
+
+    async def __aenter__(self) -> "Page":
+        self.sid = await self.cdp.attach(self.target_id)
+        if self.check_url:
+            assert_not_linkedin(await self.url())
+        return self
+
+    async def __aexit__(self, *exc) -> None:
+        if self.sid:
+            await self.cdp.detach(self.sid)
+            self.sid = None
+
+    async def url(self) -> str:
+        return await self.cdp.evaluate(self.sid, "location.href") or ""
+
+    async def run(self, name: str, *args: Any, timeout: float | None = 30) -> Any:
+        """Agent script by name, else an apply-control script (``scripts`` library)."""
+        src = agent_script(name) if (JS_DIR / f"{name}.js").exists() else self.scripts.get(name)
+        return await self.cdp.call_function(self.sid, src, *args, timeout=timeout)
+
+    # --- input ---------------------------------------------------------------
+    async def front(self) -> None:
+        try:
+            await self.cdp.send("Page.bringToFront", session_id=self.sid)
+        except CDPError:
+            pass
+
+    async def click_at(self, x: float, y: float) -> None:
+        if self.check_url:
+            assert_not_linkedin(await self.url())
+        base = {"x": x, "y": y, "button": "left", "clickCount": 1}
+        await self.cdp.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y}, session_id=self.sid)
+        await self.cdp.send("Input.dispatchMouseEvent", {"type": "mousePressed", **base}, session_id=self.sid)
+        await asyncio.sleep(0.05)
+        await self.cdp.send("Input.dispatchMouseEvent", {"type": "mouseReleased", **base}, session_id=self.sid)
+
+    async def key(self, name: str, modifiers: int = 0) -> None:
+        code, text = KEYS.get(name, (0, name if len(name) == 1 else ""))
+        down: dict[str, Any] = {"type": "keyDown" if text else "rawKeyDown", "key": name, "windowsVirtualKeyCode": code,
+                                "modifiers": modifiers}
+        if text and not modifiers:
+            down["text"] = text
+        await self.cdp.send("Input.dispatchKeyEvent", down, session_id=self.sid)
+        await self.cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": name, "windowsVirtualKeyCode": code,
+                                                       "modifiers": modifiers}, session_id=self.sid)
+
+    async def select_all(self) -> None:
+        await self.cdp.send("Input.dispatchKeyEvent", {"type": "rawKeyDown", "key": "a", "code": "KeyA",
+                                                       "windowsVirtualKeyCode": 65, "modifiers": 2,
+                                                       "commands": ["selectAll"]}, session_id=self.sid)
+        await self.cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "a", "code": "KeyA",
+                                                       "windowsVirtualKeyCode": 65, "modifiers": 2}, session_id=self.sid)
+
+    async def type_text(self, text: str) -> None:
+        await self.cdp.send("Input.insertText", {"text": text}, session_id=self.sid)
+
+    async def type_keys(self, text: str) -> None:
+        """Key-by-key (native <select> type-ahead needs real key events)."""
+        for ch in text:
+            await self.cdp.send("Input.dispatchKeyEvent", {"type": "keyDown", "key": ch, "text": ch}, session_id=self.sid)
+            await self.cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": ch}, session_id=self.sid)
+
+    # --- element helpers -----------------------------------------------------
+    async def locate(self, **q: Any) -> dict:
+        return await self.run("locate", q) or {"found": False}
+
+    async def click(self, *, settle: float = 0.6, allow_disabled: bool = False, **q: Any) -> dict:
+        hit = await self.locate(**q)
+        if not hit.get("found"):
+            return hit
+        if hit.get("disabled") and not allow_disabled:
+            return {**hit, "clicked": False, "reason": "disabled"}
+        await asyncio.sleep(0.25)                   # after scrollIntoView
+        hit = await self.locate(**q)                # position after scrolling
+        await self.click_at(hit["x"], hit["y"])
+        await asyncio.sleep(settle)
+        return {**hit, "clicked": True}
+
+    async def fields(self) -> dict:
+        return await self.run("form-fields", None) or {"fields": []}
+
+    async def click_field(self, i: int, option: int | None = None) -> bool:
+        hit = await self.run("form-fields", {"i": i, "option": option})
+        if not hit or not hit.get("found"):
+            return False
+        await asyncio.sleep(0.25)
+        hit = await self.run("form-fields", {"i": i, "option": option})
+        await self.click_at(hit["x"], hit["y"])
+        await asyncio.sleep(0.3)
+        return True
+
+    async def close(self) -> None:
+        await self.cdp.send("Target.closeTarget", {"targetId": self.target_id})
+
+
+__all__ = ["Page", "agent_script", "GuardViolation"]

@@ -47,3 +47,24 @@ def test_remote_ui_needs_admin_key(setup):
     assert hub.is_admin("127.0.0.1", None)
     assert not hub.is_admin("100.64.0.5", None) and not hub.is_admin("100.64.0.5", "x")
     assert hub.is_admin("100.64.0.5", "k")
+
+
+def test_tasks_frames_and_control_intent(setup):
+    db, token, client = setup
+    with client.websocket_connect("/ws/agent") as ws:
+        ws.send_text(P.make(P.HELLO, device_id="vps-1", token=token, version=P.VERSION, agent_version="t"))
+        assert P.parse(ws.receive_text())["type"] == P.WELCOME
+        ws.send_text(P.make(P.TASK, task={"id": "Q1", "person": "person-a", "kind": "captcha", "status": "open",
+                                          "title": "CAPTCHA", "created": 1.0}))
+        ws.send_text(P.make(P.FRAME, target="T1", data="aGk=", w=10, h=10))
+        ws.send_text(P.make(P.EVENT, kind="sync", text="x"))
+        client.get("/api/events")                                    # let the hub read everything
+        tasks = client.get("/api/tasks").json()
+        assert tasks[0]["id"] == "Q1" and tasks[0]["device_id"] == "vps-1"
+        assert client.get("/api/devices/vps-1/frame").json()["target"] == "T1"
+        # control actions need the UI's intent header
+        r = client.post("/api/devices/vps-1/command", json={"action": "bot.start", "args": {"person": "person-a"}})
+        assert r.status_code == 403
+        r = client.post("/api/devices/vps-1/tasks/Q1/answer", json={"answer": "Solved"})
+        assert r.status_code == 403
+    assert client.get("/api/tasks?status=open").json()[0]["id"] == "Q1"

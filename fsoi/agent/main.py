@@ -20,11 +20,18 @@ from . import config as config_mod
 from .botreader import BotReader, ScriptLibrary
 from .cdp import CDPClient, CDPError
 from .chrome import read_active_port
+from .botcontrol import BotControl
+from .capture import CaptureManager
 from .extension import ExtensionKeeper
-from .guards import PersonPolicy
-from .lock import OperatorLocks
+from .guards import GuardViolation, PersonPolicy
+from .lock import LockHeld, OperatorLocks
+from .orchestrator import Orchestrator
+from .screencast import Screencast
+from .tasks import TaskStore
+from . import mail as mail_mod
+from ..llm import LLM, LLMConfig
 
-AGENT_VERSION = "0.1.0"
+AGENT_VERSION = "0.2.0"
 log = logging.getLogger("fsoi.agent")
 
 
@@ -38,6 +45,40 @@ class Agent:
         self.last_state: dict | None = None
         self._hub = None
         self.keeper = ExtensionKeeper(cfg.extension_id, cfg.bot_path, cfg.auto_load_extension, cfg.open_bot_window)
+        self.tasks = TaskStore(cfg.tasks_file, on_change=self._task_changed)
+        self.captures = CaptureManager(cfg.capture)
+        self.llm_cfg = LLMConfig(**{k: v for k, v in cfg.llm.items() if k in LLMConfig.__dataclass_fields__})
+        self.orch = Orchestrator(self)
+        self.screen: Screencast | None = None
+        self._outbox: asyncio.Queue | None = None
+
+    # --- helpers used by orchestrator / playbook -----------------------------
+    def botcontrol(self) -> BotControl:
+        return BotControl(self.cdp, self.policy, self.locks, self.cfg.extension_id)
+
+    def llm_for(self, bot_engine: str | None) -> LLM | None:
+        return LLM.for_bot(self.llm_cfg, bot_engine)
+
+    def _queue(self, raw: str) -> None:
+        if self._outbox is not None and self._hub is not None:
+            try:
+                self._outbox.put_nowait(raw)
+            except asyncio.QueueFull:
+                pass
+
+    def _task_changed(self, task: dict) -> None:
+        self._queue(P.make(P.TASK, task={k: v for k, v in task.items() if k != "key"}))
+
+    def event(self, kind: str, text: str, level: str = "info") -> None:
+        log.info("%s: %s", kind, text)
+        self._queue(P.make(P.EVENT, kind=kind, text=text[:500], level=level))
+
+    async def _send_frame(self, f: dict) -> None:
+        if self._hub is not None:
+            try:
+                await self._hub.send(P.make(P.FRAME, **f))
+            except websockets.ConnectionClosed:
+                pass
 
     async def ensure_cdp(self) -> CDPClient:
         if self.cdp is None or not self.cdp.connected:
@@ -62,6 +103,11 @@ class Agent:
             if self.cdp is not None:
                 await self.cdp.close()
                 self.cdp = None
+        state["orchestrator"] = self.orch.status()
+        state["tasks_open"] = len(self.tasks.open())
+        state["captures"] = [{k: c[k] for k in ("name", "exists", "running", "rows", "csv_mtime", "exit") if k in c}
+                             for c in self.captures.list()]
+        state["screen"] = self.screen.target[:8] if self.screen and self.screen.target else None
         self.last_state = state
         self.cfg.home.mkdir(parents=True, exist_ok=True)
         self.cfg.state_file.write_text(json.dumps(state, indent=1), encoding="utf-8")
@@ -77,22 +123,112 @@ class Agent:
     async def handle(self, msg: dict) -> None:
         if msg["type"] != P.COMMAND:
             return
-        cid, action = msg["command_id"], msg["action"]
-        if action not in P.READ_ACTIONS:
-            reply = P.make(P.RESULT, command_id=cid, ok=False, error=f"action {action!r} not allowed (phase 1: read-only)")
-        elif action == "ping":
-            reply = P.make(P.RESULT, command_id=cid, ok=True, data={"pong": P.now()})
-        else:
+        cid, action, args = msg["command_id"], msg["action"], msg.get("args") or {}
+        try:
+            data = await self.dispatch(action, args)
+            reply = P.make(P.RESULT, command_id=cid, ok=True, data=data)
+        except (GuardViolation, LockHeld, PermissionError) as e:
+            reply = P.make(P.RESULT, command_id=cid, ok=False, error=f"refused: {e}")
+        except (KeyError, ValueError, RuntimeError, CDPError, OSError, asyncio.TimeoutError) as e:
+            reply = P.make(P.RESULT, command_id=cid, ok=False, error=f"{type(e).__name__}: {str(e)[:300]}")
+        if self._hub is not None:
+            await self._hub.send(reply)
+
+    async def dispatch(self, action: str, a: dict):
+        """Hub commands. Control actions reach the hub only from the user's own click, so they count as
+        the user's decision (rules 3 / 4); the guards below still apply."""
+        if action not in P.ALL_ACTIONS:
+            raise ValueError(f"unknown action {action!r}")
+        if action == "ping":
+            return {"pong": P.now()}
+        if action == "refresh":
             await self.collect()
             await self.push_state()
-            reply = P.make(P.RESULT, command_id=cid, ok=True, data={"refreshed": True})
-        await self._hub.send(reply)
+            return {"refreshed": True}
+        if action == "tasks.list":
+            return {"tasks": self.tasks.all(int(a.get("limit", 100)))}
+        if action == "capture.list":
+            return {"captures": self.captures.list()}
+        if action == "capture.run":
+            return self.captures.run(str(a["name"]))
+        if action == "task.answer":
+            t = self.tasks.answer(str(a["task_id"]), str(a.get("answer", "")))
+            if self.screen and self.screen.target == t.get("target"):
+                await self.screen.stop()
+            await self.orch.on_answer(t)
+            return {"task": t}
+        if action == "orchestrator.set":
+            return self.orch.set_mode(str(a["person"]), str(a["mode"]))
+        cdp = await self.ensure_cdp()
+        if action == "screen.start":
+            target = self._full_target(await cdp.targets(), str(a["target"]))
+            self.screen = self.screen or Screencast(cdp, self.tasks, self._send_frame)
+            self.screen.cdp = cdp
+            return await self.screen.start(target)
+        if action == "screen.stop":
+            return await self.screen.stop() if self.screen else {"streaming": None}
+        if action == "screen.input":
+            if not self.screen:
+                raise RuntimeError("no screen running")
+            target = self._full_target(await cdp.targets(), str(a["target"]))
+            return await self.screen.input(target, str(a.get("kind")), **{k: v for k, v in a.items() if k not in ("target", "kind")})
+        person = str(a.get("person", ""))
+        self.policy.require(person)
+        if action == "mail.scan":
+            bot_tid = await self.botcontrol().bot_target(person)
+            ctx = next((t.get("browserContextId") for t in await cdp.targets() if t["targetId"] == bot_tid), None)
+            return await mail_mod.scan(cdp, self.scripts, self.tasks, person, ctx)
+        bot = self.botcontrol()
+        if action == "bot.start":
+            return await bot.start(person, reviewed=True)
+        if action == "bot.pause":
+            return await bot.pause(person)
+        if action == "bot.stop":
+            return await bot.stop(person)
+        if action == "bot.set_mode":
+            return await bot.set_mode(person, str(a["mode"]), by_user=True)
+        if action == "bot.set_submit":
+            return await bot.set_submit(person, bool(a["on"]), by_user=True)
+        if action == "bot.mark_applied":
+            # The user clicked it on the hub; the confirmation-page check still applies.
+            return await self.orch_mark(person, int(a["row"]))
+        raise ValueError(f"unhandled action {action!r}")
+
+    async def orch_mark(self, person: str, row: int) -> dict:
+        from .orchestrator import find_apply_target
+        from .actuator import Page
+        bot = self.botcontrol()
+        extra = await bot.extra(person, row)
+        target = find_apply_target(await self.cdp.targets(), extra, self.cfg.extension_id)
+        if not target:
+            raise RuntimeError("apply tab not found: open the confirmation page or Mark applied in the bot")
+        async with Page(self.cdp, target, scripts=self.scripts) as p:
+            if not (await p.run("confirm-check") or {}).get("confirmed"):
+                raise GuardViolation("no confirmation page on the apply tab")
+            res = await bot.mark_applied(person, row, confirmed=True)
+            if res.get("applied"):
+                await p.close()
+            return res
+
+    @staticmethod
+    def _full_target(targets: list[dict], short: str) -> str:
+        hits = [t["targetId"] for t in targets if t["targetId"].startswith(short)]
+        if len(hits) != 1:
+            raise KeyError(f"target {short!r} not found")
+        return hits[0]
 
     async def poll_loop(self) -> None:
         while True:
-            await self.collect()
+            st = await self.collect()
             await self.push_state()
+            if st.get("chrome", {}).get("ok"):
+                await self.orch.tick(st)
             await asyncio.sleep(self.cfg.poll_seconds)
+
+    async def outbox_loop(self, ws) -> None:
+        while True:
+            raw = await self._outbox.get()
+            await ws.send(raw)
 
     async def hub_loop(self) -> None:
         backoff = 2
@@ -101,18 +237,28 @@ class Agent:
                 async with websockets.connect(self.cfg.hub_url, open_timeout=20) as ws:
                     await ws.send(P.make(P.HELLO, device_id=self.cfg.device_id, token=self.cfg.token,
                                          version=P.VERSION, agent_version=AGENT_VERSION,
-                                         capabilities=["bot-read"]))
+                                         capabilities=["bot-read", "bot-control", "orchestrator",
+                                                       "tasks", "screen", "capture", "mail-read"]))
                     first = P.parse(await asyncio.wait_for(ws.recv(), 20), P.HUB_TYPES)
                     if first["type"] != P.WELCOME:
                         raise RuntimeError(first.get("error", "hub refused"))
                     log.info("connected to hub %s", self.cfg.hub_url)
                     self._hub, backoff = ws, 2
+                    self._outbox = asyncio.Queue(maxsize=500)
+                    pump = asyncio.create_task(self.outbox_loop(ws))
                     await self.push_state()
-                    async for raw in ws:
-                        try:
-                            await self.handle(P.parse(raw, P.HUB_TYPES))
-                        except P.ProtocolError as e:
-                            log.warning("bad hub message: %s", e)
+                    for t in self.tasks.open():
+                        self._task_changed(t)
+                    try:
+                        async for raw in ws:
+                            try:
+                                msg = P.parse(raw, P.HUB_TYPES)
+                            except P.ProtocolError as e:
+                                log.warning("bad hub message: %s", e)
+                                continue
+                            asyncio.create_task(self.handle(msg))   # long commands don't block the socket
+                    finally:
+                        pump.cancel()
             except (OSError, websockets.WebSocketException, asyncio.TimeoutError, RuntimeError, P.ProtocolError) as e:
                 log.warning("hub unavailable (%s); retry in %ss", e, backoff)
             self._hub = None

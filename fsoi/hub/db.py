@@ -18,6 +18,9 @@ CREATE TABLE IF NOT EXISTS device_state (
   device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE, ts REAL, state TEXT);
 CREATE TABLE IF NOT EXISTS events (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, device_id TEXT, kind TEXT, level TEXT, text TEXT);
+CREATE TABLE IF NOT EXISTS tasks (
+  device_id TEXT NOT NULL, id TEXT NOT NULL, person TEXT, kind TEXT, status TEXT, created REAL,
+  updated REAL, task TEXT, PRIMARY KEY (device_id, id));
 """
 
 
@@ -85,3 +88,24 @@ class HubDB:
 
     def events(self, limit: int = 100) -> list[dict]:
         return [dict(r) for r in self._q("SELECT * FROM events ORDER BY id DESC LIMIT ?", (limit,))]
+
+    # tasks (Q<n> / M<n> per device; the agent owns them, the hub mirrors them)
+    def save_task(self, device_id: str, task: dict) -> None:
+        self._q("INSERT INTO tasks(device_id,id,person,kind,status,created,updated,task) VALUES(?,?,?,?,?,?,?,?) "
+                "ON CONFLICT(device_id,id) DO UPDATE SET status=excluded.status, updated=excluded.updated, task=excluded.task",
+                (device_id, str(task["id"]), task.get("person"), task.get("kind"), task.get("status"),
+                 task.get("created") or time.time(), time.time(), json.dumps(task)))
+
+    def tasks(self, status: str | None = None, limit: int = 200) -> list[dict]:
+        sql = "SELECT device_id, task FROM tasks"
+        args: tuple = ()
+        if status:
+            sql += " WHERE status=?"
+            args = (status,)
+        sql += " ORDER BY created DESC LIMIT ?"
+        out = []
+        for r in self._q(sql, args + (limit,)):
+            t = json.loads(r["task"])
+            t["device_id"] = r["device_id"]
+            out.append(t)
+        return out

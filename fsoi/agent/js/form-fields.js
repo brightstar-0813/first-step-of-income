@@ -1,0 +1,75 @@
+(pick) => {
+  // Read-only. Lists the visible form fields of an apply tab (page, open shadow roots, same-origin iframes).
+  // pick = {i, option?} -> scrolls that field (or one radio/checkbox option of it) into view and returns its
+  // centre in top-window coordinates, so the agent can click it with real input events.
+  // Only the whitelisted kinds below are listed: secret fields are never read.
+  const roots = [];
+  const walk = (root, depth) => {
+    if (!root || depth > 8 || roots.length > 3000) return;
+    roots.push(root);
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) walk(el.shadowRoot, depth + 1);
+      else if (el.tagName === 'IFRAME') { try { if (el.contentDocument) walk(el.contentDocument, depth + 1); } catch (e) {} }
+    }
+  };
+  walk(document, 0);
+  const TEXT = new Set(['text', 'email', 'tel', 'url', 'number', 'date', 'search', 'month', '']);
+  const vis = e => e.offsetParent !== null || (e.type === 'file' && e.closest('label,div')?.offsetParent !== null);
+  const clean = t => (t || '').replace(/\s+/g, ' ').trim();
+  const byId = (e, id) => { try { return e.getRootNode().getElementById?.(id) || e.ownerDocument.getElementById(id); } catch (x) { return null; } };
+  const labelOf = e => {
+    const lb = e.getAttribute('aria-labelledby');
+    const cands = [e.labels?.[0]?.innerText, lb && lb.split(/\s+/).map(id => byId(e, id)?.innerText || '').join(' '),
+      e.getAttribute('aria-label'), e.closest('fieldset')?.querySelector('legend')?.innerText,
+      e.closest('[role=group],[role=radiogroup]')?.getAttribute('aria-label'), e.placeholder, e.name, e.id];
+    return (cands.map(clean).find(t => t.replace(/[*\s]/g, '')) || '').slice(0, 160);
+  };
+  const optLabel = e => clean(e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.value).slice(0, 100);
+  const groupQ = e => clean(e.closest('fieldset')?.querySelector('legend')?.innerText ||
+    e.closest('[role=radiogroup],[role=group]')?.getAttribute('aria-label') ||
+    byId(e, e.closest('[role=radiogroup],[role=group]')?.getAttribute('aria-labelledby') || '')?.innerText ||
+    e.closest('fieldset,[role=radiogroup],[role=group],.field,.form-group,li,div')?.querySelector('label,legend,p,span')?.innerText || e.name).slice(0, 160);
+  const fields = [], seen = new Set();
+  for (const r of roots) for (const e of r.querySelectorAll('input,select,textarea,[role=combobox]')) {
+    if (seen.has(e) || !vis(e)) continue;
+    const tag = e.tagName.toLowerCase(), type = (e.getAttribute('type') || '').toLowerCase();
+    const required = e.required || e.getAttribute('aria-required') === 'true';
+    let f = null;
+    if (tag === 'select') f = { kind: 'select', options: [...e.options].map(o => clean(o.text)).filter(Boolean).slice(0, 60),
+      empty: !e.value || e.selectedIndex <= 0 && /select|choose|--/i.test(e.options[0]?.text || ''), els: [e] };
+    else if (tag === 'textarea') f = { kind: 'textarea', empty: !e.value, els: [e] };
+    else if (type === 'radio' || type === 'checkbox') {
+      const grp = e.name ? [...e.getRootNode().querySelectorAll(`input[name="${CSS.escape(e.name)}"]`)] : [e];
+      grp.forEach(g => seen.add(g));
+      f = { kind: type, question: groupQ(e), options: grp.map(optLabel), empty: !grp.some(g => g.checked), els: grp,
+        required: required || grp.some(g => g.required) };
+    } else if (type === 'file') f = { kind: 'file', empty: !(e.files && e.files.length), els: [e] };
+    else if (e.getAttribute('role') === 'combobox' || tag === 'input' && TEXT.has(type)) {
+      const isCombo = e.getAttribute('role') === 'combobox';
+      const picked = isCombo && !!e.closest('[class*="__control"],[class*="-control"]')?.querySelector('[class*="single-value"],[class*="singleValue"],[class*="multi-value"],[class*="multiValue"]');
+      f = { kind: isCombo ? 'combobox' : 'text', empty: !e.value && !picked, els: [e], inputType: type || 'text' };
+    }
+    if (!f) continue;
+    seen.add(e);
+    f.label = f.question || labelOf(e);
+    f.required = f.required ?? required;
+    if (!f.required && /\*\s*$/.test(f.label)) f.required = true;
+    fields.push(f);
+  }
+  if (pick) {
+    const f = fields[pick.i];
+    if (!f) return { found: false };
+    const el = pick.option != null ? f.els[pick.option] : f.els[0];
+    if (!el) return { found: false };
+    const target = (el.type === 'radio' || el.type === 'checkbox') && el.labels?.[0] && el.offsetWidth < 4 ? el.labels[0] : el;
+    target.scrollIntoView({ block: 'center', inline: 'center' });
+    let { x, y, width, height } = target.getBoundingClientRect();
+    for (let w = target.ownerDocument.defaultView; w && w.frameElement; w = w.parent) {
+      const fr = w.frameElement.getBoundingClientRect(); x += fr.left; y += fr.top;
+    }
+    return { found: true, x: x + width / 2, y: y + height / 2, w: width, h: height, kind: f.kind };
+  }
+  return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
+    fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, required: f.required, empty: f.empty,
+      options: f.options, inputType: f.inputType })).slice(0, 120) };
+}

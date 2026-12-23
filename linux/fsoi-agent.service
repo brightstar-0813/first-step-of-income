@@ -1,0 +1,13 @@
+[Unit]
+Description=First Step of Income agent
+After=fsoi-chrome.service network-online.target
+
+[Service]
+Environment=FSOI_HOME=%h/.local/share/FirstStepOfIncome
+WorkingDirectory=%h/first-step-of-income
+ExecStart=/usr/bin/python3 -m fsoi.agent --log-file
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=default.target

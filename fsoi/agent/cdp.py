@@ -119,6 +119,9 @@ class CDPClient:
             raise CDPError(text.splitlines()[0][:300])
         return res.get("result", {}).get("value")
 
-    async def call_function(self, session_id: str, fn_source: str, *, timeout: float | None = None) -> Any:
-        """Run a ``() => ...`` / ``async () => ...`` source (same format as apply-control scripts/cdp)."""
-        return await self.evaluate(session_id, f"({fn_source.strip().rstrip(';')})()", timeout=timeout)
+    async def call_function(self, session_id: str, fn_source: str, *args: Any, timeout: float | None = None) -> Any:
+        """Run a ``() => ...`` / ``async (a, b) => ...`` source (same format as apply-control scripts/cdp).
+
+        ``args`` are passed as JSON literals, so they can't inject code."""
+        arglist = ",".join(json.dumps(a) for a in args)
+        return await self.evaluate(session_id, f"({fn_source.strip().rstrip(';')})({arglist})", timeout=timeout)

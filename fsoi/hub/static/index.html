@@ -8,75 +8,310 @@
   :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
   body { margin: 0; padding: 1rem 1.5rem; }
   h1 { font-size: 1.3rem; margin: 0 0 .2rem; }
-  .sub { opacity: .7; margin: 0 0 1rem; font-size: .9rem; }
-  .device { border: 1px solid #8884; border-radius: 8px; padding: .8rem 1rem; margin-bottom: 1rem; }
-  .device h2 { font-size: 1.05rem; margin: 0 0 .5rem; display: flex; gap: .6rem; align-items: center; }
+  .sub { opacity: .7; margin: 0 0 .8rem; font-size: .9rem; }
+  nav { display: flex; gap: .3rem; flex-wrap: wrap; margin-bottom: 1rem; border-bottom: 1px solid #8884; }
+  nav button { border: 0; background: none; padding: .45rem .9rem; border-bottom: 2px solid transparent; }
+  nav button.on { border-bottom-color: #36c; font-weight: 600; }
+  .badge { background: #c33; color: #fff; border-radius: 9px; padding: 0 .4rem; font-size: .75rem; margin-left: .3rem; }
+  .device, .card { border: 1px solid #8884; border-radius: 8px; padding: .8rem 1rem; margin-bottom: 1rem; }
+  .device h2 { font-size: 1.05rem; margin: 0 0 .5rem; display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
   .dot { width: .6rem; height: .6rem; border-radius: 50%; background: #999; display: inline-block; }
   .on .dot { background: #2a2; }
   table { border-collapse: collapse; width: 100%; font-size: .9rem; }
   th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #8883; vertical-align: top; }
   .muted { opacity: .65; }
   .warn { color: #c60; }
-  button { font: inherit; padding: .2rem .7rem; cursor: pointer; }
+  .err { color: #c33; }
+  button, select, input { font: inherit; padding: .2rem .6rem; }
+  button { cursor: pointer; }
   ul { margin: 0; padding-left: 1.1rem; }
+  .ctl { display: flex; gap: .35rem; flex-wrap: wrap; align-items: center; margin-top: .3rem; }
+  .card h3 { margin: 0 0 .3rem; font-size: 1rem; }
+  .card pre, .tail { white-space: pre-wrap; font-size: .8rem; max-height: 12rem; overflow: auto; margin: .3rem 0; }
+  #scanvas { max-width: 100%; border: 1px solid #8886; cursor: crosshair; touch-action: none; }
+  #toast { position: fixed; right: 1rem; bottom: 1rem; max-width: 30rem; padding: .6rem .9rem; border-radius: 6px;
+           background: #333; color: #fff; display: none; font-size: .9rem; }
 </style>
 </head>
 <body>
 <h1>First Step of Income</h1>
-<p class="sub">Control hub · devices and bots (phase 1: read-only)</p>
-<div id="devices"><p class="muted">Loading…</p></div>
+<p class="sub">Control hub · bots, tasks, CAPTCHA screen, captures, mail</p>
+<nav id="tabs">
+  <button data-tab="devices" class="on">Devices &amp; bots</button>
+  <button data-tab="tasks">Tasks <span id="tcount"></span></button>
+  <button data-tab="screen">CAPTCHA screen</button>
+  <button data-tab="captures">Captures</button>
+  <button data-tab="mail">Mail</button>
+  <button data-tab="events">Events</button>
+</nav>
+<div id="view"><p class="muted">Loading…</p></div>
+<div id="toast"></div>
 <script>
 const key = new URLSearchParams(location.search).get("key") || "";
-const q = key ? `?key=${encodeURIComponent(key)}` : "";
+const withKey = p => key ? `${p}${p.includes("?") ? "&" : "?"}key=${encodeURIComponent(key)}` : p;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const ago = t => t ? `${Math.max(0, Math.round(Date.now()/1000 - t))}s ago` : "never";
-let devices = [];
+const when = t => t ? new Date(t * 1000).toLocaleString() : "";
+let devices = [], tasks = [], events = [], tab = "devices";
+let frame = null, screenDev = null, captureCache = {};
 
-function botRows(state) {
+function toast(msg, bad) {
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.style.background = bad ? "#933" : "#333"; t.style.display = "block";
+  clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 6000);
+}
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", body: JSON.stringify(body),
+    headers: { "content-type": "application/json", "x-fsoi-intent": "user" } };
+  const r = await fetch(withKey(path), opt);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || r.statusText);
+  return data;
+}
+
+async function cmd(device, action, args, confirmText, quiet) {
+  if (confirmText && !confirm(confirmText)) return null;
+  try {
+    const res = await api(`/api/devices/${encodeURIComponent(device)}/command`, { action, args: args || {} });
+    if (res.ok === false) { toast(`${action}: ${res.error}`, true); return null; }
+    if (!quiet) toast(`${action}: done`);
+    return res.result ?? res;
+  } catch (e) { toast(`${action}: ${e.message}`, true); return null; }
+}
+
+function rerender() { document.getElementById("view").innerHTML = ""; render(true); }
+function selectTab(name) {
+  tab = name;
+  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x.dataset.tab === name));
+  rerender();
+}
+
+// ---------- Devices & bots ----------
+function botRows(d) {
+  const state = d.state;
   if (!state) return `<p class="muted">No state yet.</p>`;
   if (state.chrome && state.chrome.ok === false) return `<p class="warn">Chrome: ${esc(state.chrome.error)}</p>`;
   const bots = state.bots || [];
+  const orch = state.orchestrator || {};
   if (!bots.length) return `<p class="muted">No bot window open.</p>`;
-  return `<table><tr><th>Person</th><th>Batch</th><th>Mode</th><th>Auto submit</th><th>Queue</th><th>Applied</th><th>Status</th><th>Needs attention</th></tr>` +
+  return `<table><tr><th>Person</th><th>Batch</th><th>Mode</th><th>Auto submit</th><th>Queue</th><th>Applied</th><th>Status</th><th>Needs attention</th><th>Controls</th></tr>` +
     bots.map(b => {
-      if (b.loading) return `<tr class="muted"><td colspan="8">Bot window ${esc(b.target)}: loading…</td></tr>`;
-      if (!b.enabled) return `<tr class="muted"><td colspan="8">Bot window ${esc(b.target)}: person not enabled on this device (not read)</td></tr>`;
-      const s = b.state || {};
+      if (b.loading) return `<tr class="muted"><td colspan="9">Bot window ${esc(b.target)}: loading…</td></tr>`;
+      if (!b.enabled) return `<tr class="muted"><td colspan="9">Bot window ${esc(b.target)}: person not enabled on this device (not read)</td></tr>`;
+      const s = b.state || {}, p = b.person, o = orch[p] || {};
       const by = Object.entries(s.by || {}).map(([k, v]) => `${esc(k)} ${v}`).join(" · ");
       const att = (s.attention || []).map(a => `<li>${esc(a)}</li>`).join("");
-      return `<tr><td>${esc(b.person)} <span class="muted">${esc(b.track)}</span></td><td>${esc(s.batch)}</td><td>${esc(s.mode)}</td>
+      const a = (act, label, args, conf) => `<button data-cmd="${esc(act)}" data-dev="${esc(d.id)}" data-person="${esc(p)}"
+        data-args="${esc(JSON.stringify(args || {}))}" ${conf ? `data-confirm="${esc(conf)}"` : ""} ${d.online ? "" : "disabled"}>${label}</button>`;
+      return `<tr><td>${esc(p)} <span class="muted">${esc(b.track)}</span></td><td>${esc(s.batch)}</td><td>${esc(s.mode)}</td>
         <td>${s.submit ? "on" : "off"}</td><td>${by}</td><td>${esc(s.applied)}</td><td>${esc(s.status)}${s.now ? `<br><span class="muted">${esc(s.now)}</span>` : ""}</td>
-        <td>${att ? `<ul>${att}</ul>` : ""}${b.error ? `<span class="warn">${esc(b.error)}</span>` : ""}</td></tr>`;
+        <td>${att ? `<ul>${att}</ul>` : ""}${b.error ? `<span class="err">${esc(b.error)}</span>` : ""}</td>
+        <td><div class="ctl">
+          ${a("bot.start", "Start", {}, `Start the batch for ${p}? Only on a queue you reviewed.`)}
+          ${a("bot.pause", "Pause")} ${a("bot.stop", "Stop", {}, `Stop the batch for ${p}?`)}
+        </div><div class="ctl">
+          ${a("bot.set_mode", "Generate", { mode: "generate" }, `Set Batch mode to Generate for ${p}?`)}
+          ${a("bot.set_mode", "Generate + Apply", { mode: "apply" }, `Set Batch mode to Generate + Apply for ${p}?`)}
+        </div><div class="ctl">
+          ${a("bot.set_submit", "Submit on", { on: true }, `Turn Allow auto submit ON for ${p}?`)}
+          ${a("bot.set_submit", "Submit off", { on: false })}
+        </div><div class="ctl">Agent:
+          <select data-orch="${esc(p)}" data-dev="${esc(d.id)}" ${d.online ? "" : "disabled"}>
+            ${["off", "observe", "drive"].map(m => `<option ${o.mode === m ? "selected" : ""}>${m}</option>`).join("")}
+          </select>${o.busy ? ` <span class="warn">driving…</span>` : ""}
+        </div></td></tr>`;
     }).join("") + `</table>`;
 }
 
-function render() {
-  const el = document.getElementById("devices");
-  if (!devices.length) { el.innerHTML = `<p class="muted">No devices. Register one: <code>python -m fsoi.hub add-device vps-1</code></p>`; return; }
-  el.innerHTML = devices.map(d => `<section class="device ${d.online ? "on" : ""}">
-    <h2><span class="dot"></span>${esc(d.label || d.id)} <span class="muted">${d.online ? "online" : "offline"} · seen ${ago(d.last_seen)} · agent ${esc(d.agent_version || "-")}</span>
-    <button data-refresh="${esc(d.id)}" ${d.online ? "" : "disabled"}>Refresh</button></h2>
-    ${botRows(d.state)}</section>`).join("");
+function viewDevices() {
+  if (!devices.length) return `<p class="muted">No devices. Register one: <code>python -m fsoi.hub add-device vps-1</code></p>`;
+  return devices.map(d => `<section class="device ${d.online ? "on" : ""}">
+    <h2><span class="dot"></span>${esc(d.label || d.id)} <span class="muted">${d.online ? "online" : "offline"} · seen ${ago(d.last_seen)} · agent ${esc(d.agent_version || "-")}
+    · open tasks ${esc(d.state?.tasks_open ?? 0)}${d.state?.screen ? ` · screen ${esc(d.state.screen)}` : ""}</span>
+    <button data-cmd="refresh" data-dev="${esc(d.id)}" ${d.online ? "" : "disabled"}>Refresh</button></h2>
+    ${botRows(d)}</section>`).join("");
+}
+
+// ---------- Tasks ----------
+function taskCard(t, withScreen) {
+  const opts = (t.options || []).map(o => `<button data-answer="${esc(o)}" data-tid="${esc(t.id)}" data-dev="${esc(t.device_id)}">${esc(o)}</button>`).join(" ");
+  const screenBtn = withScreen && t.target && ["captcha", "handoff"].includes(t.kind)
+    ? `<button data-screen="${esc(t.target)}" data-dev="${esc(t.device_id)}">Open screen</button>` : "";
+  const open = t.status === "open";
+  return `<div class="card"><h3>${esc(t.id)} · ${esc(t.kind)} · ${esc(t.person)}${t.row ? ` · row ${esc(t.row)}` : ""}
+      <span class="muted">${esc(t.device_id)} · ${when(t.created)}</span></h3>
+    <div><b>${esc(t.title)}</b></div>${t.detail ? `<pre>${esc(t.detail)}</pre>` : ""}
+    ${open ? `<div class="ctl">${opts} ${screenBtn}
+      <input data-free="${esc(t.id)}" placeholder="Answer…" size="30"><button data-answer-free="${esc(t.id)}" data-dev="${esc(t.device_id)}">Send</button></div>`
+      : `<div class="muted">${esc(t.status)}${t.answer ? `: ${esc(t.answer)}` : ""}</div>`}</div>`;
+}
+
+function viewTasks(kinds) {
+  const list = tasks.filter(t => !kinds || kinds.includes(t.kind));
+  const open = list.filter(t => t.status === "open"), done = list.filter(t => t.status !== "open").slice(0, 30);
+  return (open.length ? open.map(t => taskCard(t, true)).join("") : `<p class="muted">No open tasks.</p>`) +
+    (done.length ? `<h3>Recent</h3>${done.map(t => taskCard(t)).join("")}` : "");
+}
+
+// ---------- CAPTCHA screen ----------
+function viewScreen() {
+  const open = tasks.filter(t => t.status === "open" && t.target && ["captcha", "handoff"].includes(t.kind));
+  const pick = open.map(t => `<button data-screen="${esc(t.target)}" data-dev="${esc(t.device_id)}">${esc(t.id)} ${esc(t.person)} row ${esc(t.row ?? "")}</button>`).join(" ");
+  return `<div class="card"><div class="ctl">${pick || `<span class="muted">No CAPTCHA or hand-off task open — the screen opens only for those.</span>`}
+      ${screenDev ? `<button data-screen-stop="1">Stop screen</button>` : ""}</div>
+    <p class="muted">Click on the picture to click in the tab. Type in the box and press Send (or use the key buttons).
+      Answer the task (Solved / Skip row) when done — the stream stops then, or after 15 min.</p>
+    <div class="ctl"><input id="stext" placeholder="Text to type" size="30"><button data-skey="text">Send text</button>
+      ${["Enter", "Tab", "Backspace", "Escape", "ArrowDown", "ArrowUp", "Space"].map(k => `<button data-skey="${k}">${k}</button>`).join("")}
+      <button data-sscroll="300">Scroll ↓</button><button data-sscroll="-300">Scroll ↑</button></div>
+    <canvas id="scanvas" width="800" height="500"></canvas>
+    <div class="muted" id="sinfo">${frame ? "" : "no frame yet"}</div></div>`;
+}
+
+function drawFrame() {
+  const c = document.getElementById("scanvas");
+  if (!c || !frame) return;
+  const img = new Image();
+  img.onload = () => { c.width = img.width; c.height = img.height; c.getContext("2d").drawImage(img, 0, 0); };
+  img.src = `data:image/jpeg;base64,${frame.data}`;
+  const i = document.getElementById("sinfo");
+  if (i) i.textContent = `${String(frame.target || "").slice(0, 8)} · ${frame.w}×${frame.h} · ${new Date().toLocaleTimeString()}`;
+}
+
+function screenInput(kind, args) {
+  if (!screenDev || !frame) return toast("start the screen first", true);
+  cmd(screenDev, "screen.input", { target: String(frame.target).slice(0, 8), kind, ...args }, null, true);
+}
+
+// ---------- Captures ----------
+function viewCaptures() {
+  return devices.map(d => {
+    const caps = captureCache[d.id] || d.state?.captures || [];
+    return `<section class="device ${d.online ? "on" : ""}"><h2><span class="dot"></span>${esc(d.label || d.id)}
+      <button data-caplist="${esc(d.id)}" ${d.online ? "" : "disabled"}>Reload</button></h2>
+      ${caps.length ? `<table><tr><th>Project</th><th>Rows</th><th>CSV updated</th><th>Last exit</th><th></th></tr>` + caps.map(c => `<tr>
+        <td>${esc(c.name)}${c.exists === false ? ` <span class="err">folder missing</span>` : ""}</td><td>${esc(c.rows ?? "")}</td>
+        <td>${when(c.csv_mtime)}</td><td>${esc(c.exit ?? "")}</td>
+        <td><button data-caprun="${esc(c.name)}" data-dev="${esc(d.id)}" ${c.running || !d.online ? "disabled" : ""}>${c.running ? "running…" : "Run"}</button></td></tr>
+        ${c.tail ? `<tr><td colspan="5"><div class="tail">${esc(c.tail)}</div></td></tr>` : ""}`).join("") + `</table>`
+        : `<p class="muted">No capture projects configured ([[capture]] in agent.toml).</p>`}</section>`;
+  }).join("") || `<p class="muted">No devices.</p>`;
+}
+
+// ---------- Mail ----------
+function viewMail() {
+  const scan = devices.flatMap(d => (d.state?.bots || []).filter(b => b.enabled && b.person).map(b =>
+    `<button data-cmd="mail.scan" data-dev="${esc(d.id)}" data-person="${esc(b.person)}" data-args="{}" ${d.online ? "" : "disabled"}>Scan inbox: ${esc(b.person)}</button>`)).join(" ");
+  return `<div class="card"><div class="ctl">${scan || `<span class="muted">No enabled person online.</span>`}</div>
+    <p class="muted">Scanning reads the Outlook tab only. Positive unread job mail becomes an M card; replies go through the mail-check flow, never from here.</p></div>` +
+    viewTasks(["mail"]);
+}
+
+// ---------- Events ----------
+function viewEvents() {
+  if (!events.length) return `<p class="muted">No events.</p>`;
+  return `<table><tr><th>Time</th><th>Device</th><th>Kind</th><th>Text</th></tr>` +
+    events.map(e => `<tr class="${e.level === "error" ? "err" : e.level === "warn" ? "warn" : ""}"><td>${when(e.ts)}</td><td>${esc(e.device_id)}</td><td>${esc(e.kind)}</td><td>${esc(e.text)}</td></tr>`).join("") + `</table>`;
+}
+
+function render(force) {
+  const n = tasks.filter(t => t.status === "open").length;
+  document.getElementById("tcount").innerHTML = n ? `<span class="badge">${n}</span>` : "";
+  if (!force) {
+    if (tab === "screen" && document.getElementById("scanvas")) return drawFrame();   // keep the canvas, just repaint
+    const a = document.activeElement;
+    if (a && (a.tagName === "INPUT" || a.tagName === "SELECT") && document.getElementById("view").contains(a)) return; // don't wipe typing
+  }
+  const v = { devices: viewDevices, tasks: () => viewTasks(), screen: viewScreen, captures: viewCaptures, mail: viewMail, events: viewEvents }[tab];
+  document.getElementById("view").innerHTML = v();
+  if (tab === "screen") drawFrame();
 }
 
 async function load() {
-  const r = await fetch(`/api/devices${q}`);
-  devices = r.ok ? await r.json() : [];
-  render();
+  try {
+    [devices, tasks, events] = await Promise.all([api("/api/devices"), api("/api/tasks"), api("/api/events?limit=200")]);
+  } catch (e) { toast(e.message, true); }
+  render(true);
 }
 
+document.getElementById("tabs").addEventListener("click", e => {
+  const b = e.target.closest("button[data-tab]");
+  if (b) selectTab(b.dataset.tab);
+});
+
+document.addEventListener("change", async e => {
+  const s = e.target.closest("select[data-orch]");
+  if (!s) return;
+  if (s.value === "drive" && !confirm(`Let the agent drive paused rows for ${s.dataset.orch}? It fills and advances forms, submits only if Allow auto submit is on, and asks you on anything unclear.`)) return load();
+  s.blur();
+  await cmd(s.dataset.dev, "orchestrator.set", { person: s.dataset.orch, mode: s.value });
+  cmd(s.dataset.dev, "refresh", {}, null, true);
+});
+
 document.addEventListener("click", async e => {
-  const id = e.target?.dataset?.refresh;
-  if (!id) return;
-  e.target.disabled = true;
-  await fetch(`/api/devices/${encodeURIComponent(id)}/command${q}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "refresh" }) });
-  e.target.disabled = false;
+  const b = e.target.closest("button");
+  if (!b || b.closest("#tabs")) return;
+  const ds = b.dataset;
+  if (ds.cmd) {
+    b.disabled = true;
+    const args = { ...JSON.parse(ds.args || "{}"), ...(ds.person ? { person: ds.person } : {}) };
+    const res = await cmd(ds.dev, ds.cmd, args, ds.confirm);
+    if (res && ds.cmd === "mail.scan") { toast(`mail: ${JSON.stringify(res).slice(0, 200)}`); tasks = await api("/api/tasks"); }
+    b.disabled = false;
+    if (res && ds.cmd !== "refresh") cmd(ds.dev, "refresh", {}, null, true);
+  } else if (ds.answer !== undefined || ds.answerFree) {
+    const tid = ds.tid || ds.answerFree;
+    const ans = ds.answer ?? document.querySelector(`input[data-free="${CSS.escape(tid)}"]`)?.value;
+    if (!ans) return;
+    try { await api(`/api/devices/${encodeURIComponent(ds.dev)}/tasks/${encodeURIComponent(tid)}/answer`, { answer: ans }); toast(`${tid}: answered`); }
+    catch (err) { toast(`${tid}: ${err.message}`, true); }
+    if (screenDev && frame && ds.dev === screenDev) { screenDev = null; frame = null; }
+    load();
+  } else if (ds.screen) {
+    const res = await cmd(ds.dev, "screen.start", { target: ds.screen.slice(0, 8) }, null, true);
+    if (res) { screenDev = ds.dev; selectTab("screen"); }
+  } else if (ds.screenStop) {
+    if (screenDev) await cmd(screenDev, "screen.stop", {}, null, true);
+    screenDev = null; frame = null; rerender();
+  } else if (ds.skey) {
+    if (ds.skey === "text") { const t = document.getElementById("stext"); if (t.value) { screenInput("text", { text: t.value }); t.value = ""; } }
+    else screenInput("key", { key: ds.skey === "Space" ? " " : ds.skey });
+  } else if (ds.sscroll) {
+    screenInput("scroll", { dy: Number(ds.sscroll), x: (frame?.w || 200) / 2, y: (frame?.h || 200) / 2 });
+  } else if (ds.caplist) {
+    const r = await cmd(ds.caplist, "capture.list", {}, null, true);
+    if (r) { captureCache[ds.caplist] = r.captures || []; rerender(); }
+  } else if (ds.caprun) {
+    if (await cmd(ds.dev, "capture.run", { name: ds.caprun }, `Run capture ${ds.caprun} now?`)) { delete captureCache[ds.dev]; cmd(ds.dev, "refresh", {}, null, true); }
+  }
+});
+
+document.addEventListener("pointerdown", e => {
+  const c = e.target.closest("#scanvas");
+  if (!c || !frame) return;
+  const r = c.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width * (frame.w || c.width), y = (e.clientY - r.top) / r.height * (frame.h || c.height);
+  screenInput("click", { x: Math.round(x), y: Math.round(y) });
 });
 
 function connect() {
-  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/ui${q}`);
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  const ws = new WebSocket(withKey(`${proto}://${location.host}/ws/ui`));
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
+    if (m.type === "frame") {
+      if (!screenDev || m.id === screenDev) { screenDev = m.id; frame = m; if (tab === "screen") drawFrame(); }
+      return;
+    }
+    if (m.type === "task") {
+      const t = { ...m.task, device_id: m.id };
+      const i = tasks.findIndex(x => x.id === t.id && x.device_id === t.device_id);
+      if (i >= 0) tasks[i] = t; else tasks.unshift(t);
+      if (t.status === "open" && t.kind === "captcha") toast(`${t.id}: CAPTCHA for ${t.person} row ${t.row ?? ""} — open the CAPTCHA screen`, true);
+      return render();
+    }
+    if (m.type === "event") { events.unshift({ ts: Date.now() / 1000, device_id: m.id, kind: m.kind, text: m.text, level: m.level }); events = events.slice(0, 300); if (tab === "events") render(); return; }
     const d = devices.find(x => x.id === m.id);
     if (!d) return load();
     if (m.type === "state") { d.state = m.state; d.last_seen = Date.now() / 1000; }
@@ -86,7 +321,7 @@ function connect() {
   ws.onclose = () => setTimeout(connect, 3000);
 }
 load().then(connect);
-setInterval(render, 5000);
+setInterval(() => { if (tab !== "screen") render(); }, 5000);
 </script>
 </body>
 </html>

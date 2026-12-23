@@ -1,0 +1,15 @@
+[Unit]
+Description=FSOI Chrome (bot profile, remote debugging on localhost)
+After=fsoi-xvfb.service
+Requires=fsoi-xvfb.service
+
+[Service]
+Environment=DISPLAY=:99
+ExecStart=/usr/bin/google-chrome --remote-debugging-port=9222 --remote-debugging-address=127.0.0.1 \
+  --profile-directory=Default --disable-background-timer-throttling --disable-renderer-backgrounding \
+  --disable-backgrounding-occluded-windows --load-extension=%h/brightstar-bid-bot --no-first-run
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

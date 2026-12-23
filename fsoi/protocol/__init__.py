@@ -16,22 +16,36 @@ HELLO = "hello"          # {device_id, token, version, agent_version, capabiliti
 STATE = "state"          # {device_id, ts, chrome:{...}, bots:[...], locks:[...]}
 RESULT = "result"        # {command_id, ok, data|error}
 EVENT = "event"          # {kind, level, text}  (masked, no PII)
+TASK = "task"            # {task: {id, person, kind, title, detail, options[], target?, status}}  Q<n> / M<n>
+FRAME = "frame"          # {target, data(base64 jpeg), w, h}  CAPTCHA screen
 # hub -> agent
 WELCOME = "welcome"      # {device_id}
 COMMAND = "command"      # {command_id, action, args}
 ERROR = "error"          # {error}
 
-AGENT_TYPES = {HELLO, STATE, RESULT, EVENT}
+AGENT_TYPES = {HELLO, STATE, RESULT, EVENT, TASK, FRAME}
 HUB_TYPES = {WELCOME, COMMAND, ERROR}
 
-# Commands an agent accepts in phase 1 — all read-only.
-READ_ACTIONS = {"refresh", "ping"}
+# Read-only commands: anyone with hub access may send them.
+READ_ACTIONS = {"refresh", "ping", "tasks.list", "capture.list", "screen.start", "screen.stop", "mail.scan"}
+# Commands that change something. The hub sends them only when the user clicks them; the agent
+# still checks its own guards (enabled person, operator lock, LinkedIn, submit policy).
+CONTROL_ACTIONS = {
+    "bot.start", "bot.pause", "bot.stop", "bot.set_mode", "bot.set_submit", "bot.mark_applied",
+    "orchestrator.set",          # {person, mode: off | observe | drive}
+    "task.answer",               # {task_id, answer}
+    "screen.input",              # {target, kind: click | key | text, ...}  the user solving a CAPTCHA
+    "capture.run",               # {name}
+}
+ALL_ACTIONS = READ_ACTIONS | CONTROL_ACTIONS
 
 REQUIRED = {
     HELLO: ("device_id", "token", "version"),
     STATE: ("device_id", "ts", "bots"),
     RESULT: ("command_id", "ok"),
     EVENT: ("kind", "text"),
+    TASK: ("task",),
+    FRAME: ("target", "data"),
     WELCOME: ("device_id",),
     COMMAND: ("command_id", "action"),
     ERROR: ("error",),

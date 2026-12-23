@@ -10,7 +10,11 @@ BOT_EXTENSION_ID = "jkhoiaahamddiojkmhhpnnjnkdjiiigj"
 
 
 def data_dir() -> Path:
-    return Path(os.environ.get("FSOI_HOME") or Path(os.environ.get("LOCALAPPDATA", ".")) / "FirstStepOfIncome")
+    if os.environ.get("FSOI_HOME"):
+        return Path(os.environ["FSOI_HOME"])
+    if os.name != "nt":
+        return Path.home() / ".local" / "share" / "FirstStepOfIncome"
+    return Path(os.environ.get("LOCALAPPDATA", ".")) / "FirstStepOfIncome"
 
 
 @dataclass
@@ -26,7 +30,14 @@ class AgentConfig:
     bot_path: str = r"C:\brightstar-bid-bot"   # unpacked bot folder (reloaded if Chrome dropped it)
     auto_load_extension: bool = True
     open_bot_window: bool = True
+    orchestrator_default: str = "observe"      # off | observe | drive  (per person: orchestrator.set)
+    capture: list = field(default_factory=list)  # [[capture]] name, dir, cmd?, csv?
+    llm: dict = field(default_factory=dict)      # [llm] provider, openai_model, anthropic_model, codex_cmd
     home: Path = field(default_factory=data_dir)
+
+    @property
+    def tasks_file(self) -> Path:
+        return self.home / "tasks.json"
 
     @property
     def lock_dir(self) -> Path:
@@ -43,7 +54,9 @@ def load(path: Path | None = None) -> AgentConfig:
     if path.exists():
         raw = tomllib.loads(path.read_text(encoding="utf-8-sig"))
         for k, v in raw.get("agent", raw).items():
-            if hasattr(cfg, k) and k != "home":
+            if hasattr(cfg, k) and k not in ("home", "capture", "llm"):
                 setattr(cfg, k, v)
+        cfg.capture = list(raw.get("capture") or [])
+        cfg.llm = dict(raw.get("llm") or {})
     cfg.token = os.environ.get("FSOI_DEVICE_TOKEN", cfg.token)
     return cfg
