@@ -65,6 +65,10 @@ class BotReader:
                 bots.append(entry)
                 continue
             person = who.get("person")
+            if not person:                      # popup still loading (menu not filled yet)
+                entry.update(person=None, enabled=None, loading=True)
+                bots.append(entry)
+                continue
             if not self.policy.allowed(person):
                 entry["person"] = None          # another person's profile: don't read further
                 entry["enabled"] = False

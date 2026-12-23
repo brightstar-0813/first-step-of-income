@@ -39,6 +39,7 @@ function botRows(state) {
   if (!bots.length) return `<p class="muted">No bot window open.</p>`;
   return `<table><tr><th>Person</th><th>Batch</th><th>Mode</th><th>Auto submit</th><th>Queue</th><th>Applied</th><th>Status</th><th>Needs attention</th></tr>` +
     bots.map(b => {
+      if (b.loading) return `<tr class="muted"><td colspan="8">Bot window ${esc(b.target)}: loading…</td></tr>`;
       if (!b.enabled) return `<tr class="muted"><td colspan="8">Bot window ${esc(b.target)}: person not enabled on this device (not read)</td></tr>`;
       const s = b.state || {};
       const by = Object.entries(s.by || {}).map(([k, v]) => `${esc(k)} ${v}`).join(" · ");

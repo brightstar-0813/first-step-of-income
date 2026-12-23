@@ -39,3 +39,10 @@ def test_reads_only_enabled_people(tmp_path):
     assert other[0]["person"] is None and "state" not in other[0]
     # the other person's page got only the identity probe, never the state script
     assert ("B0000000", "state") not in cdp.calls
+
+
+def test_loading_page_is_not_reported_as_other_person(tmp_path):
+    (tmp_path / "bot-state.js").write_text("async () => 1")
+    cdp = FakeCDP({"A": None})
+    snap = asyncio.run(BotReader(cdp, PersonPolicy(["person-a"]), ScriptLibrary(tmp_path), EXT).snapshot())
+    assert snap["bots"][0]["loading"] is True and ("A0000000", "state") not in cdp.calls

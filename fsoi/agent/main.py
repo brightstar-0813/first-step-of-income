@@ -20,6 +20,7 @@ from . import config as config_mod
 from .botreader import BotReader, ScriptLibrary
 from .cdp import CDPClient, CDPError
 from .chrome import read_active_port
+from .extension import ExtensionKeeper
 from .guards import PersonPolicy
 from .lock import OperatorLocks
 
@@ -36,6 +37,7 @@ class Agent:
         self.cdp: CDPClient | None = None
         self.last_state: dict | None = None
         self._hub = None
+        self.keeper = ExtensionKeeper(cfg.extension_id, cfg.bot_path, cfg.auto_load_extension, cfg.open_bot_window)
 
     async def ensure_cdp(self) -> CDPClient:
         if self.cdp is None or not self.cdp.connected:
@@ -49,6 +51,10 @@ class Agent:
         state = {"device_id": self.cfg.device_id, "ts": P.now(), "bots": [], "locks": self.locks.all()}
         try:
             cdp = await self.ensure_cdp()
+            kept = await self.keeper.ensure(cdp, await cdp.targets())
+            if kept.reloaded or kept.window_opened:
+                await asyncio.sleep(5)       # let the popup fill its menus before reading
+            state["extension"] = kept.as_dict()
             state.update(await BotReader(cdp, self.policy, self.scripts, self.cfg.extension_id).snapshot())
             state["chrome"]["ok"] = True
         except (CDPError, RuntimeError, OSError, asyncio.TimeoutError) as e:

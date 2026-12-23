@@ -23,6 +23,9 @@ class AgentConfig:
     scripts_dir: str = r"C:\apply-control\scripts\cdp"
     chrome_user_data: str = ""     # empty = default Chrome User Data dir
     poll_seconds: float = 30.0
+    bot_path: str = r"C:\brightstar-bid-bot"   # unpacked bot folder (reloaded if Chrome dropped it)
+    auto_load_extension: bool = True
+    open_bot_window: bool = True
     home: Path = field(default_factory=data_dir)
 
     @property
