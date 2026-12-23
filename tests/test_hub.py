@@ -1,0 +1,49 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from fsoi import protocol as P
+from fsoi.hub.app import create_app
+from fsoi.hub.db import HubDB
+
+
+@pytest.fixture
+def setup():
+    db = HubDB(":memory:")
+    token = db.add_device("vps-1")
+    return db, token, TestClient(create_app(db, admin_key="k"))
+
+
+def test_token_stored_hashed(setup):
+    db, token, _ = setup
+    row = db._q("SELECT token_hash FROM devices")[0]
+    assert token not in row["token_hash"] and db.check_token("vps-1", token)
+    assert not db.check_token("vps-1", "wrong") and not db.check_token("nope", token)
+
+
+def test_agent_rejected_with_bad_token(setup):
+    _, _, client = setup
+    with client.websocket_connect("/ws/agent") as ws:
+        ws.send_text(P.make(P.HELLO, device_id="vps-1", token="bad", version=P.VERSION))
+        assert P.parse(ws.receive_text())["type"] == P.ERROR
+
+
+def test_agent_state_and_command(setup):
+    db, token, client = setup
+    with client.websocket_connect("/ws/agent") as ws:
+        ws.send_text(P.make(P.HELLO, device_id="vps-1", token=token, version=P.VERSION, agent_version="t"))
+        assert P.parse(ws.receive_text())["type"] == P.WELCOME
+        ws.send_text(P.make(P.STATE, device_id="spoofed", ts=1.0, bots=[{"person": "person-a"}]))
+        ws.send_text(P.make(P.EVENT, kind="test", text="hello"))
+        devs = client.get("/api/devices").json()
+        assert devs[0]["online"] and devs[0]["state"]["device_id"] == "vps-1"
+        assert client.get("/api/events").json()[0]["text"] == "hello"
+    assert client.post("/api/devices/vps-1/command", json={"action": "start_batch"}).status_code == 400
+    assert client.post("/api/devices/vps-1/command", json={"action": "refresh"}).status_code == 409
+
+
+def test_remote_ui_needs_admin_key(setup):
+    db, _, _ = setup
+    hub = create_app(db, admin_key="k").state.hub
+    assert hub.is_admin("127.0.0.1", None)
+    assert not hub.is_admin("100.64.0.5", None) and not hub.is_admin("100.64.0.5", "x")
+    assert hub.is_admin("100.64.0.5", "k")

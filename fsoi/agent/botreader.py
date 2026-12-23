@@ -1,0 +1,84 @@
+"""Read-only view of every BrightStar Bid Bot window in the attached Chrome.
+
+Reuses the apply-control CDP scripts (``scripts/cdp/*.js``, ``async () => {...}`` format), so
+Claude Code sessions and this agent read state the same way. Only enabled people are read.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from .cdp import CDPClient, CDPError
+from .guards import PersonPolicy, assert_read_only_script
+
+PERSON_JS = """() => ({ person: document.querySelector('#profileSelect')?.value || null,
+  track: document.querySelector('#inlineRoleTrackSelect')?.value || null,
+  hasBatchMode: Boolean(document.querySelector('#batchModeApply')) })"""
+
+
+class ScriptLibrary:
+    def __init__(self, scripts_dir: str | Path):
+        self.dir = Path(scripts_dir)
+        self._cache: dict[str, str] = {}
+
+    def get(self, name: str) -> str:
+        if name not in self._cache:
+            src = (self.dir / f"{name}.js").read_text(encoding="utf-8")
+            assert_read_only_script(src, name)
+            self._cache[name] = src
+        return self._cache[name]
+
+
+def bot_pages(targets: list[dict], extension_id: str) -> list[dict]:
+    prefix = f"chrome-extension://{extension_id}/popup.html"
+    return [t for t in targets if t.get("type") == "page" and t.get("url", "").startswith(prefix)]
+
+
+def bot_workers(targets: list[dict], extension_id: str) -> list[dict]:
+    prefix = f"chrome-extension://{extension_id}/"
+    return [t for t in targets if t.get("type") == "service_worker" and t.get("url", "").startswith(prefix)]
+
+
+class BotReader:
+    def __init__(self, cdp: CDPClient, policy: PersonPolicy, scripts: ScriptLibrary, extension_id: str):
+        self.cdp, self.policy, self.scripts, self.ext = cdp, policy, scripts, extension_id
+        assert_read_only_script(PERSON_JS, "person probe")
+
+    async def _on_target(self, target_id: str, fn_source: str) -> Any:
+        sid = await self.cdp.attach(target_id)
+        try:
+            return await self.cdp.call_function(sid, fn_source)
+        finally:
+            await self.cdp.detach(sid)
+
+    async def snapshot(self) -> dict:
+        targets = await self.cdp.targets()
+        pages = bot_pages(targets, self.ext)
+        bots: list[dict] = []
+        for t in pages:
+            entry: dict[str, Any] = {"target": t["targetId"][:8], "context": (t.get("browserContextId") or "")[:8],
+                                     "ctx": "panel" if "ctx=panel" in t["url"] else "window"}
+            try:
+                who = await self._on_target(t["targetId"], PERSON_JS) or {}
+            except CDPError as e:
+                entry["error"] = str(e)[:200]
+                bots.append(entry)
+                continue
+            person = who.get("person")
+            if not self.policy.allowed(person):
+                entry["person"] = None          # another person's profile: don't read further
+                entry["enabled"] = False
+                bots.append(entry)
+                continue
+            entry.update(person=person, track=who.get("track"), enabled=True,
+                         current_build=bool(who.get("hasBatchMode")))
+            try:
+                entry["state"] = await self._on_target(t["targetId"], self.scripts.get("bot-state"))
+            except (CDPError, OSError) as e:
+                entry["error"] = str(e)[:200]
+            bots.append(entry)
+        return {
+            "bots": bots,
+            "chrome": {"targets": len(targets), "bot_pages": len(pages),
+                       "bot_workers": len(bot_workers(targets, self.ext))},
+        }

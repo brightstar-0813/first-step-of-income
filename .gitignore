@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+# local config / secrets / data — never commit
+*.toml.local
+agent.toml
+hub.toml
+*.sqlite
+*.db
+data/

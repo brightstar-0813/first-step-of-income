@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>First Step of Income — Control Hub</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: 1rem 1.5rem; }
+  h1 { font-size: 1.3rem; margin: 0 0 .2rem; }
+  .sub { opacity: .7; margin: 0 0 1rem; font-size: .9rem; }
+  .device { border: 1px solid #8884; border-radius: 8px; padding: .8rem 1rem; margin-bottom: 1rem; }
+  .device h2 { font-size: 1.05rem; margin: 0 0 .5rem; display: flex; gap: .6rem; align-items: center; }
+  .dot { width: .6rem; height: .6rem; border-radius: 50%; background: #999; display: inline-block; }
+  .on .dot { background: #2a2; }
+  table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+  th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #8883; vertical-align: top; }
+  .muted { opacity: .65; }
+  .warn { color: #c60; }
+  button { font: inherit; padding: .2rem .7rem; cursor: pointer; }
+  ul { margin: 0; padding-left: 1.1rem; }
+</style>
+</head>
+<body>
+<h1>First Step of Income</h1>
+<p class="sub">Control hub · devices and bots (phase 1: read-only)</p>
+<div id="devices"><p class="muted">Loading…</p></div>
+<script>
+const key = new URLSearchParams(location.search).get("key") || "";
+const q = key ? `?key=${encodeURIComponent(key)}` : "";
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ago = t => t ? `${Math.max(0, Math.round(Date.now()/1000 - t))}s ago` : "never";
+let devices = [];
+
+function botRows(state) {
+  if (!state) return `<p class="muted">No state yet.</p>`;
+  if (state.chrome && state.chrome.ok === false) return `<p class="warn">Chrome: ${esc(state.chrome.error)}</p>`;
+  const bots = state.bots || [];
+  if (!bots.length) return `<p class="muted">No bot window open.</p>`;
+  return `<table><tr><th>Person</th><th>Batch</th><th>Mode</th><th>Auto submit</th><th>Queue</th><th>Applied</th><th>Status</th><th>Needs attention</th></tr>` +
+    bots.map(b => {
+      if (!b.enabled) return `<tr class="muted"><td colspan="8">Bot window ${esc(b.target)}: person not enabled on this device (not read)</td></tr>`;
+      const s = b.state || {};
+      const by = Object.entries(s.by || {}).map(([k, v]) => `${esc(k)} ${v}`).join(" · ");
+      const att = (s.attention || []).map(a => `<li>${esc(a)}</li>`).join("");
+      return `<tr><td>${esc(b.person)} <span class="muted">${esc(b.track)}</span></td><td>${esc(s.batch)}</td><td>${esc(s.mode)}</td>
+        <td>${s.submit ? "on" : "off"}</td><td>${by}</td><td>${esc(s.applied)}</td><td>${esc(s.status)}${s.now ? `<br><span class="muted">${esc(s.now)}</span>` : ""}</td>
+        <td>${att ? `<ul>${att}</ul>` : ""}${b.error ? `<span class="warn">${esc(b.error)}</span>` : ""}</td></tr>`;
+    }).join("") + `</table>`;
+}
+
+function render() {
+  const el = document.getElementById("devices");
+  if (!devices.length) { el.innerHTML = `<p class="muted">No devices. Register one: <code>python -m fsoi.hub add-device vps-1</code></p>`; return; }
+  el.innerHTML = devices.map(d => `<section class="device ${d.online ? "on" : ""}">
+    <h2><span class="dot"></span>${esc(d.label || d.id)} <span class="muted">${d.online ? "online" : "offline"} · seen ${ago(d.last_seen)} · agent ${esc(d.agent_version || "-")}</span>
+    <button data-refresh="${esc(d.id)}" ${d.online ? "" : "disabled"}>Refresh</button></h2>
+    ${botRows(d.state)}</section>`).join("");
+}
+
+async function load() {
+  const r = await fetch(`/api/devices${q}`);
+  devices = r.ok ? await r.json() : [];
+  render();
+}
+
+document.addEventListener("click", async e => {
+  const id = e.target?.dataset?.refresh;
+  if (!id) return;
+  e.target.disabled = true;
+  await fetch(`/api/devices/${encodeURIComponent(id)}/command${q}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "refresh" }) });
+  e.target.disabled = false;
+});
+
+function connect() {
+  const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/ui${q}`);
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    const d = devices.find(x => x.id === m.id);
+    if (!d) return load();
+    if (m.type === "state") { d.state = m.state; d.last_seen = Date.now() / 1000; }
+    if (m.type === "device") d.online = m.online;
+    render();
+  };
+  ws.onclose = () => setTimeout(connect, 3000);
+}
+load().then(connect);
+setInterval(render, 5000);
+</script>
+</body>
+</html>
