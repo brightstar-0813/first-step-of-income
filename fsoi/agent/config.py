@@ -6,7 +6,10 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-BOT_EXTENSION_ID = "jkhoiaahamddiojkmhhpnnjnkdjiiigj"
+# Fixed by the "key" in the bot manifest: the same id from any folder or machine.
+BOT_EXTENSION_ID = "hhnemkpgmlfjhnclmlfbocblcnelhboo"
+# The bot copy bundled with the platform (python -m fsoi bidbot-sync writes it).
+BUNDLED_BOT_PATH = str(Path(__file__).resolve().parents[2] / "bid-bot")
 
 
 def data_dir() -> Path:
@@ -27,7 +30,7 @@ class AgentConfig:
     scripts_dir: str = ""          # optional extra CDP scripts folder; the agent ships its own (fsoi/agent/js)
     chrome_user_data: str = ""     # empty = default Chrome User Data dir
     poll_seconds: float = 30.0
-    bot_path: str = r"C:\brightstar-bid-bot"   # unpacked bot folder (reloaded if Chrome dropped it)
+    bot_path: str = BUNDLED_BOT_PATH   # unpacked bot folder (loaded if Chrome dropped it); default = bundled copy
     auto_load_extension: bool = True
     open_bot_window: bool = True
     orchestrator_default: str = "observe"      # off | observe | drive  (per person: orchestrator.set)

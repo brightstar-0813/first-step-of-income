@@ -50,17 +50,17 @@ def default_root() -> Path:
 
 
 def known(cfg=None, root: Path | None = None, bot_branch: str = "") -> list[Component]:
-    """All components. The bot: the folder agent.toml names, else a checkout at ``root/<repo>``, else
-    the copy bundled with the platform (``bid-bot/``), else ``root/<repo>`` (to be cloned)."""
+    """All components. The bot: the folder agent.toml names, else the copy bundled with the platform
+    (``bid-bot/``), else ``root/<repo>`` (an existing stand-alone checkout, or one to be cloned)."""
     root = Path(root) if root else default_root()
     bot_dir = getattr(cfg, "bot_path", "") or ""
     checkout = root / "brightstar-bid-bot"
     if bot_dir and Path(bot_dir).exists():
         bot = Path(bot_dir)
-    elif checkout.exists() or not is_bundled_bot(BUNDLED_BOT):
-        bot = checkout
-    else:
+    elif is_bundled_bot(BUNDLED_BOT):
         bot = BUNDLED_BOT
+    else:
+        bot = checkout
     out = [Component("bid-bot", "brightstar-bid-bot", "bot", bot, branch=bot_branch)]
     out.append(Component("capture", "first-step-of-income", "capture", ENGINE_DIR))
     out.append(Component("platform", "first-step-of-income", "platform", PLATFORM_DIR))

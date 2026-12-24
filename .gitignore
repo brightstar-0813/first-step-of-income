@@ -15,3 +15,6 @@ data/
 bid-bot/people/
 bid-bot/.env
 bid-bot/node_modules/
+
+# bid-bot development clone (python -m fsoi bidbot-sync copies it into bid-bot/)
+.dev/

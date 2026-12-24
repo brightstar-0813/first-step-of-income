@@ -77,13 +77,14 @@ vps\install-agent.ps1 -DeviceId vps-1 -HubUrl ws://<PC tailscale IP>:8790/ws/age
 The platform is complete on its own. The capture engine is part of it (`capture/`). The bid-bot is
 developed in its own repo ([brightstar-bid-bot](https://github.com/brightstar-0813/brightstar-bid-bot))
 and keeps working without the platform; a reviewed snapshot of it is bundled here under `bid-bot/`
-(see *Bundled bid-bot* below). `setup` uses a bot checkout that is already there, else the bundled copy,
-else clones the bot repo:
+(see *Bundled bid-bot* below). `setup` uses the folder `bot_path` names, else the bundled copy, else
+clones the bot repo. The bot manifest has a fixed `key`, so its extension id is always
+`hhnemkpgmlfjhnclmlfbocblcnelhboo`, whichever folder Chrome loads it from:
 
 1. `pip install -r requirements.txt`;
-2. components — `bid-bot`: an existing checkout (`bot_path`, or `brightstar-bid-bot` in `C:\` / `~/fsoi`
-   / `--components-dir`) is used as it is (`--update` fast-forwards it); else the bundled `bid-bot/`;
-   else the bot repo is cloned there;
+2. components — `bid-bot`: the folder `bot_path` names is used as it is (`--update` fast-forwards a
+   checkout); else the bundled `bid-bot/` (the default); else the bot repo is cloned into
+   `brightstar-bid-bot` in `C:\` / `~/fsoi` / `--components-dir`;
    `capture` (this repo's `capture/`): `npm ci` + Playwright Chromium when `node_modules` is missing;
 3. `agent.toml` — written from a template, or only `bot_path` and missing `[[capture]]` track blocks
    are added (existing values are never changed; the token is never written). `--builtin-capture`
@@ -109,11 +110,13 @@ New bot code is loaded at the next bot reload / Chrome start; a platform update 
 
 The bot repo stays the place where the bot is developed (branch `develop`). `bid-bot/` in this repo
 is a copy of one bot commit, so the platform repo holds all the code; `bid-bot/SOURCE.json` records
-which commit. Refresh it with:
+which commit. Bot development happens in a git clone inside the platform folder, `.dev/brightstar-bid-bot`
+(gitignored; its `people/` can be a junction to `bid-bot/people`). Refresh the bundle from it with:
 
 ```powershell
-py -3.12 -m fsoi bidbot-sync --from C:\brightstar-bid-bot --ref develop --check   # privacy scan only
-py -3.12 -m fsoi bidbot-sync --from C:\brightstar-bid-bot --ref develop           # scan, then copy
+git clone -b develop https://github.com/brightstar-0813/brightstar-bid-bot .dev\brightstar-bid-bot   # once
+py -3.12 -m fsoi bidbot-sync --ref develop --check   # privacy scan only (default --from .dev\brightstar-bid-bot)
+py -3.12 -m fsoi bidbot-sync --ref develop           # scan, then copy
 ```
 
 Only committed, tracked files are copied (`git archive`; never `people/`, `.env`, `node_modules/`,

@@ -12,7 +12,7 @@ from fsoi.agent.screencast import Screencast
 from fsoi.agent.tasks import TaskStore
 from fsoi.llm import LLMConfig, resolve
 
-EXT = "jkhoiaahamddiojkmhhpnnjnkdjiiigj"
+EXT = "hhnemkpgmlfjhnclmlfbocblcnelhboo"
 
 
 def test_task_store_ids_dedupe_and_persist(tmp_path):

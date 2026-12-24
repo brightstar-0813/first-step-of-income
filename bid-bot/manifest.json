@@ -1,5 +1,6 @@
 {
   "manifest_version": 3,
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmyhHJxBBJSm9zRBLkqJFG7OGw3bDbIOtdAO5VxpqdQd7h4XqY6qFO8U97I5cf+yj9gm9ZRx+Rk0q1iR5n7iXz1aKdPb61iay2+DevczwFHGieu3Zxy4nE7bFu104XR9K1Vdlsa3VW8kMa1r7noEMBvg89y8+vaaQle1HONqKCUagrk+57fpQoUZ1XkEa7uqcAJ3LrsR2V22+N4r1xeAL7J3YH4p1qlshpzipG3dhexhwHXlb8B3bdZdZI2ybEqT2PTJ7F/T8C3EhcgjaTKjBOT2xHz2CtyfJvnxwARq62EiSQvKirnwn6MbGXI1vYErmajjbcVhuB3zC8XxOglFOkwIDAQAB",
   "name": "BrightStar Bid Bot",
   "description": "CSV batch resume & cover letters via ChatGPT or Claude — BrightStar Bid Bot.",
   "version": "1.9.7",

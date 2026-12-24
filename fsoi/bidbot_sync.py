@@ -12,7 +12,7 @@ it, after a privacy scan. The scan refuses the copy when a file holds:
 The report names only the file, line and kind of hit, never the matched value.
 Local data inside ``bid-bot/`` (``people/``, ``.env``, ``node_modules/``) is kept.
 
-    python -m fsoi bidbot-sync --from C:\\brightstar-bid-bot [--ref develop] [--check]
+    python -m fsoi bidbot-sync [--from .dev\\brightstar-bid-bot] [--ref develop] [--check]
 """
 from __future__ import annotations
 
@@ -206,8 +206,8 @@ def run(a: argparse.Namespace) -> int:
 
 def add_parser(sub) -> None:
     s = sub.add_parser("bidbot-sync", help="copy a bid-bot commit into bid-bot/ (privacy scan first)")
-    s.add_argument("--from", dest="src", default=str(C.default_root() / "brightstar-bid-bot"),
-                   help="the bid-bot git checkout (default C:\\brightstar-bid-bot)")
+    s.add_argument("--from", dest="src", default=str(C.PLATFORM_DIR / ".dev" / "brightstar-bid-bot"),
+                   help="the bid-bot git checkout (default: the dev clone .dev/brightstar-bid-bot)")
     s.add_argument("--ref", default="HEAD", help="commit / branch to copy (default HEAD)")
     s.add_argument("--check", action="store_true", help="scan only, copy nothing")
     s.add_argument("--terms", default="", help="extra file of private terms, one per line")

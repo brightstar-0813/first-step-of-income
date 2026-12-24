@@ -7,7 +7,7 @@ Requires=fsoi-xvfb.service
 Environment=DISPLAY=:99
 ExecStart=/usr/bin/google-chrome --remote-debugging-port=9222 --remote-debugging-address=127.0.0.1 \
   --profile-directory=Default --disable-background-timer-throttling --disable-renderer-backgrounding \
-  --disable-backgrounding-occluded-windows --load-extension=%h/brightstar-bid-bot --no-first-run
+  --disable-backgrounding-occluded-windows --load-extension=%h/first-step-of-income/bid-bot --no-first-run
 Restart=on-failure
 RestartSec=10
 

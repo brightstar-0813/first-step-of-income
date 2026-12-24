@@ -102,7 +102,7 @@ def test_active_port(tmp_path):
 
 
 def test_bot_pages_filter():
-    ext = "jkhoiaahamddiojkmhhpnnjnkdjiiigj"
+    ext = "hhnemkpgmlfjhnclmlfbocblcnelhboo"
     targets = [
         {"type": "page", "url": f"chrome-extension://{ext}/popup.html?ctx=window", "targetId": "a"},
         {"type": "page", "url": "chrome-extension://other/popup.html", "targetId": "b"},

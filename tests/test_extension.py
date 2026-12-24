@@ -3,7 +3,7 @@ import asyncio
 from fsoi.agent.cdp import CDPError
 from fsoi.agent.extension import ExtensionKeeper
 
-EXT = "jkhoiaahamddiojkmhhpnnjnkdjiiigj"
+EXT = "hhnemkpgmlfjhnclmlfbocblcnelhboo"
 POPUP = f"chrome-extension://{EXT}/popup.html?ctx=window"
 
 

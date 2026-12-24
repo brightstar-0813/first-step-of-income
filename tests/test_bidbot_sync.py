@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import json
 from pathlib import Path
 
@@ -80,8 +81,9 @@ def test_bundled_bot_is_part_of_platform(tmp_path, monkeypatch):
     assert d["part_of"] == "platform" and d["version"] == "1.2.3" and d["source"]["commit"] == "abc123"
     with pytest.raises(RuntimeError, match="part of the platform"):
         C.update(bot)
-    (root / "brightstar-bid-bot").mkdir(parents=True)           # a separate checkout wins
-    assert C.find("bid-bot", C.known(None, root)).dir == root / "brightstar-bid-bot"
+    (root / "brightstar-bid-bot").mkdir(parents=True)           # the bundled copy still wins
+    assert C.find("bid-bot", C.known(None, root)).dir == bundled
+    assert C.find("bid-bot", C.known(SimpleNamespace(bot_path=str(root / "brightstar-bid-bot")), root)).dir == root / "brightstar-bid-bot"
 
 
 def test_refuses_bundled_copy_as_source(tmp_path, monkeypatch, capsys):

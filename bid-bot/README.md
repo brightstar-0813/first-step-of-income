@@ -80,6 +80,8 @@ flowchart TD
 2. Enable **Developer mode**
 3. Click **Load unpacked**
 4. Select this extension folder (first run `npm run setup:people` — the extension needs `people/index.js`)
+   The manifest has a fixed `key`, so the extension id is always `hhnemkpgmlfjhnclmlfbocblcnelhboo`,
+   whatever folder or machine it is loaded from (its settings and data belong to that id).
 5. Open `https://chatgpt.com` or `https://claude.ai` (match the AI engine toggle) and stay logged in
 
 ## Development

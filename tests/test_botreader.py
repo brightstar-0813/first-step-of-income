@@ -3,7 +3,7 @@ import asyncio
 from fsoi.agent.botreader import PERSON_JS, BotReader, ScriptLibrary
 from fsoi.agent.guards import PersonPolicy
 
-EXT = "jkhoiaahamddiojkmhhpnnjnkdjiiigj"
+EXT = "hhnemkpgmlfjhnclmlfbocblcnelhboo"
 
 
 class FakeCDP:

@@ -14,7 +14,7 @@
  *   action: "append" (default) | "listRows" | "listLinks" | "listCaptureJobs" | "markApplied"
  *           | "appendWarehouse" | "replaceWarehouse"   (jobs warehouse, used by brightstar-sf-job-capture)
  *
- * SHARED SCRIPT: brightstar-bid-bot and brightstar-sf-job-capture deploy to the SAME web app.
+ * SHARED SCRIPT: the bid-bot and the capture engine deploy to the SAME web app.
  * Keep apps-script/Code.gs identical in both repos — deploying either one must keep every action.
  *   spreadsheetId, optional sheetName (tab per profile; created if missing)
  *   listCaptureJobs also accepts sheetGid (from the sheet URL ?gid= / #gid=)
