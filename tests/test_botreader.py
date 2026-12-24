@@ -1,4 +1,5 @@
 import asyncio
+from pathlib import Path
 
 from fsoi.agent.botreader import PERSON_JS, BotReader, ScriptLibrary
 from fsoi.agent.guards import PersonPolicy
@@ -46,3 +47,10 @@ def test_loading_page_is_not_reported_as_other_person(tmp_path):
     cdp = FakeCDP({"A": None})
     snap = asyncio.run(BotReader(cdp, PersonPolicy(["person-a"]), ScriptLibrary(tmp_path), EXT).snapshot())
     assert snap["bots"][0]["loading"] is True and ("A0000000", "state") not in cdp.calls
+
+
+def test_track_is_the_active_one_not_the_profile_form():
+    # The form's select shows its first option (sf) until the form is opened.
+    assert ".role-track-btn.is-active" in PERSON_JS and "RoleTrackSelect" not in PERSON_JS
+    html = (Path(__file__).parent.parent / "bid-bot" / "popup.html").read_text(encoding="utf-8")
+    assert "role-track-btn" in html and 'id="personSection"' in html

@@ -13,7 +13,7 @@ from .cdp import CDPClient, CDPError
 from .guards import PersonPolicy, assert_read_only_script
 
 PERSON_JS = """() => ({ person: document.querySelector('#profileSelect')?.value || null,
-  track: document.querySelector('#inlineRoleTrackSelect')?.value || null,
+  track: document.querySelector('#personSection .role-track-btn.is-active')?.dataset.track || null,
   hasBatchMode: Boolean(document.querySelector('#batchModeApply')) })"""
 
 
