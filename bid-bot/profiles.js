@@ -39,6 +39,7 @@ import {
   resolveOutputDirForPerson
 } from "./resume-profile.js";
 import { DEFAULT_TEMPLATE_ID } from "./templates/index.js";
+import { splitPersonLocation } from "./standard-answers.js";
 import { clearQa, cloneQaBank } from "./qa-store.js";
 import {
   resolveSheetTabNameForPerson,
@@ -1240,6 +1241,7 @@ export async function getAutofillContact() {
   const person = await getActivePerson();
   const location = person.location || "";
   const parts = location.split(",").map((s) => s.trim()).filter(Boolean);
+  const place = splitPersonLocation(location);
   return {
     name: person.name || person.label || "",
     email: person.email || "",
@@ -1248,8 +1250,8 @@ export async function getAutofillContact() {
     location,
     address: person.address || "",
     zip: person.zip || "",
-    city: parts[0] || "",
-    state: parts[1] || "",
+    city: place.city,
+    state: place.state,
     country: parts[2] || parts[parts.length - 1] || "",
     gender: person.gender || "",
     ethnicity: person.ethnicity || "",
@@ -1392,15 +1394,7 @@ function splitPersonName(name) {
 }
 
 function parsePersonLocation(location) {
-  const parts = String(location || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  return {
-    city: parts[0] || "",
-    state: parts.length >= 2 ? parts[1] : "",
-    country: parts.length >= 3 ? parts[parts.length - 1] : ""
-  };
+  return splitPersonLocation(location);
 }
 
 function yesNoToken(value) {

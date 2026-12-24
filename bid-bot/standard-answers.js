@@ -151,6 +151,18 @@ export function isPriorEmploymentQuestion(label, company = "") {
 /** Standard answer for "worked here / for this company before?" (user rule, all profiles). */
 export const PRIOR_EMPLOYMENT_ANSWER = "No";
 
+/**
+ * The option that says "No" when a list has no plain No ("I have not previously been employed at X",
+ * "Never worked here"). "" unless exactly one option denies it.
+ */
+export function priorEmploymentOption(options = []) {
+  const opts = (Array.isArray(options) ? options : []).map((o) => String(o || "").trim()).filter(Boolean);
+  const denies = opts.filter((o) =>
+    /\b(never|not|haven['’]?t|no)\b/i.test(o) && /\b(employ\w*|work\w*)\b/i.test(o) && !/\b(prefer|sure|say|disclose|answer)\b/i.test(o)
+  );
+  return denies.length === 1 ? denies[0] : "";
+}
+
 // @pure-begin sms-consent (same rule as content/autofill.js block sms-consent)
 /**
  * SMS / text-message opt-in questions ("I agree to receive text messages about my application",
@@ -219,6 +231,22 @@ export function contactScreenerKey(label) {
     return "zipCode";
   }
   return "";
+}
+
+const COUNTRY_RE = /^(us|usa|u\.s\.?(a\.?)?|united states( of america)?|america|canada)$/i;
+
+/**
+ * "City, State, Country" -> parts. With two parts the second may be the country ("New York, United
+ * States"): it is never used as the state, and a first part that is a US state name is the state.
+ */
+export function splitPersonLocation(location) {
+  const parts = String(location || "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (parts.length === 2 && COUNTRY_RE.test(parts[1])) {
+    const isState = Object.values(US_STATE_NAMES).some((n) => n.toLowerCase() === parts[0].toLowerCase());
+    // New York is both a city and a state; any other bare state name is not a city.
+    return { city: isState && !/^new york$/i.test(parts[0]) ? "" : parts[0], state: isState ? parts[0] : "", country: parts[1] };
+  }
+  return { city: parts[0] || "", state: parts[1] || "", country: parts.length >= 3 ? parts[parts.length - 1] : "" };
 }
 
 function normOpt(s) {

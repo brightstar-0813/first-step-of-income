@@ -1,10 +1,10 @@
 {
   "repo": "https://github.com/brightstar-0813/brightstar-bid-bot.git",
   "ref": "develop",
-  "commit": "65fd5f8da6767a87a4219537eabf6fdf92edc03e",
-  "commit_date": "2026-12-24T10:59:31-08:00",
-  "subject": "Settings: extra resume rewrites (off / 1 / 2); always save the picked template",
+  "commit": "7c55e000df3223e71345d42f9b1da897ce895841",
+  "commit_date": "2026-12-24T12:08:55-08:00",
+  "subject": "Greenhouse dropdowns: long questions, own option lists, prior-employment option, country is not a state",
   "version": "1.9.7",
-  "files": 313,
-  "synced": "2026-12-24T18:59:44+00:00"
+  "files": 314,
+  "synced": "2026-12-24T20:09:08+00:00"
 }

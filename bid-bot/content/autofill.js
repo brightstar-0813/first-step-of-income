@@ -2040,7 +2040,7 @@
       }
     }
 
-    const own = nearestOwnFieldLabel(el);
+    const own = nearestOwnFieldLabel(el) || longOwnLabelFor(el);
     if (own) return own;
 
     const candidates = [];
@@ -2117,12 +2117,28 @@
       const t = cleanLabelText(c);
       if (!t || t.length < 3 || t.length > 220) continue;
       if (isPageChromeLabel(t) || isBareChoiceOptionLabel(t)) continue;
-      if (/^(select one|please select|choose|--)$/i.test(t)) continue;
+      if (/^(select one|select|please select|choose|--)(\.{3}|…)?$/i.test(t)) continue;
       if (t.length <= 80) short.push(t);
       else rest.push(t);
     }
     if (short.length) return short[0];
     return rest[0] || "";
+  }
+
+  /**
+   * A long question in the control's own <label for> (Affirm / Greenhouse 2026-12-24: the 123-character
+   * future-sponsorship question lost to the "Select..." placeholder and the field was never filled).
+   * Radio / checkbox labels are options, not questions.
+   */
+  function longOwnLabelFor(el) {
+    if (!el?.id || /^(radio|checkbox)$/i.test(el.type || "")) return "";
+    let t = "";
+    try {
+      t = textFromLabelElement(labelByForId(el));
+    } catch (err) {
+      globalThis.__bbSwallow?.(err);
+    }
+    return t.length > 80 && t.length <= 400 && !isPageChromeLabel(t) ? t : "";
   }
 
   /** Label that belongs to this control, not a later question on the same page. */
@@ -3681,10 +3697,28 @@
     return lb ? collectVisibleOptions(lb) : [];
   }
 
+  /** An option in a list that another control names as its own (a menu still open from the last field). */
+  function isOtherControlsOption(node, ownerEl) {
+    const id = node.closest?.('[role="listbox"]')?.id;
+    if (!id) return false;
+    const q = CSS.escape(id);
+    return [...document.querySelectorAll(`[aria-controls~="${q}"], [aria-owns~="${q}"]`)].some(
+      (el) => el !== ownerEl && !el.contains(ownerEl) && !ownerEl.contains?.(el)
+    );
+  }
+
+  /** Close one react-select's menu (Escape on its own input), so the next field starts clean. */
+  function closeOwnMenu(el) {
+    if (el?.getAttribute?.("aria-expanded") !== "true") return;
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", bubbles: true, cancelable: true }));
+  }
+
   async function waitForOptions(attempts = 8, delayMs = 80, ownerEl = null) {
     for (let i = 0; i < attempts; i += 1) {
       const own = ownerEl ? ownVisibleOptions(ownerEl) : [];
-      const options = own.length ? own : collectVisibleOptions(document);
+      const options = own.length
+        ? own
+        : collectVisibleOptions(document).filter((node) => !ownerEl || !isOtherControlsOption(node, ownerEl));
       if (options.length) return options;
       await sleep(delayMs);
     }
@@ -3940,6 +3974,9 @@
 
   function isChoiceChip(el) {
     if (!el || el.disabled || isNavOrSubmitChip(el) || isEditorChrome(el)) return false;
+    // A react-select's own "Clear selections" / "Toggle flyout" buttons and upload-source buttons are no answers.
+    if (el.closest?.(".select__control, [class*='select__control'], [class*='select__indicator']")) return false;
+    if (/^(attach|dropbox|google drive|enter manually)$/i.test(buttonChoiceText(el))) return false;
     const tag = el.tagName.toLowerCase();
     const t = buttonChoiceText(el);
     if (!t || t.length > 60) return false;
@@ -5945,7 +5982,8 @@
       let options = [];
       const expanded = el.getAttribute("aria-expanded") === "true";
       if (expanded) {
-        options = collectVisibleOptions(document)
+        const own = ownVisibleOptions(el);
+        options = (own.length ? own : collectVisibleOptions(document).filter((n) => !isOtherControlsOption(n, el)))
           .map((node) => cleanLabelText(node.textContent))
           .filter(Boolean)
           .slice(0, 40);
@@ -5953,7 +5991,7 @@
         // Open briefly so choice AI / bank get real options — never free-text into the search box.
         try {
           openReactSelect(el);
-          const nodes = await waitForOptions(8, 80);
+          const nodes = await waitForOptions(8, 80, el);
           options = nodes
             .map((node) => cleanLabelText(node.textContent))
             .filter((t) => t && !EDITOR_STYLE_OPTION_RE.test(t))
@@ -5962,6 +6000,7 @@
           options = [];
         } finally {
           dismissOpenMenus();
+          closeOwnMenu(el);
           await sleep(40);
         }
       }

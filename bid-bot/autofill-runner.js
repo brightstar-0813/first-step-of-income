@@ -48,6 +48,7 @@ import {
   workEligibilityAnswer,
   workEligibilityKind,
   PRIOR_EMPLOYMENT_ANSWER,
+  priorEmploymentOption,
   SCREENING_CONSENT_ANSWER,
   contactScreenerAnswer,
   contactScreenerKey,
@@ -1894,8 +1895,11 @@ async function resolveQuestionAnswers(
     }
     if (isPriorEmploymentQuestion(q.label, rowCompany)) {
       const opts = choice ? q.options || [] : [];
-      if (choice && (!opts.length || choiceAnswerMatchesOptions(PRIOR_EMPLOYMENT_ANSWER, opts))) {
-        resolved.push({ id: q.id, answer: PRIOR_EMPLOYMENT_ANSWER, source: "standard", options: opts });
+      const answer = !opts.length || choiceAnswerMatchesOptions(PRIOR_EMPLOYMENT_ANSWER, opts)
+        ? PRIOR_EMPLOYMENT_ANSWER
+        : priorEmploymentOption(opts);
+      if (choice && answer) {
+        resolved.push({ id: q.id, answer, source: "standard", options: opts });
         extraHits += 1;
       }
       continue;
