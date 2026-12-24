@@ -145,7 +145,8 @@ class Agent:
         return self.components
 
     def _update_allowed(self, comp) -> None:
-        if comp.kind == "bot":
+        bundled = comp.kind == "platform" and any(c.kind == "bot" and comps_mod.is_bundled_bot(c.dir) for c in self._components())
+        if comp.kind == "bot" or bundled:
             busy = [b.get("person") for b in (self.last_state or {}).get("bots") or []
                     if str((b.get("state") or {}).get("batch") or "idle").lower() not in IDLE_BATCH]
             if busy:

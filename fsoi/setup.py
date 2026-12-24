@@ -1,7 +1,8 @@
 ﻿"""``python -m fsoi setup`` â€” install the whole platform on a device in one go.
 
 1. pip installs the platform requirements;
-2. components: the bid-bot folder that is already there, else a clone from GitHub (``--update``
+2. components: the bid-bot folder that is already there, else the copy bundled with the platform
+   (``bid-bot/``), else a clone from GitHub (``--update``
    also fast-forwards it); the built-in capture engine (``capture/``) gets ``npm ci`` (+ Playwright
    Chromium) when node_modules is missing;
 3. agent.toml: written from a template if missing, else only ``bot_path`` and missing
@@ -153,6 +154,11 @@ def run(a: argparse.Namespace) -> int:
                 d = C.info(c)
                 say(f"  {c.name:11} {d.get('version') or '-':8} node_modules {'ok' if d.get('installed') else 'MISSING'}, "
                     f"chromium {'ok' if d.get('chromium') else 'missing (only needed for browser sources)'}  {c.dir}")
+                continue
+            if d.get("part_of") == "platform":   # the bot copy bundled with the platform (bid-bot/)
+                src = d.get("source") or {}
+                say(f"  {c.name:11} {d.get('version') or '-':8} bundled with the platform "
+                    f"(from {src.get('ref', '-')}@{str(src.get('commit', '-'))[:10]})  {c.dir}")
                 continue
             if not d["exists"]:
                 if check:

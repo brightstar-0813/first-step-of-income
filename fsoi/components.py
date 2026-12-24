@@ -1,7 +1,8 @@
 """Components: what this platform runs.
 
-- ``bid-bot``   the BrightStar Bid Bot Chrome extension, a separate GitHub repo linked by URL
-                (works on its own; never depends on this repo)
+- ``bid-bot``   the BrightStar Bid Bot Chrome extension. Developed in its own GitHub repo (works on
+                its own; never depends on this repo); a reviewed snapshot is bundled under ``bid-bot/``
+                (``python -m fsoi bidbot-sync``), used when no separate checkout is there
 - ``capture``   the job-capture engine (Node + Playwright, tracks sf / fs / de / ai), built into this
                 repo under ``capture/``; it is updated together with the platform
 - ``platform``  this repo (First Step of Income)
@@ -24,6 +25,7 @@ from pathlib import Path
 GITHUB = "https://github.com/brightstar-0813"
 PLATFORM_DIR = Path(__file__).resolve().parent.parent
 ENGINE_DIR = PLATFORM_DIR / "capture"
+BUNDLED_BOT = PLATFORM_DIR / "bid-bot"
 TRACKS = ("sf", "fs", "de", "ai")
 
 
@@ -48,14 +50,37 @@ def default_root() -> Path:
 
 
 def known(cfg=None, root: Path | None = None, bot_branch: str = "") -> list[Component]:
-    """All components, at the folder agent.toml names, else ``root/<repo>``."""
+    """All components. The bot: the folder agent.toml names, else a checkout at ``root/<repo>``, else
+    the copy bundled with the platform (``bid-bot/``), else ``root/<repo>`` (to be cloned)."""
     root = Path(root) if root else default_root()
     bot_dir = getattr(cfg, "bot_path", "") or ""
-    out = [Component("bid-bot", "brightstar-bid-bot", "bot",
-                     Path(bot_dir) if bot_dir and Path(bot_dir).exists() else root / "brightstar-bid-bot", branch=bot_branch)]
+    checkout = root / "brightstar-bid-bot"
+    if bot_dir and Path(bot_dir).exists():
+        bot = Path(bot_dir)
+    elif checkout.exists() or not is_bundled_bot(BUNDLED_BOT):
+        bot = checkout
+    else:
+        bot = BUNDLED_BOT
+    out = [Component("bid-bot", "brightstar-bid-bot", "bot", bot, branch=bot_branch)]
     out.append(Component("capture", "first-step-of-income", "capture", ENGINE_DIR))
     out.append(Component("platform", "first-step-of-income", "platform", PLATFORM_DIR))
     return out
+
+
+def is_bundled_bot(d: Path) -> bool:
+    """The platform's own bot copy (has the manifest; lives at ``PLATFORM_DIR/bid-bot``)."""
+    try:
+        return Path(d).resolve() == BUNDLED_BOT.resolve() and (BUNDLED_BOT / "manifest.json").exists()
+    except OSError:
+        return False
+
+
+def bundled_source() -> dict:
+    """SOURCE.json of the bundled bot: which bot repo commit the snapshot came from."""
+    try:
+        return json.loads((BUNDLED_BOT / "SOURCE.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
 def find(name: str, comps: list[Component]) -> Component:
@@ -114,6 +139,11 @@ def info(c: Component) -> dict:
         d["installed"] = (c.dir / "node_modules").is_dir()
         d["chromium"] = playwright_chromium_ready(c)
         d["part_of"] = "platform"
+        return d
+    if c.kind == "bot" and is_bundled_bot(c.dir):
+        src = bundled_source()
+        d["part_of"] = "platform"
+        d["source"] = {k: src.get(k) for k in ("ref", "commit", "commit_date", "subject", "synced") if src.get(k)}
         return d
     if not (c.dir / ".git").exists():
         d["git"] = False
@@ -208,6 +238,8 @@ def update(c: Component) -> dict:
     """Fast-forward to the upstream branch. Refuses on local changes; never resets or discards."""
     if c.kind == "capture":
         raise RuntimeError("the capture engine is part of the platform: update the platform")
+    if c.kind == "bot" and is_bundled_bot(c.dir):
+        raise RuntimeError("the bundled bid-bot is part of the platform: update the platform")
     d = info(c)
     if not d["exists"]:
         raise RuntimeError(f"{c.name} is not installed (run: python -m fsoi setup)")
@@ -226,6 +258,8 @@ def update(c: Component) -> dict:
         res["files"] = len(files)
         if c.kind == "platform" and any(f in ("capture/package.json", "capture/package-lock.json") for f in files):
             res.update(npm_install(Component("capture", c.repo, "capture", ENGINE_DIR)))
+        if c.kind == "platform" and any(f.startswith("bid-bot/") for f in files):
+            res["note"] = "bundled bot changed: used after the next bot reload or Chrome start (while the batch is idle)"
         if c.kind == "bot":
             res["note"] = "new bot code is used after the next bot reload or Chrome start (while the batch is idle)"
         if c.kind == "platform":

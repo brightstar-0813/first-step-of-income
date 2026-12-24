@@ -77,7 +77,8 @@ def test_bot_update_refused_unless_idle(tmp_path):
     from fsoi.agent.main import Agent
     bot = C.Component("bid-bot", "brightstar-bid-bot", "bot", tmp_path)
     fake = types.SimpleNamespace(last_state={"bots": [{"person": "person-a", "state": {"batch": "running"}}]},
-                                 captures=types.SimpleNamespace(is_running=lambda n: False))
+                                 captures=types.SimpleNamespace(is_running=lambda n: False),
+                                 _components=lambda: [bot])
     with pytest.raises(PermissionError):
         Agent._update_allowed(fake, bot)
     fake.last_state["bots"][0]["state"]["batch"] = "paused"
@@ -92,3 +93,13 @@ def test_bot_update_refused_unless_idle(tmp_path):
         Agent._update_allowed(fake, plat)
     fake.captures.is_running = lambda n: False
     Agent._update_allowed(fake, plat)
+    fake.last_state["bots"][0]["state"]["batch"] = "running"
+    Agent._update_allowed(fake, plat)                   # separate bot checkout: platform update is fine
+    import fsoi.components as comps
+    orig = comps.is_bundled_bot
+    comps.is_bundled_bot = lambda d: True               # the bot in use is the platform's bundled copy
+    try:
+        with pytest.raises(PermissionError):
+            Agent._update_allowed(fake, plat)
+    finally:
+        comps.is_bundled_bot = orig

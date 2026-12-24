@@ -74,12 +74,16 @@ vps\install-agent.ps1 -DeviceId vps-1 -HubUrl ws://<PC tailscale IP>:8790/ws/age
 
 ### One command: `python -m fsoi setup`
 
-The platform is complete on its own. The capture engine is part of it (`capture/`); the bid-bot
-stays a separate repo and keeps working without it. `setup` links the bot by GitHub URL:
+The platform is complete on its own. The capture engine is part of it (`capture/`). The bid-bot is
+developed in its own repo ([brightstar-bid-bot](https://github.com/brightstar-0813/brightstar-bid-bot))
+and keeps working without the platform; a reviewed snapshot of it is bundled here under `bid-bot/`
+(see *Bundled bid-bot* below). `setup` uses a bot checkout that is already there, else the bundled copy,
+else clones the bot repo:
 
 1. `pip install -r requirements.txt`;
-2. components — `bid-bot` (`brightstar-bid-bot`): a missing folder is cloned (to `C:\` / `~/fsoi`,
-   or `--components-dir`), an existing one is used as it is (`--update` fast-forwards it);
+2. components — `bid-bot`: an existing checkout (`bot_path`, or `brightstar-bid-bot` in `C:\` / `~/fsoi`
+   / `--components-dir`) is used as it is (`--update` fast-forwards it); else the bundled `bid-bot/`;
+   else the bot repo is cloned there;
    `capture` (this repo's `capture/`): `npm ci` + Playwright Chromium when `node_modules` is missing;
 3. `agent.toml` — written from a template, or only `bot_path` and missing `[[capture]]` track blocks
    are added (existing values are never changed; the token is never written). `--builtin-capture`
@@ -100,6 +104,26 @@ checkout has local changes, for the bot while a batch is not idle, and for the p
 capture runs. The capture engine is updated with the platform (npm runs when its package files change).
 New bot code is loaded at the next bot reload / Chrome start; a platform update needs a restart of
 `FSOI-Agent` / `FSOI-Hub`.
+
+### Bundled bid-bot (`bid-bot/`)
+
+The bot repo stays the place where the bot is developed (branch `develop`). `bid-bot/` in this repo
+is a copy of one bot commit, so the platform repo holds all the code; `bid-bot/SOURCE.json` records
+which commit. Refresh it with:
+
+```powershell
+py -3.12 -m fsoi bidbot-sync --from C:\brightstar-bid-bot --ref develop --check   # privacy scan only
+py -3.12 -m fsoi bidbot-sync --from C:\brightstar-bid-bot --ref develop           # scan, then copy
+```
+
+Only committed, tracked files are copied (`git archive`; never `people/`, `.env`, `node_modules/`,
+which stay local and are gitignored). Before copying, a privacy scan refuses the snapshot if it finds
+secrets (Slack webhooks, Apps Script deployments, sheet ids, tokens, keys) or any name, email or phone
+from the local `people/*/person.json` files (plus `%LOCALAPPDATA%\FirstStepOfIncome\private-terms.txt`);
+it reports file and line, never the matched text. Fix such hits in the bot repo, then sync again.
+The bundled copy is updated with the platform (refused while a batch is not idle when it is the bot in
+use). A device that already loads the bot from its own checkout keeps that folder: an unpacked
+extension's id depends on its path.
 
 Use each part alone if you prefer: the bid-bot as a plain Chrome extension, the capture engine with
 `node src/capture.js --track sf` in `capture/`, or the platform without either (empty `bot_path`,

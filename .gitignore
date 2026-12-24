@@ -10,3 +10,8 @@ hub.toml
 *.sqlite
 *.db
 data/
+
+# bundled bid-bot: local-only parts
+bid-bot/people/
+bid-bot/.env
+bid-bot/node_modules/
