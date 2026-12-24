@@ -1,0 +1,21 @@
+# Local secrets — do not commit
+.env
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Node
+node_modules/
+
+# Leftover tooling artifacts (if any)
+dist/
+*.tsbuildinfo
+coverage/
+playwright-report/
+test-results/
+.next/
+.storage/
+
+# Person data — one file per person, local only (template: people.example/)
+people/

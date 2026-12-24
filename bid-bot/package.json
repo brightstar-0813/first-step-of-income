@@ -1,0 +1,19 @@
+{
+  "name": "brightstar-auto-apply-bot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup:people": "node scripts/setup-people.js",
+    "people": "node scripts/people.js",
+    "people:import": "node scripts/people.js import",
+    "people:export": "node scripts/people.js export",
+    "check": "node scripts/setup-people.js && node scripts/people.js check --summary && node scripts/check.js && eslint . --quiet",
+    "pretest": "node scripts/setup-people.js",
+    "test": "node --test \"./tests/**/*.test.js\"",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "eslint": "^10.17.0",
+    "globals": "^17.15.1"
+  }
+}

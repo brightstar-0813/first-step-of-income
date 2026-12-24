@@ -1,0 +1,1352 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>BrightStar Bid Bot</title>
+    <script src="theme-boot.js"></script>
+    <link rel="stylesheet" href="themes.css" />
+    <link rel="stylesheet" href="popup.css" />
+    <link rel="stylesheet" href="profile-editor.css" />
+    <link rel="stylesheet" href="ui-dialog.css" />
+    <link rel="stylesheet" href="ui-toast.css" />
+  </head>
+  <body>
+    <main class="app">
+      <header class="topbar">
+        <div class="topbar-main">
+          <div class="brand">
+            <img src="icons/brightstar-mark.gif" alt="" class="brand-icon" />
+            <div class="brand-copy">
+              <h1>BrightStar Bid Bot</h1>
+            </div>
+          </div>
+          <div class="topbar-actions">
+            <div class="theme-picker" role="group" aria-label="Theme">
+              <div class="theme-swatches" id="themeSwatches"></div>
+            </div>
+            <button
+              type="button"
+              id="openAsWindow"
+              class="ghost compact icon-button topbar-icon"
+              title="Open window"
+              aria-label="Open window"
+            ></button>
+            <button
+              type="button"
+              id="keepOpen"
+              class="ghost compact icon-button topbar-icon"
+              title="Side panel"
+              aria-label="Side panel"
+            ></button>
+          </div>
+        </div>
+      </header>
+
+      <nav class="main-tabs" role="tablist" aria-label="BrightStar">
+        <button
+          type="button"
+          class="main-tab is-active"
+          id="mainTabBid"
+          data-main-tab="bid"
+          role="tab"
+          aria-selected="true"
+          aria-controls="mainPanelBid"
+        >
+          Bid
+        </button>
+        <button
+          type="button"
+          class="main-tab"
+          id="mainTabSettings"
+          data-main-tab="settings"
+          role="tab"
+          aria-selected="false"
+          aria-controls="mainPanelSettings"
+        >
+          Settings
+        </button>
+      </nav>
+
+      <div class="app-body">
+        <div class="main-panel is-active" id="mainPanelBid" data-main-panel="bid" role="tabpanel" aria-labelledby="mainTabBid">
+        <div class="allow-batch-switch" role="group" aria-label="Allow batch process">
+          <span class="allow-batch-label">Allow batch process</span>
+          <div class="allow-batch-chips" role="radiogroup" aria-label="Allow batch process">
+            <button
+              type="button"
+              class="allow-batch-chip is-active"
+              id="allowBatchYes"
+              data-allow-batch="yes"
+              aria-pressed="true"
+              title="CSV queue and batch enabled"
+            >
+              Yes
+            </button>
+            <button
+              type="button"
+              class="allow-batch-chip"
+              id="allowBatchNo"
+              data-allow-batch="no"
+              aria-pressed="false"
+              title="Manual bid only (no batch)"
+            >
+              No
+            </button>
+          </div>
+        </div>
+
+        <!-- Jobs queue (CSV + shared batch) — when Allow batch process is Yes -->
+        <section class="section section-hero" id="jobsSection">
+          <header class="section-header">
+            <span class="step" id="jobsStepNum" aria-hidden="true">1</span>
+            <div class="section-copy">
+              <p class="section-title">Jobs queue</p>
+            </div>
+          </header>
+          <div class="batch-source" role="group" aria-label="Batch job source">
+            <span class="batch-source-label">Load from</span>
+            <div class="batch-source-track">
+              <button
+                type="button"
+                class="batch-source-btn active"
+                id="batchSourceCsv"
+                data-batch-source="csv"
+                aria-pressed="true"
+              >
+                CSV
+              </button>
+              <button
+                type="button"
+                class="batch-source-btn"
+                id="batchSourceSheet"
+                data-batch-source="sheet"
+                aria-pressed="false"
+              >
+                Google Sheet
+              </button>
+            </div>
+          </div>
+          <div id="csvBatchSourcePanel" class="batch-source-panel">
+            <div class="field file-field resume-file-field">
+              <span>Upload jobs CSV</span>
+              <div class="resume-file-row">
+                <button
+                  type="button"
+                  id="csvFileBtn"
+                  class="ghost compact icon-button"
+                  title="Upload jobs CSV"
+                  aria-label="Upload jobs CSV"
+                ></button>
+                <span id="csvFileName" class="resume-file-name">No file chosen</span>
+                <input id="csvFile" type="file" accept=".csv,text/csv" tabindex="-1" />
+              </div>
+            </div>
+            <div class="row row-2">
+              <button type="button" id="csvRefresh" class="ghost" title="Re-read CSV">
+                Refresh CSV
+              </button>
+              <button type="button" id="csvPinFile" class="ghost" title="Pin a local CSV">
+                Pin local CSV…
+              </button>
+            </div>
+            <button type="button" class="panel-toggle" id="toggleCsvSourcePanel" aria-expanded="false">
+              Auto-source settings
+            </button>
+            <div class="panel-body" id="csvSourcePanelBody" hidden>
+              <div class="grid-2">
+                <label class="field">
+                  <span>Poll every (minutes)</span>
+                  <input id="csvPollMinutes" type="number" min="5" max="720" step="5" value="30" />
+                </label>
+                <label class="field checkbox-field">
+                  <span>Enable URL poll</span>
+                  <input id="csvUrlEnabled" type="checkbox" />
+                </label>
+              </div>
+              <label class="field">
+                <span>CSV URL (http/https — cron publishes here)</span>
+                <input id="csvUrl" type="url" placeholder="https://example.com/jobs_latest.csv" autocomplete="off" />
+              </label>
+              <div class="grid-2">
+                <label class="field checkbox-field">
+                  <span>Poll pinned local file</span>
+                  <input id="csvPinEnabled" type="checkbox" />
+                </label>
+                <label class="field checkbox-field">
+                  <span>Native OS watcher</span>
+                  <input id="csvNativeEnabled" type="checkbox" />
+                </label>
+              </div>
+              <label class="field">
+                <span>Native watch path (optional)</span>
+                <input
+                  id="csvNativePath"
+                  type="text"
+                  placeholder="D:\Jobs\jobs_latest.csv"
+                  autocomplete="off"
+                />
+              </label>
+              <p class="hint" id="csvPinHint">No local CSV pinned.</p>
+              <p class="hint" id="csvSourceStatus">Auto-source idle.</p>
+              <p class="hint" id="csvExtensionIdHint"></p>
+              <div class="row row-2">
+                <button type="button" id="csvSourceSave" class="primary">Save source settings</button>
+                <button type="button" id="csvClearPin" class="ghost danger">Clear pin</button>
+              </div>
+            </div>
+          </div>
+          <div id="sheetBatchSourcePanel" class="batch-source-panel" hidden>
+            <label class="field">
+              <span>Jobs sheet URL</span>
+              <input
+                id="jobsSheetSourceUrl"
+                type="url"
+                placeholder="https://docs.google.com/spreadsheets/d/…/edit?gid=…"
+                autocomplete="off"
+              />
+            </label>
+            <label class="field">
+              <span>Capture tab</span>
+              <input
+                id="jobsSheetSourceTab"
+                type="text"
+                placeholder="US-SF-Jobs"
+                autocomplete="off"
+              />
+            </label>
+            <div class="row row-2">
+              <button type="button" id="loadSheetJobsBtn" class="primary" title="Load jobs from the sheet URL">
+                Load from sheet
+              </button>
+              <button type="button" id="saveJobsSheetUrlBtn" class="ghost" title="Save jobs sheet URL">
+                Save URL
+              </button>
+            </div>
+            <p class="hint" id="jobsSheetSourceStatus">gid= preferred; Capture tab used if missing. Ready/Applied go to the person tab.</p>
+          </div>
+          <div class="channel-toggle" role="group" aria-label="Job source filter">
+            <span class="channel-label">Source filter</span>
+            <div class="channel-grid">
+              <button type="button" class="channel-btn" id="filterBuiltin" data-filter="builtin" title="Build files">
+                Builtin
+              </button>
+              <button type="button" class="channel-btn" id="filterHimalayas" data-filter="himalayas" title="Build files">
+                Himalayas
+              </button>
+              <button type="button" class="channel-btn" id="filterGreenhouse" data-filter="greenhouse" title="Build files">
+                Greenhouse
+              </button>
+              <button type="button" class="channel-btn active" id="filterDice" data-filter="dice" title="Build and submit">
+                Dice
+              </button>
+              <button type="button" class="channel-btn" id="filterLinkedIn" data-filter="linkedin" title="LinkedIn">
+                LinkedIn
+              </button>
+              <button type="button" class="channel-btn" id="filterJobright" data-filter="jobright" title="Jobright">
+                Jobright
+              </button>
+              <button type="button" class="channel-btn" id="filterWorkday" data-filter="workday" title="Build files">
+                Workday
+              </button>
+              <!-- Indeed filter kept in DOM but hidden — auto-apply not supported right now -->
+              <button type="button" class="channel-btn" id="filterIndeed" data-filter="indeed" title="Indeed" hidden>
+                Indeed
+              </button>
+              <button type="button" class="channel-btn" id="filterEtc" data-filter="etc" title="Other boards">
+                Other
+              </button>
+              <button type="button" class="channel-btn" id="filterAll" data-filter="all" title="Files only">
+                All
+              </button>
+            </div>
+            <p class="hint" id="sourceSubmitHint">Dice: builds files and submits.</p>
+          </div>
+          <div id="csvSummary" class="csv-summary is-idle">
+            <span class="summary-idle">No jobs loaded</span>
+          </div>
+          <label class="field">
+            <span>Output folder (under Downloads)</span>
+            <input id="outputDir" type="text" placeholder="Jordan-SF" autocomplete="off" />
+          </label>
+          <p class="hint" id="outputDirHint">Sheet tab name. Saved under Downloads.</p>
+          <div class="allow-batch-switch batch-mode-switch" role="group" aria-label="Batch mode">
+            <span class="allow-batch-label">Batch mode</span>
+            <div class="allow-batch-chips" role="radiogroup" aria-label="Batch mode">
+              <button
+                type="button"
+                class="allow-batch-chip"
+                id="batchModeGenerate"
+                data-batch-mode="generate"
+                aria-pressed="false"
+                title="Build files only — no applying"
+              >
+                Generate
+              </button>
+              <button
+                type="button"
+                class="allow-batch-chip"
+                id="batchModeApply"
+                data-batch-mode="apply"
+                aria-pressed="false"
+                title="Build files, then apply each job before the next (all sources)"
+              >
+                Generate + Apply
+              </button>
+            </div>
+          </div>
+          <label class="checkbox-field toggle-field">
+            <span>Skip other titles at companies already applied to</span>
+            <input
+              type="checkbox"
+              id="skipSameCompanyToggle"
+              title="Pre-check: skip a row when another row at the same employer is already Applied (any title). Placeholder names like Company / Confidential never match."
+            />
+          </label>
+          <details class="applied-companies-import" id="appliedCompaniesPanel">
+            <summary id="appliedCompaniesSummary">Applied companies</summary>
+            <textarea
+              id="appliedCompaniesImport"
+              rows="3"
+              placeholder="One company per line, or comma separated"
+              title="Employers already applied to outside the queue (e.g. confirmed only by an email receipt). Added to the active person's applied-company history used by the skip above."
+            ></textarea>
+            <button type="button" id="appliedCompaniesImportBtn" class="ghost">Add to applied companies</button>
+            <p class="hint" id="appliedCompaniesImportStatus" role="status"></p>
+            <ul id="appliedCompaniesManualList" class="applied-companies-manual"></ul>
+          </details>
+          <label class="checkbox-field toggle-field">
+            <span>Skip hybrid / on-site postings (remote only)</span>
+            <input
+              type="checkbox"
+              id="skipHybridOnsiteToggle"
+              title="Pre-check: skip a pending row whose posting clearly says hybrid or on-site (days in the office, on-site in a city, city list with no remote option). Remote and Remote (US) postings are kept. Off by default."
+            />
+          </label>
+          <div class="batch-toolbar" role="toolbar" aria-label="Batch and queue controls">
+            <div class="batch-toolbar-cluster" role="group" aria-label="Run controls">
+              <div class="btn-group">
+                <button type="button" id="batchStart" class="primary icon-button" title="Start" aria-label="Start"></button>
+                <button type="button" id="batchPause" class="ghost icon-button" title="Pause" aria-label="Pause"></button>
+                <button type="button" id="batchSkip" class="ghost icon-button" title="Skip" aria-label="Skip"></button>
+              </div>
+              <span class="btn-group-sep" aria-hidden="true"></span>
+              <div class="btn-group">
+                <button type="button" id="batchStop" class="ghost danger icon-button" title="Stop" aria-label="Stop"></button>
+              </div>
+            </div>
+            <div class="batch-toolbar-cluster batch-toolbar-secondary" role="group" aria-label="Queue tools">
+              <div class="btn-group">
+                <button type="button" id="syncSheet" class="ghost icon-button" title="Sync with sheet" aria-label="Sync with sheet"></button>
+                <button type="button" id="forceSaveChatgpt" class="ghost icon-button" title="Save JSON" aria-label="Save JSON"></button>
+                <button type="button" id="retryErrors" class="ghost icon-button" title="Retry errors" aria-label="Retry errors"></button>
+              </div>
+              <span class="btn-group-sep" aria-hidden="true"></span>
+              <div class="btn-group">
+                <button type="button" id="clearJobs" class="ghost danger icon-button" title="Clear queue" aria-label="Clear queue"></button>
+                <button type="button" id="reset" class="ghost icon-button" title="Reset" aria-label="Reset"></button>
+              </div>
+            </div>
+          </div>
+          <label class="field queue-search-field">
+            <span>Search queue</span>
+            <div class="search-field-wrap">
+              <svg class="search-field-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" fill="none" stroke="currentColor" stroke-width="2" />
+                <path
+                  d="M20 20l-4-4"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                />
+              </svg>
+              <input
+                id="queueSearch"
+                type="search"
+                placeholder="Title, company, location, source…"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </div>
+          </label>
+          <p class="hint queue-search-meta" id="queueSearchMeta" hidden></p>
+          <div
+            id="queueNowWorking"
+            class="queue-now-working"
+            hidden
+            role="status"
+            aria-live="polite"
+          ></div>
+          <div id="queueList" class="queue-list">
+            <div class="queue-empty">
+              <img src="icons/brightstar-mark.gif" alt="" class="brand-icon queue-empty-mark" />
+              <p>Queue is empty</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Apply -->
+        <section class="section section-apply" id="applySection">
+          <header class="section-header">
+            <span class="step" id="applyStepNum" aria-hidden="true">2</span>
+            <div class="section-copy">
+              <p class="section-title">Apply assist</p>
+            </div>
+          </header>
+          <label class="checkbox-field toggle-field">
+            <span>Autofill enabled</span>
+            <input type="checkbox" id="autofillEnabledToggle" checked />
+          </label>
+          <label class="checkbox-field toggle-field">
+            <span>Allow auto submit</span>
+            <input type="checkbox" id="allowSubmitToggle" />
+          </label>
+          <label class="checkbox-field toggle-field">
+            <span>API Custom Q&amp;A</span>
+            <input type="checkbox" id="openaiQaToggle" checked title="OpenAI or Claude API for leftover questions (follows AI engine)" />
+          </label>
+          <div class="apply-actions" role="toolbar" aria-label="Apply assist actions">
+            <div class="btn-group">
+              <button
+                type="button"
+                id="autofillPage"
+                class="primary icon-button"
+                title="Autofill"
+                aria-label="Autofill"
+              ></button>
+              <button
+                type="button"
+                id="autoApplyPage"
+                class="ghost icon-button"
+                title="Auto Apply"
+                aria-label="Auto Apply"
+              ></button>
+              <button
+                type="button"
+                id="customQaPage"
+                class="ghost icon-button"
+                title="Custom Q&A"
+                aria-label="Custom Q&A"
+              ></button>
+            </div>
+          </div>
+          <div id="customQaAskPanel" class="custom-qa-ask" hidden>
+            <div class="custom-qa-engines" role="radiogroup" aria-label="Answer engine">
+              <label class="custom-qa-engine" title="Uses OpenAI or Claude API based on AI engine">
+                <input type="radio" name="customQaEngine" value="openai" checked />
+                <span>API</span>
+              </label>
+              <label class="custom-qa-engine" title="ChatGPT or Claude tab">
+                <input type="radio" name="customQaEngine" value="chatgpt" />
+                <span>AI tab</span>
+              </label>
+              <label class="custom-qa-engine" title="Logged-in ChatGPT Codex account">
+                <input type="radio" name="customQaEngine" value="codex" />
+                <span>Codex</span>
+              </label>
+            </div>
+            <div class="custom-qa-question-head">
+              <label class="field-label" for="customQaQuestion">Question</label>
+              <button
+                type="button"
+                id="customQaScanPage"
+                class="ghost icon-button"
+                title="Scan page questions"
+                aria-label="Scan page questions"
+              ></button>
+            </div>
+            <textarea id="customQaQuestion" class="custom-qa-textarea" rows="3" placeholder="Paste or type the application question…"></textarea>
+            <div id="customQaPicks" class="custom-qa-picks" hidden></div>
+            <label class="field-label" for="customQaAnswer">Answer</label>
+            <textarea id="customQaAnswer" class="custom-qa-textarea" rows="4" placeholder="Generated answer appears here…"></textarea>
+            <p class="custom-qa-meta" id="customQaMeta" hidden></p>
+            <div class="custom-qa-icon-row" role="toolbar" aria-label="Answer actions">
+              <button
+                type="button"
+                id="customQaGenerate"
+                class="ghost icon-button"
+                title="Generate"
+                aria-label="Generate"
+              ></button>
+              <button
+                type="button"
+                id="customQaAskAgain"
+                class="ghost icon-button"
+                title="Ask again"
+                aria-label="Ask again"
+                disabled
+              ></button>
+              <button type="button" id="customQaClear" class="ghost icon-button" title="Clear" disabled>Clear</button>
+              <button type="button" id="customQaCopy" class="ghost icon-button" title="Copy" disabled>Copy</button>
+              <button type="button" id="customQaSave" class="ghost icon-button" title="Save to bank" disabled>Save to bank</button>
+            </div>
+          </div>
+          <div class="qa-bank-block">
+            <div class="qa-bank-head">
+              <p class="subsection-title">Q&amp;A bank</p>
+              <span class="qa-bank-note" id="qaBankNote">0 saved</span>
+            </div>
+            <label class="checkbox-field">
+              <span>Learn mode — save answers you type on forms</span>
+              <input type="checkbox" id="qaLearnToggle" checked />
+            </label>
+            <div class="qa-toolbar" role="toolbar" aria-label="Q&A bank tools">
+              <div class="btn-group">
+                <button type="button" id="qaOpenEditorBtn" class="ghost icon-button" title="Open editor" aria-label="Open editor"></button>
+                <button type="button" id="qaImportBundledBtn" class="ghost icon-button" title="Load bundled bank" aria-label="Load bundled bank"></button>
+                <button type="button" id="qaPruneJunkBtn" class="ghost icon-button" title="Clean junk Q&amp;A" aria-label="Clean junk Q&amp;A"></button>
+                <button type="button" id="qaImportBtn" class="ghost icon-button" title="Import JSON" aria-label="Import JSON"></button>
+                <button type="button" id="qaExportBtn" class="ghost icon-button" title="Export JSON" aria-label="Export JSON"></button>
+              </div>
+              <input type="file" id="qaImportInput" accept="application/json,.json" hidden />
+            </div>
+          </div>
+        </section>
+
+        <!--
+          Indeed grab UI — kept for future work; currently hidden (not numbered in the live flow).
+          When re-enabling: insert after Jobs and renumber Apply assist / Manual / Email / Integrations.
+        -->
+        <section class="section section-indeed" id="indeedSection" hidden aria-hidden="true">
+          <header class="section-header">
+            <span class="step" aria-hidden="true">*</span>
+            <div class="section-copy">
+              <p class="section-title">Indeed</p>
+            </div>
+            <span id="indeedGrabState" class="state-pill" data-state="idle">idle</span>
+          </header>
+          <ol class="workflow-steps" aria-label="Indeed workflow">
+            <li>Filter &amp; select</li>
+            <li>Grab job</li>
+            <li>Resume + apply</li>
+          </ol>
+          <div class="row row-2">
+            <button type="button" id="indeedGrabApply" class="primary">Grab &amp; auto-apply</button>
+            <button type="button" id="indeedGrabOnly" class="ghost">Grab to queue only</button>
+          </div>
+          <p id="indeedGrabStatus" class="hint">Idle</p>
+        </section>
+
+        <!-- Manual bid: shared job fields + resume draft / profile log / Email Bid -->
+        <section class="section" id="manualSection">
+          <header class="section-header">
+            <span class="step" id="manualStepNum" aria-hidden="true">3</span>
+            <div class="section-copy">
+              <p class="section-title" id="manualSectionTitle">Manual bid</p>
+            </div>
+          </header>
+          <button type="button" class="panel-toggle" id="toggleManualPanel" aria-expanded="false">
+            Expand bid form
+          </button>
+          <div class="panel-body" id="manualPanelBody" hidden>
+            <div class="grid-2">
+              <label class="field">
+                <span>Job title</span>
+                <input id="jobTitle" type="text" placeholder="Senior Software Engineer" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>Company</span>
+                <input id="companyName" type="text" placeholder="Company" autocomplete="off" />
+              </label>
+            </div>
+            <label class="field">
+              <span>JD link</span>
+              <input id="jdLink" type="url" placeholder="https://..." autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>Job description</span>
+              <textarea id="jdText" placeholder="Paste JD or fill from the open tab…" rows="6"></textarea>
+            </label>
+
+            <div class="manual-actions">
+              <div class="manual-fill" role="group" aria-label="Fill job">
+                <button
+                  type="button"
+                  id="fillFromOpenTab"
+                  class="ghost compact icon-button"
+                  title="Scrape"
+                  aria-label="Scrape"
+                ></button>
+                <button
+                  type="button"
+                  id="clearOneOffFields"
+                  class="ghost compact icon-button"
+                  title="Clear"
+                  aria-label="Clear"
+                ></button>
+              </div>
+              <div id="oneOffIdleActions" class="manual-draft">
+                <button
+                  type="button"
+                  id="runOneOff"
+                  class="primary icon-button"
+                  title="Generate draft"
+                  aria-label="Generate draft"
+                ></button>
+              </div>
+              <div class="manual-after" role="group" aria-label="After the bid">
+                <button
+                  type="button"
+                  id="emailBidPrepare"
+                  class="ghost icon-button"
+                  title="Find contacts"
+                  aria-label="Find contacts"
+                ></button>
+                <button
+                  type="button"
+                  id="emailBidReply"
+                  class="ghost icon-button"
+                  title="Reply"
+                  aria-label="Reply"
+                ></button>
+                <button
+                  type="button"
+                  id="logProfileApply"
+                  class="ghost icon-button"
+                  title="Log apply"
+                  aria-label="Log apply"
+                ></button>
+              </div>
+            </div>
+
+            <div id="oneOffDraftActions" class="one-off-review" hidden>
+              <div id="oneOffAtsBlock" class="one-off-ats" hidden>
+                <div class="row-split one-off-ats-header">
+                  <span id="oneOffAtsScore" class="ats-score" aria-label="ATS score"></span>
+                  <div class="one-off-ats-actions">
+                    <button type="button" id="openOneOffPreview" class="ghost compact" title="Open rendered draft">
+                      Preview
+                    </button>
+                    <button type="button" id="oneOffViewGaps" class="ghost compact">Gaps</button>
+                  </div>
+                </div>
+                <div id="oneOffAtsGaps" class="one-off-ats-gaps" hidden></div>
+              </div>
+              <label class="field" id="oneOffAdditionalPromptField">
+                <span>Additional prompt</span>
+                <textarea
+                  id="oneOffExtraPrompt"
+                  placeholder="Address Gaps, then Regenerate…"
+                  rows="2"
+                ></textarea>
+              </label>
+              <div class="manual-primary manual-primary-split">
+                <button type="button" id="regenerateOneOff" class="ghost" title="Regenerate draft">
+                  Regenerate
+                </button>
+                <button type="button" id="confirmOneOff" class="primary" title="Save PDF">
+                  Confirm
+                </button>
+              </div>
+              <button type="button" id="discardOneOff" class="ghost compact manual-discard" title="Clear draft">
+                Discard
+              </button>
+            </div>
+
+            <button
+              type="button"
+              class="panel-toggle"
+              id="toggleStyleExportPaste"
+              aria-expanded="false"
+              aria-controls="styleExportPasteBody"
+            >
+              Paste resume text
+            </button>
+            <div id="styleExportPasteBody" class="style-export-paste" hidden>
+              <label class="field">
+                <textarea
+                  id="styleExportPaste"
+                  rows="5"
+                  placeholder="Paste resume text…"
+                  aria-label="Paste resume text"
+                  spellcheck="false"
+                ></textarea>
+              </label>
+              <div class="style-export-actions" role="group" aria-label="Pasted resume">
+                <button
+                  type="button"
+                  id="styleExportClear"
+                  class="ghost compact icon-button"
+                  title="Clear"
+                  aria-label="Clear"
+                ></button>
+                <button
+                  type="button"
+                  id="styleExportPdf"
+                  class="primary compact icon-button"
+                  title="Export PDF"
+                  aria-label="Export PDF"
+                ></button>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              class="panel-toggle"
+              id="toggleEmailBidMailbox"
+              aria-expanded="false"
+              aria-controls="emailBidMailboxBody"
+            >
+              Email Bid · Mailbox
+            </button>
+            <div id="emailBidMailboxBody" hidden>
+              <label class="field">
+                <span>Email</span>
+                <input id="emailBidMailboxEmail" type="email" placeholder="you@outlook.com" autocomplete="username" />
+              </label>
+              <label class="field">
+                <span>Password</span>
+                <input id="emailBidMailboxPassword" type="password" placeholder="App password" autocomplete="new-password" />
+              </label>
+              <div class="manual-tools" role="group" aria-label="Mailbox actions">
+                <button
+                  type="button"
+                  id="emailBidMailboxSave"
+                  class="primary icon-button"
+                  title="Connect"
+                  aria-label="Connect"
+                ></button>
+                <button
+                  type="button"
+                  id="emailBidMailboxDisconnect"
+                  class="ghost icon-button"
+                  title="Disconnect"
+                  aria-label="Disconnect"
+                ></button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Email Bid draft modal (opened after Find contacts) -->
+        <div id="emailBidDraftHost" class="email-bid-modal-host" hidden>
+          <div class="email-bid-modal-backdrop" data-email-bid-dismiss></div>
+          <div
+            id="emailBidDraftBlock"
+            class="email-bid-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="emailBidModalTitle"
+          >
+            <div class="email-bid-modal-head">
+              <div class="email-bid-modal-head-copy">
+                <p class="email-bid-modal-title" id="emailBidModalTitle">Email Bid</p>
+                <p class="email-bid-modal-sub">Review recipients, then send</p>
+              </div>
+              <button
+                type="button"
+                id="emailBidDraftClose"
+                class="email-bid-modal-close"
+                title="Close"
+                aria-label="Close"
+              >
+                ×
+              </button>
+            </div>
+
+            <div class="email-bid-modal-body">
+            <section id="emailBidReplyFields" class="email-bid-modal-section" aria-label="Reply" hidden>
+              <label class="field">
+                <span>Template</span>
+                <select id="emailBidReplyTemplate"></select>
+              </label>
+              <label class="field">
+                <span>Name</span>
+                <input id="emailBidReplyName" type="text" autocomplete="name" />
+              </label>
+              <label class="field">
+                <span>Email</span>
+                <input id="emailBidReplyEmail" type="email" autocomplete="off" placeholder="name@company.com" />
+              </label>
+              <label class="field">
+                <span>Role <em>(optional)</em></span>
+                <input id="emailBidReplyRole" type="text" autocomplete="off" placeholder="Recruiter" />
+              </label>
+            </section>
+
+            <section id="emailBidRecipients" class="email-bid-modal-section" aria-label="Recipients">
+              <div class="email-bid-modal-section-head">
+                <span class="email-bid-modal-label">To</span>
+                <span class="email-bid-to-hint" id="emailBidToHint"></span>
+              </div>
+              <div id="emailBidToList" class="email-bid-to-list" role="group" aria-label="Recipients"></div>
+            </section>
+
+            <section class="email-bid-modal-section" aria-label="Compose">
+              <div id="emailBidReplyJobFields" class="grid-2" hidden>
+                <label class="field">
+                  <span>Title</span>
+                  <input id="emailBidReplyTitle" type="text" autocomplete="off" placeholder="Job title" />
+                </label>
+                <label class="field">
+                  <span>Company</span>
+                  <input id="emailBidReplyCompany" type="text" autocomplete="off" placeholder="Company" />
+                </label>
+              </div>
+              <label class="field">
+                <span>Subject</span>
+                <input id="emailBidSubject" type="text" autocomplete="off" />
+              </label>
+              <label class="field">
+                <span>Message</span>
+                <textarea id="emailBidBody" rows="7" placeholder="Email body…"></textarea>
+              </label>
+              <label class="field email-bid-resume-field">
+                <span>Resume PDF <em>(optional — uses last generated if empty)</em></span>
+                <input id="emailBidCustomResume" type="file" accept="application/pdf,.pdf" />
+              </label>
+            </section>
+            </div>
+
+            <div class="email-bid-send-tools" role="group" aria-label="Send actions">
+              <button type="button" id="emailBidReplyClear" class="ghost" title="Clear reply fields" hidden>
+                Clear
+              </button>
+              <button type="button" id="emailBidOpenWeb" class="ghost">
+                Open in Outlook / Gmail
+              </button>
+              <button type="button" id="emailBidConfirmSend" class="primary">
+                Send
+              </button>
+            </div>
+          </div>
+        </div>
+
+        </div>
+
+        <div class="main-panel" id="mainPanelSettings" data-main-panel="settings" role="tabpanel" aria-labelledby="mainTabSettings" hidden>
+        <!-- Active person -->
+        <section class="section" id="personSection">
+          <header class="section-header">
+            <span class="step" aria-hidden="true">1</span>
+            <div class="section-copy">
+              <p class="section-title">Profile</p>
+            </div>
+          </header>
+          <div class="row-split">
+            <label class="field grow">
+              <span>Active person</span>
+              <select id="profileSelect"></select>
+            </label>
+            <button
+              type="button"
+              id="addProfile"
+              class="ghost compact icon-button"
+              title="New profile"
+              aria-label="New profile"
+            ></button>
+          </div>
+          <div class="field">
+            <span>Engineering track</span>
+            <div class="role-track-toggle ai-provider-toggle" role="radiogroup" aria-label="Engineering track">
+              <button type="button" class="ai-provider-btn role-track-btn is-active" data-track="sf" aria-pressed="true" title="Salesforce (SF)">
+                <svg class="role-track-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                </svg>
+                <span class="role-track-label">SF</span>
+              </button>
+              <button type="button" class="ai-provider-btn role-track-btn" data-track="de" aria-pressed="false" title="Data Engineering (DE)">
+                <svg class="role-track-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <ellipse cx="12" cy="5" rx="7" ry="3" fill="none" stroke="currentColor" stroke-width="2"/>
+                  <path d="M5 5v14c0 1.66 3.13 3 7 3s7-1.34 7-3V5" fill="none" stroke="currentColor" stroke-width="2"/>
+                  <path d="M5 12c0 1.66 3.13 3 7 3s7-1.34 7-3" fill="none" stroke="currentColor" stroke-width="2"/>
+                </svg>
+                <span class="role-track-label">DE</span>
+              </button>
+              <button type="button" class="ai-provider-btn role-track-btn" data-track="fs" aria-pressed="false" title="Full Stack (FS)">
+                <svg class="role-track-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m12 2 10 5-10 5L2 7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                  <path d="m2 12 10 5 10-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                  <path d="m2 17 10 5 10-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                </svg>
+                <span class="role-track-label">FS</span>
+              </button>
+              <button type="button" class="ai-provider-btn role-track-btn" data-track="ai" aria-pressed="false" title="AI / ML (AI)">
+                <svg class="role-track-icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <rect x="4" y="4" width="16" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/>
+                  <rect x="9" y="9" width="6" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="2"/>
+                  <path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+                </svg>
+                <span class="role-track-label">AI</span>
+              </button>
+            </div>
+          </div>
+          <div class="field file-field resume-file-field">
+            <span>Add or update from resume file</span>
+            <div class="resume-file-row">
+              <button
+                type="button"
+                id="personResumeFileBtn"
+                class="ghost compact icon-button"
+                title="From resume file"
+                aria-label="From resume file"
+              ></button>
+              <span id="personResumeFileName" class="resume-file-name">No file chosen</span>
+              <input id="personResumeFile" type="file" accept=".txt,.md,.rtf,.pdf,.docx,text/plain,application/pdf" tabindex="-1" />
+            </div>
+          </div>
+          <div id="personImportNotice" class="person-import-notice" hidden></div>
+          <button type="button" class="panel-toggle" id="toggleProfileEditorPanel" aria-expanded="false">
+            Edit or add profile
+          </button>
+          <div class="panel-body profile-editor-panel" id="profileEditorPanelBody" hidden>
+            <div id="inlineProfileEditor" class="inline-profile-editor profile-editor">
+              <div class="profile-toolbar inline-profile-toolbar">
+                <label class="field grow">
+                  <span>Profile</span>
+                  <select id="inlineProfileSelect"></select>
+                </label>
+              </div>
+              <div id="inlineProfileBaseNotice" class="inline-profile-notice" hidden>
+                <p id="inlineProfileBaseNoticeText"></p>
+                <div class="inline-profile-io">
+                  <button type="button" id="inlineProfileBaseLoad" class="ghost compact" title="Fill the form with the built-in values; Save to keep them">Load built-in values</button>
+                  <button type="button" id="inlineProfileBaseKeep" class="ghost compact" title="Keep this copy as it is and hide this notice until the built-in changes again">Keep mine</button>
+                </div>
+              </div>
+
+              <label class="field inline-editor-track-field">
+                <span>Engineering track</span>
+                <select id="inlineRoleTrackSelect" aria-label="Engineering track">
+                  <option value="sf">Salesforce (SF)</option>
+                  <option value="de">Data Engineering (DE)</option>
+                  <option value="fs">Full Stack (FS)</option>
+                  <option value="ai">AI / ML (AI)</option>
+                </select>
+              </label>
+
+              <nav class="profile-tabs" role="tablist" aria-label="Profile sections">
+                <button type="button" class="profile-tab is-active" data-tab="apply" role="tab" aria-selected="true">Apply</button>
+                <button type="button" class="profile-tab" data-tab="resume" role="tab" aria-selected="false">Resume</button>
+                <button type="button" class="profile-tab" data-tab="batch" role="tab" aria-selected="false">Setup</button>
+              </nav>
+
+              <form id="inlineProfileForm" class="inline-profile-form" autocomplete="off">
+                <div class="profile-tab-panel is-active" data-panel="apply" role="tabpanel">
+                  <div class="profile-acc">
+                    <details class="profile-acc-item" open>
+                      <summary>Contact</summary>
+                      <div class="profile-acc-body">
+                        <div class="grid-2">
+                          <label class="field">
+                            <span>Display name</span>
+                            <input id="personLabel" type="text" autocomplete="off" placeholder="How you appear in the app" />
+                          </label>
+                          <label class="field">
+                            <span>Legal name</span>
+                            <input id="personName" type="text" autocomplete="off" placeholder="Full name on applications" />
+                          </label>
+                        </div>
+                        <div class="grid-2">
+                          <label class="field">
+                            <span>Email</span>
+                            <input id="personEmail" type="email" autocomplete="off" />
+                          </label>
+                          <label class="field">
+                            <span>Phone</span>
+                            <input id="personPhone" type="text" autocomplete="off" />
+                          </label>
+                        </div>
+                        <div class="grid-2">
+                          <label class="field">
+                            <span>LinkedIn</span>
+                            <input id="personLinkedin" type="url" autocomplete="off" />
+                          </label>
+                          <label class="field">
+                            <span>Website</span>
+                            <input id="personPortfolio" type="url" autocomplete="off" />
+                          </label>
+                        </div>
+                        <label class="field">
+                          <span>City / region</span>
+                          <input id="personLocation" type="text" autocomplete="off" />
+                        </label>
+                        <div class="grid-2">
+                          <label class="field">
+                            <span>Street address</span>
+                            <input id="personAddress" type="text" autocomplete="off" />
+                          </label>
+                          <label class="field">
+                            <span>ZIP / postal code</span>
+                            <input id="personZip" type="text" autocomplete="off" />
+                          </label>
+                        </div>
+                      </div>
+                    </details>
+                    <details class="profile-acc-item">
+                      <summary>Work authorization</summary>
+                      <div class="profile-acc-body">
+                        <div class="grid-2">
+                          <label class="field">
+                            <span>Citizenship</span>
+                            <select id="personCitizenship">
+                              <option value="">—</option>
+                              <option>US Citizen</option>
+                              <option>Permanent Resident</option>
+                              <option>Non-citizen authorized to work</option>
+                              <option>Prefer not to say</option>
+                            </select>
+                          </label>
+                          <label class="field">
+                            <span>Work authorized (US)</span>
+                            <select id="personWorkAuthorized">
+                              <option value="">—</option>
+                              <option>Yes</option>
+                              <option>No</option>
+                            </select>
+                          </label>
+                        </div>
+                        <label class="field field-half">
+                          <span>Visa sponsorship</span>
+                          <select id="personSponsorship">
+                            <option value="">—</option>
+                            <option>No</option>
+                            <option>Yes</option>
+                          </select>
+                        </label>
+                      </div>
+                    </details>
+                    <details class="profile-acc-item">
+                      <summary>Demographics (EEO)</summary>
+                      <div class="profile-acc-body">
+                        <div class="grid-2">
+                          <label class="field">
+                            <span>Gender</span>
+                            <select id="personGender">
+                              <option value="">—</option>
+                              <option>Male</option>
+                              <option>Female</option>
+                              <option>Non-binary</option>
+                              <option>Prefer not to say</option>
+                            </select>
+                          </label>
+                          <label class="field">
+                            <span>Race / ethnicity</span>
+                            <select id="personEthnicity">
+                              <option value="">—</option>
+                              <option>White</option>
+                              <option>Black or African American</option>
+                              <option>Hispanic or Latino</option>
+                              <option>Asian</option>
+                              <option>Native American or Alaska Native</option>
+                              <option>Native Hawaiian or Pacific Islander</option>
+                              <option>Two or more races</option>
+                              <option>Prefer not to say</option>
+                            </select>
+                          </label>
+                        </div>
+                        <div class="grid-2">
+                          <label class="field">
+                            <span>Disability</span>
+                            <select id="personDisability">
+                              <option value="">—</option>
+                              <option>No, I do not have a disability</option>
+                              <option>Yes, I have a disability</option>
+                              <option>Prefer not to say</option>
+                            </select>
+                          </label>
+                          <label class="field">
+                            <span>Veteran status</span>
+                            <select id="personVeteran">
+                              <option value="">—</option>
+                              <option>I am not a protected veteran</option>
+                              <option>I identify as a protected veteran</option>
+                              <option>Prefer not to say</option>
+                            </select>
+                          </label>
+                        </div>
+                        <label class="field field-half">
+                          <span>Hispanic / Latino</span>
+                          <select id="personHispanicLatino">
+                            <option value="">—</option>
+                            <option>No</option>
+                            <option>Yes</option>
+                            <option>Prefer not to say</option>
+                          </select>
+                        </label>
+                        <label class="field field-half">
+                          <span>SMS / text consent</span>
+                          <select id="personSmsConsent" title="Answer to SMS / text-message opt-in questions. Default: built-in profile value, else No.">
+                            <option value="">Default (built-in, else No)</option>
+                            <option>No</option>
+                            <option>Yes</option>
+                          </select>
+                        </label>
+                      </div>
+                    </details>
+                    <details class="profile-acc-item">
+                      <summary>Salary &amp; extras</summary>
+                      <div class="profile-acc-body">
+                        <label class="field">
+                          <span>Extra autofill values</span>
+                          <textarea id="personAutofillExtras" class="prompt-input" rows="3" placeholder="desired salary = 140000"></textarea>
+                        </label>
+                      </div>
+                    </details>
+                    <details class="profile-acc-item">
+                      <summary>Portal passwords</summary>
+                      <div class="profile-acc-body">
+                        <label class="field">
+                          <span>Workday / ATS password</span>
+                          <input id="personPassword" type="password" autocomplete="off" />
+                        </label>
+                      </div>
+                    </details>
+                  </div>
+                </div>
+
+                <div class="profile-tab-panel" data-panel="resume" role="tabpanel" hidden>
+                  <label class="field">
+                    <span>Master resume text</span>
+                    <textarea id="personMasterResume" class="prompt-input" rows="8" placeholder="Paste full resume text…"></textarea>
+                  </label>
+                  <div class="grid-2">
+                    <label class="field">
+                      <span>PDF file prefix</span>
+                      <input id="personResumePrefix" type="text" autocomplete="off" placeholder="LastName_Resume" />
+                    </label>
+                    <label class="field">
+                      <span>Signature title</span>
+                      <input id="personSignatureTitle" type="text" autocomplete="off" placeholder="Senior Engineer" />
+                    </label>
+                  </div>
+                  <label class="field">
+                    <span>Required employers (one per line)</span>
+                    <textarea id="personRequiredExperience" class="prompt-input" rows="4"></textarea>
+                  </label>
+                  <button type="button" id="detectRequiredExperience" class="ghost compact">Detect from resume / prompt</button>
+                </div>
+
+                <div class="profile-tab-panel" data-panel="batch" role="tabpanel" hidden>
+                  <label class="field">
+                    <span>Resume template</span>
+                    <select id="inlineTemplateSelect"></select>
+                  </label>
+                  <label class="field">
+                    <span>Custom resume prompt ({JD}) <em id="inlinePromptSource" class="inline-prompt-source"></em></span>
+                    <textarea id="personResumePrompt" class="prompt-input" rows="6" placeholder="Optional. Must include {JD}."></textarea>
+                  </label>
+                  <label class="field">
+                    <span>Cover letter prompt ({JD})</span>
+                    <textarea id="personCoverPrompt" class="prompt-input" rows="4"></textarea>
+                  </label>
+                  <label class="field">
+                    <span>Sheet tab / save folder</span>
+                    <input id="inlineSheetTabName" type="text" autocomplete="off" placeholder="Jordan-SF" />
+                  </label>
+                  <p class="hint">Sheet tab and Downloads folder.</p>
+                </div>
+
+                <div class="inline-profile-actions">
+                  <button type="submit" id="inlineProfileSave" class="primary">Save</button>
+                  <button type="button" id="inlineOpenFullEditor" class="ghost compact" title="Work history and education">
+                    Full editor
+                  </button>
+                  <div class="inline-profile-io">
+                    <button type="button" id="inlineProfileExport" class="ghost compact" title="Download this person as a .person.json file (no password). Keep it as a backup, or run npm run people:import to save it as the built-in person.">Export</button>
+                    <button type="button" id="inlineProfileExportAll" class="ghost compact" title="Download every profile (built-in and your saved copies) as one backup file (no passwords)">Export all</button>
+                    <button type="button" id="inlineProfileImport" class="ghost compact" title="Load a .person.json file (or one person from a backup) into the form, then Save">Import</button>
+                    <input id="inlineProfileImportFile" type="file" accept=".json,application/json" hidden tabindex="-1" />
+                  </div>
+                  <label id="inlineProfileImportPickField" class="field" hidden>
+                    <span>Person from the backup</span>
+                    <select id="inlineProfileImportPick"></select>
+                  </label>
+                  <button type="button" id="inlineProfileDelete" class="ghost danger compact inline-profile-delete" hidden title="Delete this profile">
+                    Delete profile
+                  </button>
+                  <p id="inlineProfileSaveStatus" class="inline-profile-save-status" hidden></p>
+                </div>
+              </form>
+            </div>
+          </div>
+        </section>
+
+        <!-- Resume style -->
+        <section class="section section-style">
+          <header class="section-header">
+            <span class="step" aria-hidden="true">2</span>
+            <div class="section-copy">
+              <p class="section-title">Resume style</p>
+            </div>
+          </header>
+          <div class="field template-picker">
+            <span id="templatePickerLabel">Resume template</span>
+            <select id="templateSelect" class="template-select-native" tabindex="-1" aria-hidden="true"></select>
+            <button
+              type="button"
+              class="template-picker-trigger"
+              id="templatePickerTrigger"
+              aria-haspopup="listbox"
+              aria-expanded="false"
+              aria-controls="templatePickerMenu"
+            ></button>
+            <ul class="template-picker-menu" id="templatePickerMenu" role="listbox" aria-label="Resume template" hidden></ul>
+          </div>
+          <div class="accent-picker">
+            <div class="accent-picker-head">
+              <span>Accent color</span>
+              <span id="templateAccentName">Default</span>
+            </div>
+            <div class="accent-swatches" id="templateAccentSwatches" role="radiogroup" aria-label="Accent color"></div>
+          </div>
+          <button type="button" id="previewSampleStyle" class="ghost compact" title="Open this template with sample resume content">
+            Preview
+          </button>
+        </section>
+
+        <!-- AI engine -->
+        <section class="section section-ai" id="aiProviderSection">
+          <header class="section-header">
+            <span class="step" aria-hidden="true">3</span>
+            <div class="section-copy">
+              <p class="section-title">AI engine</p>
+            </div>
+            <span
+              id="aiProviderState"
+              class="engine-chip"
+              data-state="chatgpt"
+              title="Active AI engine"
+              aria-label="Active AI engine: ChatGPT"
+            >
+              <svg class="engine-chip-icon" viewBox="0 0 24 24" aria-hidden="true">
+                <path
+                  d="M21 12a8.5 8.5 0 0 1-8.5 8.5H7l-4 3V12A8.5 8.5 0 1 1 21 12Z"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <span class="engine-chip-label">ChatGPT</span>
+            </span>
+          </header>
+          <div class="ai-provider-toggle engine-toggle" role="radiogroup" aria-label="AI engine">
+            <button type="button" class="ai-provider-btn is-active" id="aiProviderChatgpt" data-provider="chatgpt" aria-pressed="true">
+              ChatGPT
+            </button>
+            <button type="button" class="ai-provider-btn" id="aiProviderClaude" data-provider="claude" aria-pressed="false" title="claude.ai browser tab">
+              Claude
+            </button>
+            <button type="button" class="ai-provider-btn" id="aiProviderClaudeApi" data-provider="claude-api" aria-pressed="false" title="Resume and cover letter via ANTHROPIC_API_KEY in .env">
+              Claude API
+            </button>
+            <button type="button" class="ai-provider-btn" id="aiProviderOpenai" data-provider="openai" aria-pressed="false" title="Resume and cover letter via OPENAI_API_KEY in .env">
+              OpenAI
+            </button>
+            <button type="button" class="ai-provider-btn" id="aiProviderCodex" data-provider="codex" aria-pressed="false" title="Resume and cover letter via your logged-in ChatGPT account. No API key.">
+              Codex
+            </button>
+          </div>
+          <p class="ai-engine-label">Strong humanize</p>
+          <div class="ai-provider-toggle humanize-toggle" role="radiogroup" aria-label="Strong humanize mode">
+            <button type="button" class="ai-provider-btn" id="humanizeOff" data-humanize="off" aria-pressed="false" title="Off">
+              Off
+            </button>
+            <button type="button" class="ai-provider-btn is-active" id="humanizeAuto" data-humanize="auto" aria-pressed="true" title="Some boards">
+              Auto
+            </button>
+            <button type="button" class="ai-provider-btn" id="humanizeOn" data-humanize="on" aria-pressed="false" title="Always">
+              Always
+            </button>
+          </div>
+          <div id="aiChatTools">
+          <label class="checkbox-field toggle-field">
+            <span>Delete AI chat after job</span>
+            <input
+              type="checkbox"
+              id="deleteAiChatToggle"
+              checked
+              title="Off if the AI account is shared"
+            />
+          </label>
+          <button
+            type="button"
+            id="cleanLeftoverAiChatsBtn"
+            class="ghost"
+            title="Delete leftover bot chats"
+          >
+            Clean leftover AI chats
+          </button>
+          </div>
+        </section>
+
+        <!-- Integrations (collapsed by default) -->
+        <section class="section section-muted" id="integrationsSection">
+          <header class="section-header">
+            <span class="step step-muted" aria-hidden="true">4</span>
+            <div class="section-copy">
+              <p class="section-title">Integrations</p>
+            </div>
+          </header>
+
+          <button type="button" class="panel-toggle" id="toggleSheetPanel" aria-expanded="false">
+            Show Google Sheet &amp; saves
+          </button>
+          <div class="panel-body" id="sheetPanelBody" hidden>
+            <div class="subblock" id="spreadsheetSection">
+              <p class="subsection-title">Shared workbook</p>
+              <p class="hint">Same spreadsheet for every profile.</p>
+              <label class="field">
+                <span>Spreadsheet link</span>
+                <input id="spreadsheetUrl" type="url" placeholder="https://docs.google.com/spreadsheets/d/.../edit" autocomplete="off" />
+              </label>
+              <div class="row-split">
+                <label class="field grow">
+                  <span>Apps Script Web App URL</span>
+                  <input id="sheetsWebAppUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" autocomplete="off" />
+                </label>
+                <button type="button" id="copyAppsScript" class="ghost compact">Copy script</button>
+              </div>
+            </div>
+            <div class="subblock" id="personSheetSection">
+              <p class="subsection-title" id="personSheetSectionTitle">This profile</p>
+              <p class="hint" id="personSheetSectionHint">Also the Downloads folder.</p>
+              <label class="field">
+                <span>Sheet tab / save folder</span>
+                <input id="sheetTabName" type="text" placeholder="Jordan-SF" autocomplete="off" />
+              </label>
+              <p class="hint" id="outputRoutePreview">Resolved: Downloads / …</p>
+            </div>
+          </div>
+
+          <button type="button" class="panel-toggle" id="togglePacingSlackPanel" aria-expanded="false">
+            Show pacing &amp; Slack
+          </button>
+          <div class="panel-body" id="pacingSlackPanelBody" hidden>
+            <p class="hint integrations-shared-hint">Same for every profile.</p>
+            <div class="subblock" id="chatgptPacingSection">
+              <p class="subsection-title">AI pacing</p>
+              <div class="row-split">
+                <label class="field grow">
+                  <span>Seconds between jobs</span>
+                  <input id="chatgptJobGapSec" type="number" min="15" max="180" step="5" value="45" />
+                </label>
+                <label class="field grow">
+                  <span>Hard-pause after N rate limits</span>
+                  <input id="chatgptHardPauseHits" type="number" min="2" max="10" step="1" value="3" />
+                </label>
+              </div>
+            </div>
+            <div class="subblock" id="slackSection">
+              <p class="subsection-title">Slack alert</p>
+              <div class="row-split">
+                <label class="field grow">
+                  <span>Incoming Webhook URL</span>
+                  <input id="slackWebhookUrl" type="url" placeholder="https://hooks.slack.com/services/..." autocomplete="off" />
+                </label>
+                <button type="button" id="testSlack" class="ghost compact" title="Send a test message">Test</button>
+              </div>
+            </div>
+          </div>
+        </section>
+        </div>
+      </div>
+
+      <p id="status" class="status-bar is-idle" role="status" aria-live="polite">Ready</p>
+    </main>
+    <script type="module" src="popup.js"></script>
+    <script type="module" src="dashboard-bridge.js"></script>
+  </body>
+</html>

@@ -1,0 +1,165 @@
+{
+  "manifest_version": 3,
+  "name": "BrightStar Bid Bot",
+  "description": "CSV batch resume & cover letters via ChatGPT or Claude — BrightStar Bid Bot.",
+  "version": "1.9.7",
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "downloads",
+    "clipboardRead",
+    "scripting",
+    "tabs",
+    "debugger",
+    "alarms",
+    "sidePanel",
+    "offscreen",
+    "nativeMessaging"
+  ],
+  "host_permissions": [
+    "https://chatgpt.com/*",
+    "https://chat.openai.com/*",
+    "https://claude.ai/*",
+    "https://script.google.com/*",
+    "https://script.googleusercontent.com/*",
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://chatgpt.com/*", "https://chat.openai.com/*"],
+      "js": ["chatgpt-dom-harvest.js", "content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://claude.ai/*"],
+      "js": ["content-claude.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://boards.greenhouse.io/*",
+        "https://job-boards.greenhouse.io/*",
+        "https://*.greenhouse.io/*",
+        "https://jobs.lever.co/*",
+        "https://*.lever.co/*",
+        "https://*.indeed.com/*",
+        "https://indeed.com/*",
+        "https://*.myworkdayjobs.com/*",
+        "https://*.icims.com/*",
+        "https://*.taleo.net/*",
+        "https://*.successfactors.com/*",
+        "https://*.bamboohr.com/*",
+        "https://*.ashbyhq.com/*",
+        "https://*.smartrecruiters.com/*",
+        "https://*.jobvite.com/*",
+        "https://*.ultipro.com/*",
+        "https://www.dice.com/*",
+        "https://*.dice.com/*",
+        "https://www.jobgether.com/*",
+        "https://jobgether.com/*",
+        "https://*.jobgether.com/*",
+        "https://www.braintrust.com/*",
+        "https://*.braintrust.com/*",
+        "https://app.usebraintrust.com/*",
+        "https://*.usebraintrust.com/*"
+      ],
+      "js": ["content/workday-engine.js", "content/ats-auth-hosts.js", "content/autofill.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "https://boards.greenhouse.io/*",
+        "https://job-boards.greenhouse.io/*",
+        "https://*.greenhouse.io/*",
+        "https://jobs.lever.co/*",
+        "https://*.lever.co/*",
+        "https://*.indeed.com/*",
+        "https://indeed.com/*",
+        "https://*.myworkdayjobs.com/*",
+        "https://*.icims.com/*",
+        "https://*.taleo.net/*",
+        "https://*.successfactors.com/*",
+        "https://*.bamboohr.com/*",
+        "https://*.ashbyhq.com/*",
+        "https://*.smartrecruiters.com/*",
+        "https://*.jobvite.com/*",
+        "https://*.ultipro.com/*",
+        "https://www.dice.com/*",
+        "https://*.dice.com/*",
+        "https://www.jobgether.com/*",
+        "https://jobgether.com/*",
+        "https://*.jobgether.com/*",
+        "https://www.braintrust.com/*",
+        "https://*.braintrust.com/*",
+        "https://app.usebraintrust.com/*",
+        "https://*.usebraintrust.com/*"
+      ],
+      "js": ["content/autofill-panel.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["content/page-bridge.js", "content/autofill-panel.css", "icons/brightstar-icon.svg"],
+      "matches": ["https://*/*", "http://*/*"],
+      "use_dynamic_url": true
+    }
+  ],
+  "icons": {
+    "16": "icons/brightstar-icon.svg",
+    "32": "icons/brightstar-icon.svg",
+    "48": "icons/brightstar-icon.svg",
+    "128": "icons/brightstar-icon.svg"
+  },
+  "action": {
+    "default_title": "BrightStar Bid Bot (Ctrl+Shift+Z)",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/brightstar-icon.svg",
+      "32": "icons/brightstar-icon.svg"
+    }
+  },
+  "side_panel": {
+    "default_path": "popup.html?ctx=panel"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Z",
+        "mac": "Command+Shift+Z"
+      },
+      "description": "Open BrightStar Bid Bot"
+    },
+    "open-window-app": {
+      "description": "Open BrightStar Bid Bot as a window app (set a shortcut in chrome://extensions/shortcuts)"
+    },
+    "autofill-page": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Y",
+        "mac": "Command+Shift+Y"
+      },
+      "description": "Autofill application form from active person"
+    },
+    "auto-apply-page": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+U",
+        "mac": "Command+Shift+U"
+      },
+      "description": "Auto Apply on current page (Submit only if Allow Submit toggle is on)"
+    },
+    "autofill-openai-qa": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Q",
+        "mac": "Command+Shift+Q"
+      },
+      "description": "Scan page leftovers with Q&A bank + OpenAI (Custom Q&A Ask is in the popup)"
+    }
+  }
+}

@@ -42,6 +42,8 @@ SECRETS = {
     "api-key": re.compile(r"\b(sk-(ant-)?[A-Za-z0-9_-]{24,}|AIza[0-9A-Za-z_-]{30,})"),
     "private-key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 }
+# Company / place names that contain a person's name word; removed from a line before name matching.
+ALLOW_PHRASES = re.compile(r"lockheed\s+martin", re.I)
 TEXT_EXT = {".js", ".mjs", ".cjs", ".json", ".html", ".css", ".md", ".txt", ".py", ".ps1", ".sh", ".yml",
             ".yaml", ".toml", ".gs", ".csv", ".svg", ".xml", ".ini", ".cfg", ".bat", ".cmd", ""}
 
@@ -113,8 +115,9 @@ def scan(root: Path, terms: dict[str, set[str]]) -> list[dict]:
         except (UnicodeDecodeError, OSError):
             continue
         for n, line in enumerate(text.splitlines(), 1):
+            plain = ALLOW_PHRASES.sub(" ", line)
             for kind, r in rx:
-                if r.search(line):
+                if r.search(plain if kind == "person-name" else line):
                     hits.append({"file": f.relative_to(root).as_posix(), "line": n, "kind": kind})
     return hits
 

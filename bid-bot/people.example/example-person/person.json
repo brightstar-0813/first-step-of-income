@@ -1,0 +1,32 @@
+{
+  "id": "example-person",
+  "label": "Example Person",
+  "roleTrack": "sf",
+  "templateId": "ats-modern",
+  "resumeFilePrefix": "Example_Resume",
+  "sheetTabName": "Example-SF",
+  "outputDir": "Example-SF",
+  "name": "Example Person",
+  "email": "example.person@example.com",
+  "phone": "+1 (555) 010-0000",
+  "linkedin": "https://www.linkedin.com/in/example-person/",
+  "portfolio": "",
+  "location": "Springfield, Illinois, United States",
+  "address": "1 Example St",
+  "zip": "00000",
+  "gender": "",
+  "ethnicity": "",
+  "disability": "",
+  "veteran": "",
+  "citizenship": "",
+  "workAuthorized": "",
+  "sponsorship": "",
+  "hispanicLatino": "",
+  "smsConsent": "",
+  "signatureTitle": "Senior Salesforce Engineer",
+  "autofillExtras": {},
+  "requiredExperience": [
+    "Example Corp"
+  ],
+  "coverLetter": "cover-letter"
+}

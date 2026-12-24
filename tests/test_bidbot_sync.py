@@ -10,7 +10,7 @@ from fsoi import components as C
 def _people(tmp_path: Path) -> Path:
     d = tmp_path / "people"
     for pid, person in {
-        "person-a-sf": {"id": "person-a-sf", "name": "Zorbel Quintanar", "label": "Data Engineering",
+        "person-a-sf": {"id": "person-a-sf", "name": "Zorbel Martin Quintanar", "label": "Data Engineering",
                         "email": "zq@example.test", "phone": "+1 (555) 010-2233",
                         "linkedin": "https://www.linkedin.com/in/zorbel-q"},
         "example-person": {"id": "example-person", "name": "Example Person"},
@@ -27,6 +27,7 @@ def _no_local_terms(monkeypatch, tmp_path):
 
 def test_terms_from_name_id_contact_not_label(tmp_path):
     t = B.person_terms(_people(tmp_path))
+    assert "martin" in t["name"]
     assert {"zorbel", "quintanar", "person", "zorbel-q"} <= t["name"]
     assert "data" not in t["name"] and "engineering" not in t["name"]   # label words are generic
     assert "example" not in t["name"]                                  # template person skipped
@@ -40,6 +41,7 @@ def test_scan_finds_people_and_secrets_without_values(tmp_path):
     (root / "a.js").write_text("// for Zorbel\nconst x = 1;\ncall 555-010-2233\n", encoding="utf-8")
     (root / "b.md").write_text("hooks.slack" + ".com/services/T0000000/B0000000/" + "x" * 16 + "\n", encoding="utf-8")
     (root / "clean.js").write_text("const zorbelish = 'Lewiston';\n", encoding="utf-8")
+    (root / "co.js").write_text('const DEFENSE = ["lockheed martin"];\n', encoding="utf-8")
     (root / "people").mkdir()
     (root / "people" / "p.json").write_text('{"name": "Zorbel"}', encoding="utf-8")   # local, not scanned
     hits = B.scan(root, terms)
