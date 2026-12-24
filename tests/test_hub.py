@@ -92,3 +92,20 @@ def test_index_public_but_api_needs_key(tmp_path):
     assert r.status_code == 200 and "Sign in" in r.text and r.headers["x-frame-options"] == "DENY"
     assert c.get("/api/devices").status_code == 401
     assert c.get("/api/devices", headers={"x-fsoi-key": "k"}).status_code == 200
+
+
+def test_agent_bot_state_keeps_full_attention(tmp_path):
+    from fsoi.agent.botreader import ScriptLibrary
+    src = ScriptLibrary(tmp_path).get("bot-state")   # tmp dir is empty: must come from fsoi/agent/js
+    assert "slice(0,600)" in src and "slice(0,80)" not in src
+
+
+def test_log_redacts_key(tmp_path):
+    import logging
+    from fsoi.hub.logredact import RedactKey, scrub_file
+    r = logging.LogRecord("uvicorn.error", logging.INFO, "", 0, '%s - "WebSocket %s" [accepted]', ("1.2.3.4:0", "/ws/ui?key=SECRET123"), None)
+    RedactKey().filter(r)
+    assert "SECRET123" not in r.getMessage() and "key=<redacted>" in r.getMessage()
+    f = tmp_path / "hub.log"
+    f.write_text("GET /api/x?a=1&key=SECRET123 200\nok\n", encoding="utf-8")
+    assert scrub_file(f) == 1 and "SECRET123" not in f.read_text(encoding="utf-8")

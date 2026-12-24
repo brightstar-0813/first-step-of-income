@@ -23,7 +23,8 @@ class ScriptLibrary:
 
     def get(self, name: str) -> str:
         if name not in self._cache:
-            src = (self.dir / f"{name}.js").read_text(encoding="utf-8")
+            own = Path(__file__).parent / "js" / f"{name}.js"   # agent-owned copy wins (e.g. full-length bot-state)
+            src = (own if own.exists() else self.dir / f"{name}.js").read_text(encoding="utf-8")
             assert_read_only_script(src, name)
             self._cache[name] = src
         return self._cache[name]

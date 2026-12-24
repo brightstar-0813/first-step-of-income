@@ -48,7 +48,11 @@ def main(argv: list[str] | None = None) -> int:
             log = open(data_dir() / "hub.log", "a", encoding="utf-8", buffering=1)
             sys.stdout = sys.stdout or log
             sys.stderr = sys.stderr or log
-        uvicorn.run(create_app(db, admin_key(), require_key=args.require_key), host=args.host, port=args.port, log_level="info")
+        from .logredact import log_config, scrub_file
+        for name in ("hub.log", "hub.out.log", "hub.err.log"):
+            scrub_file(data_dir() / name)
+        uvicorn.run(create_app(db, admin_key(), require_key=args.require_key), host=args.host, port=args.port,
+                    log_level="info", log_config=log_config())
     elif args.cmd == "add-device":
         token = db.add_device(args.device_id, args.label)
         print(f"device {args.device_id} registered. Token (shown once; put it in that device's agent.toml or FSOI_DEVICE_TOKEN):")
