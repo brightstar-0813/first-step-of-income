@@ -6,7 +6,8 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
 <title>First Step of Income · Control Hub</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234f8cff'/%3E%3Cstop offset='1' stop-color='%238b5cf6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ctext x='32' y='43' font-family='Segoe UI,Arial,sans-serif' font-size='30' font-weight='700' fill='%23fff' text-anchor='middle'%3EFS%3C/text%3E%3C/svg%3E">
+<link rel="icon" type="image/png" sizes="64x64" href="/brand/icon-64.png">
+<link rel="apple-touch-icon" href="/brand/icon-192.png">
 <meta name="theme-color" content="#0b1020">
 <style>
   :root {
@@ -31,8 +32,10 @@
   aside { background: var(--panel); border-right: 1px solid var(--line); padding: 18px 12px; position: sticky; top: 0; height: 100vh;
           display: flex; flex-direction: column; gap: 4px; }
   .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 18px; }
-  .logo { width: 30px; height: 30px; border-radius: 8px; background: linear-gradient(135deg, var(--accent), #8b5cf6);
-          display: grid; place-items: center; font-weight: 800; color: #fff; font-size: 13px; }
+  .logo { width: 32px; height: 32px; border-radius: 9px; object-fit: cover; flex: none;
+          box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 2px 10px rgba(250,204,21,.18); }
+  .panel-h.login-h { flex-direction: column; align-items: center; text-align: center; gap: 10px; }
+  .hero { width: 132px; height: auto; border-radius: 16px; box-shadow: 0 6px 28px rgba(250,204,21,.18); }
   .brand b { display: block; font-size: 14px; } .brand span { font-size: 11px; color: var(--muted); }
   .nav { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; padding: 9px 10px;
          border-radius: 8px; color: var(--muted); cursor: pointer; text-align: left; }
@@ -232,7 +235,7 @@ async function cmd(device, action, args, conf, quiet) {
 // ---------- sign-in ----------
 function viewLogin(expired) {
   document.getElementById("root").innerHTML = `<div class="login"><div class="panel">
-    <div class="panel-h"><div class="logo">FS</div><h2>First Step of Income</h2></div>
+    <div class="panel-h login-h"><img class="hero" src="/brand/logo.png" alt="BrightStar"><h2>First Step of Income</h2></div>
     <div class="panel-b"><form id="login">
       <div class="muted">${expired ? "The saved key was not accepted. " : ""}Enter the hub admin key. It is kept in this browser only.</div>
       <input class="input mono" id="lkey" type="password" autocomplete="current-password" placeholder="Admin key" required autofocus>
@@ -244,7 +247,7 @@ function signOut(expired) { localStorage.removeItem(KEY_STORE); key = ""; try { 
 // ---------- shell ----------
 function shell() {
   document.getElementById("root").innerHTML = `<div class="app">
-    <aside aria-label="Sections"><div class="brand"><div class="logo">FS</div><div><b>First Step of Income</b><span>Control hub</span></div></div>
+    <aside aria-label="Sections"><div class="brand"><img class="logo" src="/brand/icon-64.png" alt=""><div><b>First Step of Income</b><span>Control hub</span></div></div>
       ${TABS.map(([id, label]) => `<button class="nav" data-tab="${id}">${svg(id)}<span class="lbl">${label}</span><span id="n-${id}"></span></button>`).join("")}
       <div class="side-foot"><span class="live" id="live"><i></i><span>connecting…</span></span>
         <button class="btn ghost sm" data-signout="1">Sign out of this browser</button></div>

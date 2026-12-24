@@ -82,6 +82,21 @@ def create_app(db: HubDB, admin_key: str = "", require_key: bool = False) -> Fas
             "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff"})
 
+    BRAND = {f.name: f for f in (STATIC / "brand").glob("*.png")}
+
+    @app.get("/brand/{name}")
+    def brand(name: str):
+        # Public like the sign-in page: logo images only (fixed list, no path from the request).
+        f = BRAND.get(name)
+        if not f:
+            raise HTTPException(404)
+        return FileResponse(f, media_type="image/png", headers={
+            "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"})
+
+    @app.get("/favicon.ico")
+    def favicon():
+        return brand("icon-64.png")
+
     @app.get("/api/health")
     def health(request: Request):
         key = request.headers.get("x-fsoi-key") or request.query_params.get("key")

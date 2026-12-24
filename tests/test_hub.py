@@ -109,3 +109,12 @@ def test_log_redacts_key(tmp_path):
     f = tmp_path / "hub.log"
     f.write_text("GET /api/x?a=1&key=SECRET123 200\nok\n", encoding="utf-8")
     assert scrub_file(f) == 1 and "SECRET123" not in f.read_text(encoding="utf-8")
+
+
+def test_brand_images_public_fixed_list(setup):
+    _, _, c = setup
+    r = c.get("/brand/icon-64.png")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert c.get("/favicon.ico").status_code == 200
+    assert c.get("/brand/..%2Fapp.py").status_code == 404
+    assert c.get("/brand/nope.png").status_code == 404
