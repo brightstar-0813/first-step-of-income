@@ -87,6 +87,7 @@ class BotReader:
                          current_build=bool(who.get("hasBatchMode")))
             try:
                 entry["state"] = await self._on_target(t["targetId"], self.scripts.get("bot-state"))
+                entry["source"] = await self._on_target(t["targetId"], self.scripts.get("bot-source"))
             except (CDPError, OSError) as e:
                 entry["error"] = str(e)[:200]
             bots.append(entry)

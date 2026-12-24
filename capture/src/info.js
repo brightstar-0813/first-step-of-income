@@ -30,6 +30,7 @@ console.log(
     excludeBidTrackingSheet: config.excludeBidTrackingSheet,
     jobsSheetWebappUrlSet: Boolean(config.jobsSheetWebappUrl),
     jobsSheetUrlSet: Boolean(config.jobsSheetUrl),
+    slackWebhookUrlSet: Boolean(config.slackWebhookUrl),
     bidTrackingSheetSet: Boolean(config.bidTrackingSheetUrl || config.bidTrackingSheetId),
   })
 );

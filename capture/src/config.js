@@ -70,7 +70,7 @@ export const config = {
   csvLatestPath: path.join(dataDir, process.env.CSV_LATEST_FILE || "jobs_latest.csv"),
   storePath: path.join(dataDir, process.env.STORE_FILE || "store.json"),
   dbPath: path.join(dataDir, process.env.STORE_FILE || "store.json"),
-  slackWebhookUrl: str("SLACK_WEBHOOK_URL", null, ""),
+  slackWebhookUrl: str("SLACK_WEBHOOK_URL", "slackWebhookUrl", ""),
   port,
   searchQ: str("SEARCH_Q", "searchQ", D.searchQ),
   /**

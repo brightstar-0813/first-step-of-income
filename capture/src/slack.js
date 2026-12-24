@@ -151,3 +151,9 @@ export async function notifyCaptureComplete({
   return { ok: true };
 }
 
+/** One line when a run breaks; addresses in the error are left out. */
+export async function notifyCaptureFailed({ webhookUrl, runId, error }) {
+  if (!isSlackWebhookUrl(webhookUrl)) return { skipped: true, reason: "no_webhook" };
+  const why = truncate(String(error || "").replace(/https?:\/\/\S+/g, "<url>"), 200);
+  return postSlackMessage(webhookUrl, `:x: *${config.trackLabel} capture failed* (run #${runId})\n${why}`);
+}

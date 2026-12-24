@@ -308,10 +308,39 @@ function botCard(d, b, orch) {
       <div class="group"><span class="gl">Auto submit</span>
         <button class="switch ${s.submit ? "on" : ""}" role="switch" aria-checked="${!!s.submit}" aria-label="Allow auto submit"
           ${A("bot.set_submit", { on: !s.submit })} ${s.submit ? "" : `data-c-title="Turn auto submit ON for ${esc(pretty(p))}?" data-c-text="The bot will submit applications on supported sites without asking."`} ${off}><span class="track"></span>${s.submit ? "On" : "Off"}</button></div>
+      ${b.source ? sourceGroup(d, p, b.source, A, off || (idle ? "" : "disabled")) : ""}
       <div class="group"><span class="gl">Agent</span><div class="seg" role="group" aria-label="Agent mode">
         ${["off", "observe", "drive"].map(m => `<button class="${(o.mode || "observe") === m ? "on" : ""}" data-orch="${esc(p)}" data-mode="${m}" data-dev="${esc(d.id)}" ${off}>${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
       </div></div>
-    </div></div>`;
+    </div>${b.source && sheetEdit && sheetEdit.dev === d.id && sheetEdit.person === p ? sheetForm(b.source) : ""}</div>`;
+}
+
+// Job source of a bot: b.source = { source, jobsTab, jobsSheetSet, bidSheetSet, webAppSet, csvSet, csvFile } (addresses only as set / not set)
+let sheetEdit = null;
+function sourceGroup(d, p, src, A, off) {
+  const sheet = src.source === "sheet", ready = sheet ? src.jobsSheetSet && src.webAppSet : src.csvSet;
+  const from = sheet ? (src.jobsSheetSet ? `tab ${src.jobsTab || "from the link"}` : "no jobs sheet set") : src.csvFile || (src.csvSet ? "CSV source set" : "no CSV pinned in the bot");
+  return `<div class="group"><span class="gl">Job source</span><div class="seg" role="group" aria-label="Job source">
+      <button class="${sheet ? "" : "on"}" ${A("bot.set_source", { source: "csv" })} ${off}>CSV</button>
+      <button class="${sheet ? "on" : ""}" ${A("bot.set_source", { source: "sheet" })} ${off}>Google Sheet</button></div>
+    <button class="btn" ${A("bot.load_jobs", { source: src.source })} data-c-title="Load jobs for ${esc(pretty(p))}?" data-c-ok="Load jobs"
+      data-c-text="${sheet ? "The jobs in the sheet REPLACE the current queue." : "The bot re-reads its CSV and adds new jobs to the queue."} The batch is not started." ${off || (ready ? "" : "disabled")}>Load jobs</button>
+    <button class="btn" data-sheetedit="${esc(p)}" data-dev="${esc(d.id)}" ${off}>Sheets</button>
+    <span class="muted" style="font-size:12px">${esc(from)}</span></div>`;
+}
+function sheetForm(src) {
+  const grid = `display:grid;gap:12px;align-items:start;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))`;
+  const field = (id, label, isSet, help) => urlField(id, label, isSet, help, false);
+  return `<div class="fact" style="display:grid;gap:12px;padding:12px 14px;margin-top:12px">
+    <div class="l">Jobs sheet · where the queue is loaded from</div><div style="${grid}">
+      ${field("bs-jobsUrl", "Jobs sheet URL", src.jobsSheetSet, "Open the tab in Google Sheets and copy its link (with gid=).")}
+      <label style="display:grid;gap:4px"><span style="font-size:12px;font-weight:600">Tab name</span>
+        <input class="input" id="bs-jobsTab" maxlength="100" value="${esc(src.jobsTab)}" placeholder="US-SF-Jobs"></label></div>
+    <div class="l">Bid sheet · where Ready / Applied rows are written, shared by every person in this bot</div><div style="${grid}">
+      ${field("bs-bidUrl", "Bid sheet URL", src.bidSheetSet, "")}
+      ${field("bs-webappUrl", "Apps Script web-app URL", src.webAppSet, "Used for both sheets. Ends in /exec.")}</div>
+    <div class="toolbar"><button class="btn primary" data-sheetsave="1">Save sheets</button><button class="btn" data-sheetclose="1">Close</button>
+      <span class="muted" style="font-size:12px">Saved in the bot on the device; the hub only sees whether they are set.</span></div></div>`;
 }
 
 function deviceKpis() {
@@ -423,11 +452,11 @@ function capHealth(h) {
     const cls = { ok: "ok", error: "err", blocked: "warn" }[x.status] || "";
     return `<span class="chip ${cls}" title="${esc(x.note || x.status)}">${esc(srcName(x.source))} ${esc(x.jobs)}</span>`; }).join("")}</div>`;
 }
-function urlField(id, label, isSet, help) {
+function urlField(id, label, isSet, help, clearable = true) {
   return `<label style="display:grid;gap:4px"><span style="font-size:12px;font-weight:600">${label}
       <span class="chip ${isSet ? "ok" : ""}" style="margin-left:6px">${isSet ? "set" : "not set"}</span></span>
     <input class="input mono" id="${id}" type="url" autocomplete="off" spellcheck="false" placeholder="${isSet ? "Leave empty to keep the saved address" : "https://…"}">
-    ${isSet ? `<label class="muted" style="font-size:12px"><input type="checkbox" id="${id}-clear"> remove the saved address</label>` : ""}
+    ${isSet && clearable ? `<label class="muted" style="font-size:12px"><input type="checkbox" id="${id}-clear"> remove the saved address</label>` : ""}
     ${help ? `<span class="muted" style="font-size:12px">${help}</span>` : ""}</label>`;
 }
 const OUT_LABEL = { csv: "CSV file only", append: "Append to Google Sheet", replace: "Replace Google Sheet tab" };
@@ -452,6 +481,7 @@ function capSettings() {
         <label style="display:grid;gap:4px"><span style="font-size:12px;font-weight:600">Tab name</span>
           <input class="input" id="cs-tab" value="${esc(d.jobsSheetName || "")}" placeholder="Jobs"></label>
       </div>`)}
+    ${box("Slack alerts", urlField("cs-slack", "Slack webhook URL", d.slackWebhookUrlSet, "Posts a summary after each run of this track, and a message if a run fails. Stays on the device."))}
     ${box("Skip jobs already tracked", `
       <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
         ${urlField("cs-bid", "Bid-tracking sheet URL (read-only)", d.bidTrackingSheetSet, "Jobs already in it are skipped.")}
@@ -490,9 +520,9 @@ function capPatch() {
   };
   const bad = patch.schedule.filter(t => !/^([01]\d|2[0-3]):[0-5]\d$/.test(t));
   if (bad.length) throw new Error(`Schedule: use HH:MM (24 h), not ${bad.join(", ")}`);
-  for (const [id, k] of [["cs-webapp", "jobsSheetWebappUrl"], ["cs-sheet", "jobsSheetUrl"], ["cs-bid", "bidTrackingSheetUrl"]]) {
+  for (const [id, k] of [["cs-webapp", "jobsSheetWebappUrl"], ["cs-sheet", "jobsSheetUrl"], ["cs-bid", "bidTrackingSheetUrl"], ["cs-slack", "slackWebhookUrl"]]) {
     const val = v(id).value.trim();
-    if (val) { if (!/^https:\/\//.test(val)) throw new Error("Sheet addresses must start with https://"); patch[k] = val; }
+    if (val) { if (!/^https:\/\//.test(val)) throw new Error("Addresses must start with https://"); patch[k] = val; }
     else if (v(`${id}-clear`)?.checked) patch[k] = "";
   }
   return patch;
@@ -592,6 +622,7 @@ function render(force) {
     if (tab === "screen" && document.getElementById("scanvas")) return drawFrame();
     const a = document.activeElement;
     if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && document.getElementById("view").contains(a)) return;   // never wipe typing
+    if (tab === "devices" && sheetEdit) return;                                                                 // same for the sheets form
     if (tab === "captures" && capEdit) return;                                                                  // keep unsaved settings
     if (document.getElementById("confirm").open) return;
   }
@@ -650,6 +681,7 @@ document.addEventListener("click", async e => {
     const res = await cmd(ds.dev, ds.cmd, args, null, !!ds.quiet);
     b.disabled = false;
     if (res && ds.cmd === "mail.scan") { toast(`Mail scan: ${JSON.stringify(res).slice(0, 200)}`); tasks = await api("/api/tasks"); render(true); }
+    if (res && ds.cmd === "bot.load_jobs") toast(res.status);
     if (res && ds.cmd !== "refresh") cmd(ds.dev, "refresh", {}, null, true);
     return;
   }
@@ -687,6 +719,23 @@ document.addEventListener("click", async e => {
     const r = await cmd(ds.dev, "capture.settings", { name: ds.capedit }, null, true);
     b.disabled = false;
     if (r) { capEdit = { dev: ds.dev, name: ds.capedit, data: r }; render(true); }
+    return;
+  }
+  if (ds.sheetedit) {
+    sheetEdit = sheetEdit && sheetEdit.dev === ds.dev && sheetEdit.person === ds.sheetedit ? null : { dev: ds.dev, person: ds.sheetedit };
+    return render(true);
+  }
+  if (ds.sheetclose) { sheetEdit = null; return render(true); }
+  if (ds.sheetsave) {
+    const args = { person: sheetEdit.person }, tabEl = document.getElementById("bs-jobsTab");
+    for (const k of ["jobsUrl", "bidUrl", "webappUrl"]) { const v = document.getElementById(`bs-${k}`).value.trim(); if (v) args[k] = v; }
+    if (tabEl.value.trim() && tabEl.value.trim() !== tabEl.defaultValue) args.jobsTab = tabEl.value.trim();
+    if (Object.keys(args).length === 1) return toast("Nothing to save", true);
+    if (args.bidUrl && !(await ask("Change the bid sheet?", "Every person in this bot writes Ready / Applied rows to it from now on.", { ok: "Change" }))) return;
+    b.disabled = true;
+    const r = await cmd(sheetEdit.dev, "bot.sheets.set", args, { label: "Save sheets", skip: true });
+    b.disabled = false;
+    if (r) { const dev = sheetEdit.dev; sheetEdit = null; render(true); cmd(dev, "refresh", {}, null, true); }
     return;
   }
   if (ds.capclose) { capEdit = null; return render(true); }

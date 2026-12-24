@@ -54,6 +54,7 @@ which writes this file on the device. You can also edit the file by hand.
 | `syncJobsSheet` | bool | `false` = CSV only (default), `true` = also write to a Google Sheet |
 | `sheetMode` | `append` \| `replace` | add new jobs and keep existing rows (default), or clear and refill the tab every run |
 | `jobsSheetWebappUrl`, `jobsSheetUrl`, `jobsSheetName` | string | sheet output, see below |
+| `slackWebhookUrl` | string | Slack incoming webhook: a summary after each run, and a message if a run fails. A secret: keep it out of git |
 | `bidTrackingSheetUrl`, `excludeBidTrackingSheet` | string, bool | skip jobs already on a bid-tracking sheet |
 
 `node src/info.js --track <t>` prints the settings in effect. Sheet addresses appear only as

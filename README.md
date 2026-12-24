@@ -30,7 +30,7 @@ Each feature can be used on its own or combined.
 | Bid-bot only | The extension, as today. The agent is optional. |
 | Capture only | The built-in capture engine (`[[capture]] track = …` in agent.toml), set up, scheduled and started from the hub's Captures tab. Output per track: CSV only (default), append to a Google Sheet, or replace a sheet tab. |
 | Remote view | The hub shows the bot state of every device (orchestrator `off` / `observe`). |
-| Remote control | Start / Pause / Stop, Batch mode, Allow auto submit, Mark applied — from the hub, through the bot's own controls. |
+| Remote control | Start / Pause / Stop, job source (CSV or Google Sheet) and Load jobs, the sheet addresses, Batch mode, Allow auto submit, Mark applied — from the hub, through the bot's own controls. |
 | Integrated auto | Orchestrator `drive`: a paused row is filled and advanced by the Python playbook; anything unclear → `Q<n>`, CAPTCHA → hub screen. |
 | External controller | Any other controller (a person at the keyboard, another tool). The operator lock stops two controllers acting on one person. |
 

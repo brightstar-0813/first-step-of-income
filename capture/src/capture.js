@@ -62,7 +62,7 @@ import {
 } from "./sheet-exclude.js";
 import { readCsvFile } from "./csv.js";
 import { writeJobsSheet } from "./sheet-append.js";
-import { notifyCaptureComplete } from "./slack.js";
+import { notifyCaptureComplete, notifyCaptureFailed } from "./slack.js";
 
 let running = false;
 let sheetExclusions = null;
@@ -455,6 +455,11 @@ export async function runCapture({ skipSlack = false } = {}) {
     const error = err.message || String(err);
     console.error(`[capture] failed: ${error}`);
     finishRun(runId, counts, error);
+    if (!skipSlack) {
+      await notifyCaptureFailed({ webhookUrl: config.slackWebhookUrl, runId, error }).catch((slackErr) =>
+        console.warn(`[slack] ${slackErr.message}`)
+      );
+    }
     return { ok: false, runId, ...counts, error };
   } finally {
     if (browser) await browser.close().catch(() => {});

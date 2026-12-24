@@ -43,7 +43,8 @@ MASKS = [(re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "<email>"),
          (re.compile(r"\b\d{9,}\b"), "<num>")]
 
 # settings.json keys the dashboard may write; anything else is refused.
-URL_KEYS = ("jobsSheetUrl", "jobsSheetWebappUrl", "bidTrackingSheetUrl")
+URL_KEYS = ("jobsSheetUrl", "jobsSheetWebappUrl", "bidTrackingSheetUrl", "slackWebhookUrl")
+SLACK_RE = re.compile(r"https://hooks\.slack\.com/services/[\w/+-]+")
 STR_KEYS = ("jobsSheetName", "diceMode", "sheetMode")
 SHEET_MODES = ("append", "replace")
 BOOL_KEYS = ("syncJobsSheet", "excludeBidTrackingSheet")
@@ -163,6 +164,8 @@ def clean_settings(current: dict, patch: dict) -> dict:
             v = str(v or "").strip()
             if v and not v.startswith("https://"):
                 raise ValueError(f"{k} must be an https:// address")
+            if v and k == "slackWebhookUrl" and not SLACK_RE.fullmatch(v):
+                raise ValueError("the Slack webhook must be a https://hooks.slack.com/services/ address")
             if v:
                 out[k] = v
             else:

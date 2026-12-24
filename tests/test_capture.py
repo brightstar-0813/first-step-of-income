@@ -117,3 +117,13 @@ def test_info_and_set_settings_via_engine(tmp_path):
         assert res["syncJobsSheet"] is True and res["jobsSheetWebappUrlSet"] is True and res["diceMode"] == "api"
         assert "script.google" not in json.dumps(res)
     asyncio.run(go())
+
+
+def test_slack_webhook_setting(tmp_path):
+    hook = "https://hooks.slack.com/services/" + "T0/B0/abc"
+    assert clean_settings({}, {"slackWebhookUrl": hook})["slackWebhookUrl"] == hook
+    assert "slackWebhookUrl" not in clean_settings({"slackWebhookUrl": hook}, {"slackWebhookUrl": ""})
+    for bad in ("https://example.com/services/T0/B0/abc", "https://hooks.slack.com.evil.test/services/T0/B0/abc"):
+        with pytest.raises(ValueError):
+            clean_settings({}, {"slackWebhookUrl": bad})
+    assert "hooks.slack" not in json_brief({"settings": {"slackWebhookUrl": hook}})

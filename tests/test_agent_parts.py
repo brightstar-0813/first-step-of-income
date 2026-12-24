@@ -95,3 +95,118 @@ def test_llm_resolve(monkeypatch):
     assert resolve(LLMConfig(), "claudeApi") == "openai"            # follow-bot falls back to what is available
     assert resolve(LLMConfig(provider="anthropic"), None) == "none"
     assert resolve(LLMConfig(provider="none"), "openai") == "none"
+
+
+class FakeBot:
+    """The bot page as the agent scripts see it: fields save on Tab, buttons act on click."""
+    IDS = {"jobsSheetSourceUrl": "jobs_sheet_source_url", "jobsSheetSourceTab": "jobs_sheet_source_tab",
+           "spreadsheetUrl": "spreadsheet_url", "sheetsWebAppUrl": "sheets_web_app_url"}
+
+    def __init__(self, batch="idle", status="Loaded 5 → 4 from Jobs", csv=True):
+        self.batch, self.after, self.csv = batch, status, csv
+        self.d, self.status, self.source, self.clicks, self.focus, self.typed = {}, "", "csv", [], None, ""
+        self.settings_tab = self.panel = False
+
+    async def targets(self):
+        return [{"type": "page", "url": f"chrome-extension://{EXT}/popup.html?ctx=window", "targetId": "B"}]
+
+    async def attach(self, tid):
+        return "s"
+
+    async def detach(self, sid):
+        pass
+
+    def visible(self, css):
+        if css in ("#mainTabBid", "#mainTabSettings"):
+            return True
+        if css == "#toggleSheetPanel":
+            return self.settings_tab
+        if css in ("#spreadsheetUrl", "#sheetsWebAppUrl"):
+            return self.settings_tab and self.panel
+        if css in ("#jobsSheetSourceUrl", "#jobsSheetSourceTab", "#loadSheetJobsBtn"):
+            return not self.settings_tab and self.source == "sheet"
+        return not self.settings_tab and (css != "#csvRefresh" or self.source == "csv")
+
+    async def call_function(self, sid, src, *args, timeout=None):
+        if "hasBatchMode" in src:
+            return {"person": "person-a"}
+        if "held_apply_tabs" in src:
+            st, self.status = self.status, self.after if self.status.startswith("Loading") else self.status
+            return {"batch": self.batch, "status": st}
+        if "csv_source_settings" in src:
+            return {"source": self.source, "jobsTab": self.d.get("jobs_sheet_source_tab", ""), "csvSet": self.csv,
+                    "jobsSheetSet": "jobs_sheet_source_url" in self.d, "bidSheetSet": "spreadsheet_url" in self.d,
+                    "webAppSet": "sheets_web_app_url" in self.d,
+                    "saved": {k: self.d.get(k) == v for k, v in ((args[0] if args else None) or {}).items()}}
+        self.at = args[0]["css"]
+        return {"found": self.visible(self.at), "x": 1, "y": 1}
+
+    async def send(self, method, params=None, session_id=None):
+        params = params or {}
+        if params.get("type") == "mouseReleased":
+            css = self.at
+            self.clicks.append(css)
+            self.focus, self.typed = css[1:], ""
+            self.settings_tab = {"#mainTabSettings": True, "#mainTabBid": False}.get(css, self.settings_tab)
+            self.source = {"#batchSourceSheet": "sheet", "#batchSourceCsv": "csv"}.get(css, self.source)
+            if css == "#toggleSheetPanel":
+                self.panel = not self.panel
+            if css in ("#loadSheetJobsBtn", "#csvRefresh"):
+                self.status = "Loading jobs from sheet…"
+        elif method == "Input.insertText":
+            self.typed = params["text"]
+        elif params.get("key") == "Tab" and params["type"] == "rawKeyDown":
+            self.d[self.IDS[self.focus]] = self.typed
+            if self.focus.startswith("jobsSheet"):
+                self.source = "sheet"
+
+
+@pytest.fixture
+def _fast(monkeypatch):
+    real = asyncio.sleep
+    monkeypatch.setattr("fsoi.agent.actuator.asyncio.sleep", lambda s: real(0))
+
+
+def _bot(tmp_path, cdp):
+    return BotControl(cdp=cdp, policy=PersonPolicy(["person-a"]), locks=OperatorLocks(tmp_path), extension_id=EXT, poll=0)
+
+
+SHEET_ARGS = {"jobsUrl": "https://docs.google.com/spreadsheets/d/J/edit?gid=1", "jobsTab": "Jobs",
+              "bidUrl": "https://docs.google.com/spreadsheets/d/B/edit", "webappUrl": "https://script.google.com/macros/s/W/exec"}
+
+
+def test_sheets_set_then_load_never_starts_the_batch(tmp_path, _fast):
+    cdp = FakeBot()
+    bot = _bot(tmp_path, cdp)
+    with pytest.raises(RuntimeError, match="jobs sheet URL"):
+        asyncio.run(bot.load_jobs("person-a", "sheet"))
+    cdp.source = "csv"
+    got = asyncio.run(bot.set_sheets("person-a", SHEET_ARGS))
+    assert got["bidSheetSet"] and got["webAppSet"] and got["jobsSheetSet"] and got["jobsTab"] == "Jobs"
+    assert got["source"] == "csv" and not cdp.settings_tab and not cdp.panel      # left as it was
+    assert "docs.google" not in str(got)
+    r = asyncio.run(bot.load_jobs("person-a", "sheet"))
+    assert r["status"].startswith("Loaded 5") and cdp.clicks[-1] == "#loadSheetJobsBtn"
+    assert asyncio.run(bot.set_source("person-a", "csv")) == {"source": "csv"}
+    assert "#batchStart" not in cdp.clicks
+
+
+def test_job_source_refusals(tmp_path, _fast):
+    run = asyncio.run
+    for batch in ("running", "paused"):
+        cdp = FakeBot(batch=batch)
+        bot = _bot(tmp_path, cdp)
+        for call in (bot.set_source("person-a", "csv"), bot.load_jobs("person-a", "csv"), bot.set_sheets("person-a", SHEET_ARGS)):
+            with pytest.raises(RuntimeError, match=batch):
+                run(call)
+        assert cdp.clicks == []
+    with pytest.raises(RuntimeError, match="pinned"):
+        run(_bot(tmp_path, FakeBot(csv=False)).load_jobs("person-a", "csv"))
+    with pytest.raises(RuntimeError, match="Sheet load failed at <url>"):
+        run(_bot(tmp_path, FakeBot(status="Sheet load failed at https://script.google.com/x")).load_jobs("person-a", "csv"))
+    bot = _bot(tmp_path, FakeBot())
+    for bad in ({}, {"bidUrl": "https://evil.test/spreadsheets/d/B"}, {"webappUrl": "https://script.google.com/macros/s/W/dev"}):
+        with pytest.raises(ValueError):
+            run(bot.set_sheets("person-a", bad))
+    with pytest.raises(GuardViolation):
+        run(bot.set_sheets("person-b", SHEET_ARGS))

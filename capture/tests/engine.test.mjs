@@ -14,7 +14,7 @@ function run(track, code, settings) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "fsoi-cap-"));
   if (settings) fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify(settings));
   const env = { ...process.env, FSOI_CAPTURE_HOME: home, FSOI_TRACK: track };
-  for (const k of Object.keys(env)) if (/^(SYNC_JOBS_SHEET|SHEET_MODE|JOBS_SHEET_|BID_TRACKING_|SEARCH_Q)/.test(k)) delete env[k];
+  for (const k of Object.keys(env)) if (/^(SYNC_JOBS_SHEET|SHEET_MODE|SLACK_WEBHOOK|JOBS_SHEET_|BID_TRACKING_|SEARCH_Q)/.test(k)) delete env[k];
   try {
     const out = execFileSync(process.execPath, ["--input-type=module", "-e", code], { cwd: root, env, encoding: "utf8" });
     return JSON.parse(out.trim().split("\n").pop());
@@ -134,4 +134,27 @@ test("CSV only never contacts the sheet", () => {
   const r = run("sf", SHEET, { ...SHEET_SET, syncJobsSheet: false });
   assert.deepEqual(r.actions, []);
   assert.equal(r.second, "mine");
+});
+
+test("Slack webhook comes from settings.json, is reported as set only, and a failure alert hides addresses", () => {
+  const hook = "https://hooks.slack.com/services/" + "T0/B0/x";
+  const r = run("ai", `
+import https from "node:https";
+import { EventEmitter } from "node:events";
+let sent = "";
+const fake = (...a) => { const cb = a.find((x) => typeof x === "function"); const q = new EventEmitter();
+  q.setTimeout = () => q; q.write = (b) => { sent += b; return true; }; q.end = (b) => { if (b) sent += b;
+    const r = new EventEmitter(); r.statusCode = 200; r.setEncoding = () => {}; r.headers = {}; r.resume = () => {}; cb?.(r); q.emit("response", r);
+    setImmediate(() => { r.emit("data", Buffer.from("ok")); r.emit("end"); }); }; return q; };
+https.request = fake;
+globalThis.fetch = async (_u, o) => { sent += o.body; return new Response("ok"); };
+const { syncBuiltinESMExports } = await import("node:module"); syncBuiltinESMExports();
+const { config } = await import("./src/config.js");
+const { notifyCaptureFailed } = await import("./src/slack.js");
+await notifyCaptureFailed({ webhookUrl: config.slackWebhookUrl, runId: 7, error: "boom at https://secret.example/x?k=1" });
+console.log(JSON.stringify({ hook: config.slackWebhookUrl, sent }));`, { slackWebhookUrl: hook });
+  assert.equal(r.hook, hook);
+  assert.match(r.sent, /capture failed.*run #7/);
+  assert.match(r.sent, /boom at <url>/);
+  assert.ok(!r.sent.includes("secret.example"));
 });
