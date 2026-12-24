@@ -312,9 +312,9 @@ Mar 2013 – Aug 2017`)
 });
 
 function resumeWithSkills(skillsBody) {
-  return `STEVEN AVON
+  return `ALEX EXAMPLE
 SENIOR SALESFORCE ARCHITECT
-New York, NY | steven@example.com
+New York, NY | alex@example.com
 
 SUMMARY
 Salesforce architect with 12 years across Service Cloud and Genesys CTI.

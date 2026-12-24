@@ -4047,7 +4047,7 @@ async function importQaFromFile(file) {
 
 async function importBundledQaBank() {
   const records = await loadBundledQaBank();
-  await importQaRecords(records, "the bundled Steven Avon bank");
+  await importQaRecords(records, "the bundled example bank");
 }
 
 async function autofillThisPage() {

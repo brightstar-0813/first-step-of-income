@@ -1,10 +1,10 @@
 {
   "repo": "https://github.com/brightstar-0813/brightstar-bid-bot.git",
   "ref": "develop",
-  "commit": "2c382bbec03dc69255c426bb20a2372b3d51c671",
-  "commit_date": "2026-12-24T04:50:04-08:00",
-  "subject": "manifest: fixed key, so the extension id is the same from any folder",
+  "commit": "6b9895549cab0b0e4e42317978308d27437a4d05",
+  "commit_date": "2026-12-24T06:17:23-08:00",
+  "subject": "Q&A bank: bundle a made-up example instead of saved answers",
   "version": "1.9.7",
   "files": 313,
-  "synced": "2026-12-24T12:53:52+00:00"
+  "synced": "2026-12-24T14:18:34+00:00"
 }

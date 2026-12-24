@@ -451,7 +451,7 @@ async function importFromFile(file) {
 
 async function importBundled() {
   const records = await loadBundledQaBank();
-  await importRecords(records, "the bundled Steven Avon bank");
+  await importRecords(records, "the bundled example bank");
 }
 
 async function clearShown() {

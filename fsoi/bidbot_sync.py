@@ -7,7 +7,9 @@ it, after a privacy scan. The scan refuses the copy when a file holds:
 - a secret (API keys, Slack webhooks, Apps Script deployments, Google Sheet ids, GitHub tokens);
 - a fact of a real person: the names, ids, emails, phone numbers and LinkedIn slugs found in the
   checkout's local ``people/*/person.json`` (gitignored there, so the terms never reach this repo),
-  plus any line of ``%LOCALAPPDATA%\\FirstStepOfIncome\\private-terms.txt``.
+  plus any line of ``%LOCALAPPDATA%\\FirstStepOfIncome\\private-terms.txt``;
+- saved application answers: a ``qa-bank*.json`` other than the example bank, or a JSON record whose
+  ``profileId`` is not an example person (works for people who have no local ``person.json``).
 
 The report names only the file, line and kind of hit, never the matched value.
 Local data inside ``bid-bot/`` (``people/``, ``.env``, ``node_modules/``) is kept.
@@ -42,6 +44,10 @@ SECRETS = {
     "api-key": re.compile(r"\b(sk-(ant-)?[A-Za-z0-9_-]{24,}|AIza[0-9A-Za-z_-]{30,})"),
     "private-key": re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
 }
+# Saved Q&A answers belong to a real person unless the record says otherwise.
+QA_BANK_FILE = re.compile(r"^qa-bank.*\.json$", re.I)
+EXAMPLE_QA_BANK = "qa-bank-example.json"
+QA_PROFILE = re.compile(r'"profileId"\s*:\s*"(?!example)[^"]+"', re.I)
 # Company / place names that contain a person's name word; removed from a line before name matching.
 ALLOW_PHRASES = re.compile(r"lockheed\s+martin", re.I)
 TEXT_EXT = {".js", ".mjs", ".cjs", ".json", ".html", ".css", ".md", ".txt", ".py", ".ps1", ".sh", ".yml",
@@ -114,7 +120,12 @@ def scan(root: Path, terms: dict[str, set[str]]) -> list[dict]:
             text = f.read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
             continue
+        is_json = f.suffix.lower() == ".json"
+        if QA_BANK_FILE.match(f.name) and f.name.lower() != EXAMPLE_QA_BANK:
+            hits.append({"file": f.relative_to(root).as_posix(), "line": 1, "kind": "qa-bank"})
         for n, line in enumerate(text.splitlines(), 1):
+            if is_json and QA_PROFILE.search(line):
+                hits.append({"file": f.relative_to(root).as_posix(), "line": n, "kind": "qa-profile"})
             plain = ALLOW_PHRASES.sub(" ", line)
             for kind, r in rx:
                 if r.search(plain if kind == "person-name" else line):

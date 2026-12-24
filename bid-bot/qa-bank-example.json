@@ -1,0 +1,29 @@
+[
+  {
+    "profileId": "example-person",
+    "question": "Notice period",
+    "answer": "Two weeks",
+    "fieldType": "text",
+    "source": "user",
+    "site": "",
+    "timesUsed": 0
+  },
+  {
+    "profileId": "example-person",
+    "question": "How did you hear about this job?",
+    "answer": "Job board",
+    "fieldType": "text",
+    "source": "user",
+    "site": "",
+    "timesUsed": 0
+  },
+  {
+    "profileId": "example-person",
+    "question": "Preferred contact method",
+    "answer": "Email",
+    "fieldType": "select",
+    "source": "user",
+    "site": "",
+    "timesUsed": 0
+  }
+]

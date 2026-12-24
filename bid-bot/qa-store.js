@@ -370,7 +370,7 @@ export async function cloneQaBank(fromProfileId, toProfileId) {
   return importQa(rows, { remapProfileId: toId });
 }
 
-export const BUNDLED_QA_BANK_PATH = "qa-bank-custom-steven-avon.json";
+export const BUNDLED_QA_BANK_PATH = "qa-bank-example.json";
 
 /** Accept a raw array or `{ records: [...] }`. */
 export function parseQaBankPayload(parsed) {

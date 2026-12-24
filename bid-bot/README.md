@@ -214,7 +214,7 @@ The **Manual one-off** form also remembers whether it was expanded, and collapse
 - Manual Auto Apply **stops before Submit** so you can review
 - **Dice and hosted Indeed** batch modes: Start applies already-built not-Applied rows, then auto-submits after each new build. Indeed jobs that redirect to an external ATS are capture-only and are not submitted.
 - Leftover questions go to **OpenAI** if `.env` has `OPENAI_API_KEY` (copy `.env.example` → `.env`, then reload the extension). Do not commit `.env`.
-- **Q&A bank** (Apply section): Open editor, **Load bundled bank** (`qa-bank-custom-steven-avon.json`), or Import JSON. Imports are assigned to the **active person** so autofill can match them. Learn mode saves answers you type on forms.
+- **Q&A bank** (Apply section): Open editor, **Load bundled bank** (`qa-bank-example.json`), or Import JSON. Imports are assigned to the **active person** so autofill can match them. Learn mode saves answers you type on forms.
 
 ## Output folder naming
 

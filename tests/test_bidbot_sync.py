@@ -51,6 +51,21 @@ def test_scan_finds_people_and_secrets_without_values(tmp_path):
     assert all(set(h) == {"file", "line", "kind"} for h in hits)
 
 
+def test_scan_refuses_saved_answers_of_an_unknown_person(tmp_path):
+    root = tmp_path / "bot"
+    root.mkdir()
+    def bank(pid):
+        return json.dumps([{"profileId": pid, "question": "Notice period", "answer": "Two weeks"}], indent=2)
+    (root / "qa-bank-custom-zorbel.json").write_text(bank("custom-zorbel"), encoding="utf-8")
+    (root / "qa-bank-old.json").write_text("[]", encoding="utf-8")
+    (root / "export.json").write_text(bank("custom-zorbel"), encoding="utf-8")
+    (root / "qa-bank-example.json").write_text(bank("example-person"), encoding="utf-8")
+    hits = B.scan(root, {"name": set(), "email": set(), "phone": set()})   # no local person terms at all
+    assert {(h["file"], h["kind"]) for h in hits} == {
+        ("qa-bank-custom-zorbel.json", "qa-bank"), ("qa-bank-custom-zorbel.json", "qa-profile"),
+        ("qa-bank-old.json", "qa-bank"), ("export.json", "qa-profile")}
+
+
 def test_install_replaces_tree_keeps_local_parts(tmp_path):
     target = tmp_path / "bid-bot"
     (target / "people" / "x").mkdir(parents=True)
