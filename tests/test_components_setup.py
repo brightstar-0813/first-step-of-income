@@ -6,8 +6,7 @@ from fsoi import protocol as P
 from fsoi.setup import patch_toml
 
 
-def caps(root):
-    return [c for c in C.known(None, root) if c.kind == "capture"]
+TRACKS = list(C.TRACKS)
 
 
 def test_scrub_strips_url_credentials():
@@ -18,29 +17,52 @@ def test_scrub_strips_url_credentials():
 def test_known_uses_config_dirs(tmp_path):
     class Cfg:
         bot_path = str(tmp_path)
-        capture = [{"name": "ai", "dir": str(tmp_path / "ai")}]
     comps = C.known(Cfg(), tmp_path / "root")
     assert C.find("bid-bot", comps).dir == tmp_path
-    assert C.find("capture-ai", comps).dir == tmp_path / "ai"
-    assert C.find("capture-de", comps).dir == tmp_path / "root" / "brightstar-de-job-capture"
+    assert C.find("capture", comps).dir == C.PLATFORM_DIR / "capture"
     assert C.find("platform", comps).kind == "platform"
+    assert [c.name for c in comps] == ["bid-bot", "capture", "platform"]
+
+
+def test_capture_engine_is_part_of_platform():
+    import pytest
+    eng = C.find("capture", C.known(None))
+    d = C.info(eng)
+    assert d["exists"] and d["part_of"] == "platform" and d["version"]
+    with pytest.raises(RuntimeError):
+        C.update(eng)
 
 
 def test_missing_component_info(tmp_path):
-    c = C.Component("capture-zz", "nope", "capture", tmp_path / "missing", capture="zz")
+    c = C.Component("capture", "nope", "capture", tmp_path / "missing")
     assert C.info(c)["exists"] is False
 
 
 def test_patch_toml_adds_only_missing(tmp_path):
     text = '[agent]\ndevice_id = "vps-1"\n\n[[capture]]\nname = "ai"\ndir = "D:/keep"\n'
-    new, changes = patch_toml(text, tmp_path / "bot", caps(tmp_path))
+    new, changes = patch_toml(text, tmp_path / "bot", TRACKS)
     raw = tomllib.loads(new)
     assert raw["agent"]["device_id"] == "vps-1"
     assert Path(raw["agent"]["bot_path"]) == tmp_path / "bot"
-    names = {c["name"]: c["dir"] for c in raw["capture"]}
-    assert names["ai"] == "D:/keep" and set(names) == {"ai", "de", "fs", "sf"}
+    names = {c["name"]: c for c in raw["capture"]}
+    assert names["ai"] == {"name": "ai", "dir": "D:/keep"} and set(names) == {"ai", "de", "fs", "sf"}
+    assert names["sf"] == {"name": "sf", "track": "sf"}
     assert len(changes) == 4
-    again, more = patch_toml(new, tmp_path / "other", caps(tmp_path))
+    again, more = patch_toml(new, tmp_path / "other", TRACKS)
+    assert again == new and more == []
+
+
+def test_patch_toml_builtin_moves_dir_entries(tmp_path):
+    text = ('[agent]\ndevice_id = "vps-1"\ntoken = "keep-me"\n\n[[capture]]\nname = "ai"\ndir = \'C:\\old-ai\'\n\n'
+            '[[capture]]\nname = "legacy"\ndir = "D:/x"\n')
+    new, changes = patch_toml(text, tmp_path / "bot", TRACKS, builtin=True)
+    raw = tomllib.loads(new)
+    caps = {c["name"]: c for c in raw["capture"]}
+    assert caps["ai"] == {"name": "ai", "track": "ai"}
+    assert caps["legacy"] == {"name": "legacy", "dir": "D:/x"}
+    assert set(caps) == {"ai", "de", "fs", "sf", "legacy"} and raw["agent"]["token"] == "keep-me"
+    assert "[[capture]] ai -> built-in engine" in changes
+    again, more = patch_toml(new, tmp_path / "bot", TRACKS, builtin=True)
     assert again == new and more == []
 
 
@@ -63,7 +85,10 @@ def test_bot_update_refused_unless_idle(tmp_path):
         Agent._update_allowed(fake, bot)
     fake.last_state["bots"][0]["state"]["batch"] = "idle"
     Agent._update_allowed(fake, bot)
-    cap = C.Component("capture-ai", "r", "capture", tmp_path, capture="ai")
+    plat = C.Component("platform", "r", "platform", tmp_path)
+    fake.captures.projects = {"ai": None, "sf": None}
     fake.captures.is_running = lambda n: n == "ai"
     with pytest.raises(PermissionError):
-        Agent._update_allowed(fake, cap)
+        Agent._update_allowed(fake, plat)
+    fake.captures.is_running = lambda n: False
+    Agent._update_allowed(fake, plat)

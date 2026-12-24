@@ -1,11 +1,12 @@
 ﻿"""``python -m fsoi setup`` â€” install the whole platform on a device in one go.
 
 1. pip installs the platform requirements;
-2. components: uses the folder that is already there, else clones it from GitHub
-   (bid-bot + the four capture projects; ``--update`` also fast-forwards existing ones);
-   capture projects get ``npm ci`` (+ Playwright Chromium) when node_modules is missing;
+2. components: the bid-bot folder that is already there, else a clone from GitHub (``--update``
+   also fast-forwards it); the built-in capture engine (``capture/``) gets ``npm ci`` (+ Playwright
+   Chromium) when node_modules is missing;
 3. agent.toml: written from a template if missing, else only ``bot_path`` and missing
-   ``[[capture]]`` entries are added (the token and everything else stay as they are);
+   ``[[capture]]`` track entries (sf, fs, de, ai) are added (the token and everything else stay as
+   they are; ``--builtin-capture`` also moves same-named dir-mode entries to the built-in engine);
 4. Windows: registers FSOI-AllowRemoteDebugging, FSOI-SessionWatch, FSOI-Chrome, FSOI-Agent
    (vps/install-runtime.ps1) and, with ``--hub``, FSOI-Hub (hub/install-hub.ps1);
 5. checks Chrome: installed, remote debugging on. The agent loads the bot into Chrome from
@@ -41,9 +42,13 @@ def _q(path: str | Path) -> str:
     return f"'{s}'"
 
 
-def template(device_id: str, hub_url: str, persons: list[str], bot: Path, caps: list[C.Component]) -> str:
+def _track_block(t: str) -> str:
+    return f'[[capture]]\nname = "{t}"\ntrack = "{t}"            # schedule = ["05:00", "17:00"]  (or set it on the dashboard)\n'
+
+
+def template(device_id: str, hub_url: str, persons: list[str], bot: Path, tracks: list[str]) -> str:
     plist = ", ".join(f'"{p}"' for p in persons)
-    blocks = "\n".join(f'[[capture]]\nname = "{c.capture}"\ndir = {_q(c.dir)}\n' for c in caps)
+    blocks = "\n".join(_track_block(t) for t in tracks)
     return f"""# First Step of Income agent. Local only - never commit (holds the device token).
 [agent]
 device_id = "{device_id}"
@@ -61,8 +66,27 @@ provider = "follow-bot"        # follow-bot | openai | anthropic | codex | none 
 {blocks}"""
 
 
-def patch_toml(text: str, bot: Path, caps: list[C.Component]) -> tuple[str, list[str]]:
-    """Add ``bot_path`` (if absent) and missing ``[[capture]]`` blocks. Existing values are never changed."""
+_BLOCK = re.compile(r"(?m)^\[\[capture\]\][ \t]*\n(?:(?!^\[).*\n?)*")
+
+
+def _to_builtin(text: str, tracks: list[str]) -> tuple[str, list[str]]:
+    """Replace dir-mode ``[[capture]]`` blocks named after a track with the built-in engine block."""
+    moved: list[str] = []
+
+    def sub(m: re.Match) -> str:
+        block = m.group(0)
+        raw = tomllib.loads(block).get("capture", [{}])[0]
+        name = raw.get("name")
+        if name in tracks and not raw.get("track"):
+            moved.append(name)
+            return _track_block(name) + ("\n" if block.endswith("\n\n") else "")
+        return block
+    return _BLOCK.sub(sub, text), moved
+
+
+def patch_toml(text: str, bot: Path, tracks: list[str], builtin: bool = False) -> tuple[str, list[str]]:
+    """Add ``bot_path`` (if absent) and missing ``[[capture]]`` track blocks. Existing values are never
+    changed, except with ``builtin``: dir-mode entries named sf / fs / de / ai move to the engine."""
     raw = tomllib.loads(text)
     agent = raw.get("agent", raw)
     changes: list[str] = []
@@ -73,12 +97,14 @@ def patch_toml(text: str, bot: Path, caps: list[C.Component]) -> tuple[str, list
         else:
             text = line + "\n" + text
         changes.append(f"bot_path = {bot}")
+    if builtin:
+        text, moved = _to_builtin(text, tracks)
+        changes += [f"[[capture]] {n} -> built-in engine" for n in moved]
     have = {c.get("name") for c in raw.get("capture") or []}
-    add = [c for c in caps if c.capture not in have]
+    add = [t for t in tracks if t not in have]
     if add:
-        text = text.rstrip("\n") + "\n\n" + "\n".join(
-            f'[[capture]]\nname = "{c.capture}"\ndir = {_q(c.dir)}\n' for c in add)
-        changes += [f"[[capture]] {c.capture}" for c in add]
+        text = text.rstrip("\n") + "\n\n" + "\n".join(_track_block(t) for t in add)
+        changes += [f"[[capture]] {t}" for t in add]
     tomllib.loads(text)   # still valid
     return text, changes
 
@@ -103,7 +129,7 @@ def run(a: argparse.Namespace) -> int:
     comps = [c for c in C.known(cfg, root, a.bot_branch) if c.kind != "platform"]
     if a.only:
         want = set(a.only.split(","))
-        comps = [c for c in comps if c.name in want or c.capture in want]
+        comps = [c for c in comps if c.name in want]
     problems = 0
 
     # 1. requirements
@@ -119,6 +145,15 @@ def run(a: argparse.Namespace) -> int:
     for c in comps:
         try:
             d = C.info(c)
+            if c.kind == "capture":
+                if not d["exists"]:
+                    raise RuntimeError(f"{c.dir} missing (incomplete platform checkout)")
+                if not check and not d.get("installed"):
+                    say(f"  {c.name:11} " + ", ".join(f"{k} {v}" for k, v in C.npm_install(c).items()))
+                d = C.info(c)
+                say(f"  {c.name:11} {d.get('version') or '-':8} node_modules {'ok' if d.get('installed') else 'MISSING'}, "
+                    f"chromium {'ok' if d.get('chromium') else 'missing (only needed for browser sources)'}  {c.dir}")
+                continue
             if not d["exists"]:
                 if check:
                     say(f"  {c.name:11} missing -> would clone {c.url} into {c.dir}")
@@ -128,8 +163,6 @@ def run(a: argparse.Namespace) -> int:
             elif a.update and not check:
                 u = C.update(c)
                 say(f"  {c.name:11} " + (f"updated {u['from']} -> {u['to']}" if u["changed"] else "up to date"))
-            if c.kind == "capture" and not check and not (c.dir / "node_modules").exists():
-                say(f"  {c.name:11} " + ", ".join(f"{k} {v}" for k, v in C.npm_install(c).items()))
             d = C.info(c)
             say(f"  {c.name:11} {d.get('version') or '-':8} {d.get('branch', '-')}@{d.get('commit', '-')}"
                 f"{'  (local changes)' if d.get('dirty') else ''}  {c.dir}")
@@ -140,17 +173,17 @@ def run(a: argparse.Namespace) -> int:
     # 3. agent.toml
     say("== agent.toml")
     bot = next((c.dir for c in comps if c.kind == "bot"), Path(cfg.bot_path))
-    caps = [c for c in comps if c.kind == "capture" and c.dir.is_dir()]
+    tracks = list(C.TRACKS) if any(c.kind == "capture" and c.dir.is_dir() for c in comps) else []
     if not cfg_path.exists():
         if check:
             say(f"  missing -> would write {cfg_path}")
         else:
             cfg_path.parent.mkdir(parents=True, exist_ok=True)
             (cfg_path.parent / "people").mkdir(exist_ok=True)
-            cfg_path.write_text(template(a.device_id, a.hub_url, a.person or [], bot, caps), encoding="utf-8")
+            cfg_path.write_text(template(a.device_id, a.hub_url, a.person or [], bot, tracks), encoding="utf-8")
             say(f"  written {cfg_path} (add the device token, or set env FSOI_DEVICE_TOKEN)")
     else:
-        text, changes = patch_toml(cfg_path.read_text(encoding="utf-8-sig"), bot, caps)
+        text, changes = patch_toml(cfg_path.read_text(encoding="utf-8-sig"), bot, tracks, a.builtin_capture)
         if not changes:
             say("  ok (nothing to add)")
         elif check:
@@ -222,7 +255,9 @@ def add_parsers(sub) -> None:
     s = sub.add_parser("setup", help="install / repair the platform on this device")
     s.add_argument("--check", action="store_true", help="report only, change nothing")
     s.add_argument("--update", action="store_true", help="also fast-forward components that are already there")
-    s.add_argument("--only", default="", help="comma list: bid-bot,capture-ai,... (default all)")
+    s.add_argument("--only", default="", help="comma list: bid-bot,capture (default all)")
+    s.add_argument("--builtin-capture", action="store_true",
+                   help="move agent.toml [[capture]] entries named sf/fs/de/ai from dir mode to the built-in engine")
     s.add_argument("--components-dir", default="", help="where to clone missing components (default C:\\ / ~/fsoi)")
     s.add_argument("--bot-branch", default="", help="branch to clone for the bot (default: repo default)")
     s.add_argument("--device-id", default="vps-1")

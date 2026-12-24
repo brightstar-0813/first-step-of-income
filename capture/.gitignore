@@ -1,0 +1,7 @@
+node_modules/
+download/
+.env
+.venv-jobspy/
+*.log
+extension/inject-apps-script.js
+scripts/inject-apps-script.js

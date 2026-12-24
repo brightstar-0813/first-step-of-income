@@ -1,0 +1,153 @@
+/**
+ * Notify Slack via Incoming Webhook.
+ */
+
+import { postJson } from "./http.js";
+import { config } from "./config.js";
+
+export function isSlackWebhookUrl(url) {
+  const raw = String(url || "").trim();
+  return /^https:\/\/hooks\.slack\.com\/services\/[A-Za-z0-9/_+-]+$/i.test(raw);
+}
+
+export async function postSlackMessage(webhookUrl, text) {
+  const endpoint = String(webhookUrl || "").trim();
+  if (!isSlackWebhookUrl(endpoint)) {
+    throw new Error(
+      "Invalid Slack webhook URL. Paste a hooks.slack.com Incoming Webhook URL."
+    );
+  }
+
+  const { status, body } = await postJson(endpoint, {
+    text: String(text || "").trim() || "(empty)",
+  });
+  if (status < 200 || status >= 300) {
+    throw new Error(body || `Slack notify failed (HTTP ${status}).`);
+  }
+  if (body && body !== "ok" && !/^ok\b/i.test(body)) {
+    throw new Error(body);
+  }
+  return { ok: true };
+}
+
+function truncate(text, max = 120) {
+  const s = String(text || "").replace(/\s+/g, " ").trim();
+  if (!s) return "";
+  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+function sourceLabel(source) {
+  const s = String(source || "").toLowerCase();
+  if (!s) return "Capture";
+  if (s.includes("+")) {
+    return s
+      .split("+")
+      .map((part) => sourceLabel(part.trim()))
+      .join(" + ");
+  }
+  const labels = {
+    dice: "Dice",
+    jobright: "JobRight",
+    builtin: "Built In",
+    greenhouse: "Greenhouse",
+    ziprecruiter: "ZipRecruiter",
+    monster: "Monster",
+    both: "Dice + JobRight",
+  };
+  return labels[s] || source;
+}
+
+function jobSourceTag(job) {
+  const s = String(job?.source || "").toLowerCase();
+  const labels = {
+    dice: "[Dice] ",
+    jobright: "[JobRight] ",
+    builtin: "[Built In] ",
+    greenhouse: "[Greenhouse] ",
+    ziprecruiter: "[ZipRecruiter] ",
+    monster: "[Monster] ",
+    indeed: "[Indeed] ",
+    simplyhired: "[SimplyHired] ",
+  };
+  return labels[s] || "";
+}
+
+/**
+ * @param {{
+ *   webhookUrl: string,
+ *   runId: number,
+ *   source?: string,
+ *   newCount: number,
+ *   updatedCount: number,
+ *   skippedCount: number,
+ *   newJobs: Array<{ title?: string, organization?: string, url?: string, description?: string, source?: string }>
+ * }} opts
+ */
+export async function notifyCaptureComplete({
+  webhookUrl,
+  runId,
+  source,
+  newCount = 0,
+  updatedCount = 0,
+  skippedCount = 0,
+  newJobs = [],
+  health = [],
+}) {
+  if (!webhookUrl || !isSlackWebhookUrl(webhookUrl)) {
+    return { skipped: true, reason: "no_webhook" };
+  }
+
+  const resolvedSource =
+    source ||
+    (() => {
+      const set = new Set(
+        newJobs.map((j) => String(j.source || "").toLowerCase()).filter(Boolean)
+      );
+      if (set.size === 1) return [...set][0];
+      if (set.has("dice") && set.has("jobright")) return "dice+jobright";
+      return "";
+    })();
+
+  const label = sourceLabel(resolvedSource);
+  const showPerJobTag =
+    String(resolvedSource).includes("+") ||
+    newJobs.some(
+      (j) =>
+        j.source &&
+        String(j.source).toLowerCase() !== String(resolvedSource).toLowerCase()
+    );
+
+  const maxBullets = 15;
+  const bullets = newJobs.slice(0, maxBullets).map((j) => {
+    const tag = showPerJobTag ? jobSourceTag(j) : "";
+    const who = [j.organization, j.title].filter(Boolean).join(" — ") || "job";
+    const link = j.url ? ` <${j.url}|open>` : "";
+    const preview = truncate(j.description, 100);
+    return preview
+      ? `• ${tag}${who}${link}\n  _${preview}_`
+      : `• ${tag}${who}${link}`;
+  });
+
+  const more =
+    newJobs.length > maxBullets
+      ? `\n_…and ${newJobs.length - maxBullets} more new jobs_`
+      : "";
+
+  const header = `*${label} ${config.trackLabel} capture* (run #${runId})\nnew: *${newCount}* · updated: ${updatedCount} · skipped filter: ${skippedCount}`;
+  const unhealthy = (health || []).filter(
+    (h) => h && !["ok", "empty"].includes(h.status)
+  );
+  const healthLine = unhealthy.length
+    ? `\n:warning: *Source issues:* ${unhealthy
+        .map((h) => `${h.source} (${h.status}${h.note ? `: ${truncate(h.note, 80)}` : ""})`)
+        .join("; ")}`
+    : "";
+  const body =
+    (newCount > 0
+      ? `${header}\n\n${bullets.join("\n")}${more}`
+      : `${header}\n_No new ${config.trackLabel} jobs this run._`) + healthLine;
+
+  await postSlackMessage(webhookUrl, body);
+  return { ok: true };
+}
+

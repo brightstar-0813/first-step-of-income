@@ -1,0 +1,111 @@
+import asyncio
+import json
+import shutil
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from fsoi.agent.capture import ENGINE_DIR, CaptureManager, CaptureProject, clean_settings, mask
+from fsoi.hub.app import json_brief
+
+
+def test_track_project_paths_and_env(tmp_path):
+    p = CaptureProject(name="sf", track="sf", home=str(tmp_path))
+    assert Path(p.dir) == ENGINE_DIR and p.builtin
+    assert p.cmd == ["node", "src/capture.js", "--track", "sf"]
+    assert p.csv_path == tmp_path / "download" / "jobs_latest.csv"
+    env = p.env()
+    assert env["FSOI_CAPTURE_HOME"] == str(tmp_path) and env["FSOI_TRACK"] == "sf"
+    with pytest.raises(ValueError):
+        CaptureProject(name="x", track="nope")
+
+
+def test_dir_mode_unchanged(tmp_path):
+    p = CaptureProject(name="legacy", dir=str(tmp_path))
+    assert not p.builtin and p.csv_path == tmp_path / "download\\jobs_latest.csv"
+    assert p.cmd == ["node", "src\\capture.js"]
+
+
+def test_sheet_off_by_default(tmp_path):
+    cm = CaptureManager([{"name": "fs", "track": "fs", "home": str(tmp_path)}])
+    row = cm.list()[0]
+    assert row["track"] == "fs" and row["sheet"] is False and row["schedule"] == []
+
+
+def test_clean_settings_rules():
+    s = clean_settings({}, {"jobsSheetWebappUrl": "https://script.google.com/macros/s/X/exec",
+                            "syncJobsSheet": True, "jobsSheetName": "Jobs"})
+    assert s["syncJobsSheet"] is True and s["jobsSheetName"] == "Jobs"
+    with pytest.raises(ValueError):
+        clean_settings({}, {"jobsSheetUrl": "http://docs.google.com/x"})
+    with pytest.raises(ValueError):
+        clean_settings({}, {"syncJobsSheet": True})                     # needs the web-app URL
+    with pytest.raises(ValueError):
+        clean_settings(s, {"jobsSheetWebappUrl": ""})                   # clearing it while sync is on
+    off = clean_settings(s, {"syncJobsSheet": False, "jobsSheetWebappUrl": ""})
+    assert "jobsSheetWebappUrl" not in off and off["syncJobsSheet"] is False
+    kept = clean_settings(s, {"jobsSheetName": "Other"})               # URL omitted = kept
+    assert kept["jobsSheetWebappUrl"] == s["jobsSheetWebappUrl"]
+    with pytest.raises(ValueError):
+        clean_settings({}, {"diceMode": "scrape"})
+    assert clean_settings({}, {"diceMode": "api"})["diceMode"] == "api"
+    with pytest.raises(ValueError):
+        clean_settings({}, {"cookie": "x"})
+    t = clean_settings({}, {"schedule": ["17:00", "05:00", "25:00", "5:00", "05:00"], "recentDays": 999,
+                            "maxPages": 0, "sources": {"dice": False, "Bad Id": True},
+                            "searchQueries": [" a ", "", "b"]})
+    assert t["schedule"] == ["05:00", "17:00"] and t["recentDays"] == 60 and t["maxPages"] == 1
+    assert t["sources"] == {"dice": False} and t["searchQueries"] == ["a", "b"]
+
+
+def test_settings_file_and_schedule_override(tmp_path):
+    p = CaptureProject(name="de", track="de", home=str(tmp_path), schedule=["06:00"])
+    assert p.times() == ["06:00"]
+    p.write_settings({"schedule": ["07:30", "bad"]})
+    assert p.times() == ["07:30"]
+    assert json.loads((tmp_path / "settings.json").read_text())["schedule"] == ["07:30", "bad"]
+
+
+def test_tick_runs_once_per_minute(tmp_path, monkeypatch):
+    cm = CaptureManager([{"name": "ai", "track": "ai", "home": str(tmp_path), "schedule": ["05:00"]}])
+    calls = []
+    monkeypatch.setattr(cm, "run", lambda name, reason="user": calls.append((name, reason)) or {"started": True})
+    assert cm.tick(datetime(2026, 1, 1, 4, 59)) == []
+    assert cm.tick(datetime(2026, 1, 1, 5, 0)) == ["ai"]
+    assert cm.tick(datetime(2026, 1, 1, 5, 0)) == []
+    assert cm.tick(datetime(2026, 1, 2, 5, 0)) == ["ai"]
+    assert calls == [("ai", "schedule"), ("ai", "schedule")]
+
+
+def test_health_masked(tmp_path):
+    (tmp_path / "download").mkdir()
+    health = {"sources": [{"source": "dice", "jobs": 3, "status": "ok",
+                           "note": "posted to https://script.google.com/macros/s/ABC/exec for a@b.com"}]}
+    (tmp_path / "download" / "store.json").write_text(json.dumps({"meta": {"last_source_health": json.dumps(health)}}))
+    h = CaptureProject(name="sf", track="sf", home=str(tmp_path)).health()
+    assert h[0]["jobs"] == 3 and "script.google" not in h[0]["note"] and "a@b.com" not in h[0]["note"]
+
+
+def test_mask_sheet_urls():
+    out = mask("sync https://docs.google.com/spreadsheets/d/XYZ/edit ok")
+    assert "XYZ" not in out and "<sheet-url>" in out
+
+
+def test_json_brief_redacts_urls():
+    out = json_brief({"name": "sf", "settings": {"jobsSheetWebappUrl": "https://script.google.com/macros/s/A/exec"}})
+    assert "script.google" not in out and "<url>" in out
+
+
+@pytest.mark.skipif(not shutil.which("node") or not (ENGINE_DIR / "node_modules").is_dir(), reason="engine not installed")
+def test_info_and_set_settings_via_engine(tmp_path):
+    cm = CaptureManager([{"name": "fs", "track": "fs", "home": str(tmp_path)}])
+
+    async def go():
+        info = await cm.info("fs")
+        assert info["track"] == "fs" and info["syncJobsSheet"] is False and "home" not in info
+        res = await cm.set_settings("fs", {"jobsSheetWebappUrl": "https://script.google.com/macros/s/T/exec",
+                                           "syncJobsSheet": True, "diceMode": "api"})
+        assert res["syncJobsSheet"] is True and res["jobsSheetWebappUrlSet"] is True and res["diceMode"] == "api"
+        assert "script.google" not in json.dumps(res)
+    asyncio.run(go())

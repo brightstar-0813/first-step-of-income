@@ -1,0 +1,32 @@
+{
+  "name": "fsoi-capture",
+  "version": "0.3.0",
+  "private": true,
+  "description": "First Step of Income capture engine: one engine, per-track rules (ai, de, fs, sf) for remote US job boards",
+  "license": "MIT",
+  "type": "module",
+  "main": "src/capture.js",
+  "scripts": {
+    "capture": "node src/capture.js",
+    "capture:ai": "node src/capture.js --track ai",
+    "capture:de": "node src/capture.js --track de",
+    "capture:fs": "node src/capture.js --track fs",
+    "capture:sf": "node src/capture.js --track sf",
+    "sheet:sync": "node src/sheet-sync-csv.js",
+    "sheet:replace": "node src/sheet-sync-csv.js --replace",
+    "start": "node src/server.js",
+    "indeed:login": "node src/indeed-login.js",
+    "jobright:login": "node src/jobright-login.js",
+    "py:setup": "powershell -ExecutionPolicy Bypass -File scripts/setup-python.ps1",
+    "test": "node --test tests/"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.21.0",
+    "node-cron": "^3.0.3",
+    "playwright": "1.39.0"
+  }
+}

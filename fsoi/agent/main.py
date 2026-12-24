@@ -110,7 +110,8 @@ class Agent:
                 self.cdp = None
         state["orchestrator"] = self.orch.status()
         state["tasks_open"] = len(self.tasks.open())
-        state["captures"] = [{k: c[k] for k in ("name", "exists", "running", "rows", "csv_mtime", "exit") if k in c}
+        state["captures"] = [{k: c[k] for k in ("name", "track", "exists", "running", "rows", "csv_mtime", "exit",
+                                                "sheet", "schedule", "ended", "reason") if k in c}
                              for c in self.captures.list()]
         state["screen"] = self.screen.target[:8] if self.screen and self.screen.target else None
         await self._refresh_components()
@@ -149,8 +150,11 @@ class Agent:
                     if str((b.get("state") or {}).get("batch") or "idle").lower() not in IDLE_BATCH]
             if busy:
                 raise PermissionError(f"a batch is not idle ({', '.join(map(str, busy))}); update the bot when it is idle")
-        if comp.kind == "capture" and comp.capture and self.captures.is_running(comp.capture):
-            raise PermissionError(f"capture {comp.capture} is running")
+        if comp.kind in ("capture", "platform"):
+            names = getattr(self.captures, "projects", None) or {}
+            busy = [n for n in names if self.captures.is_running(n)]
+            if busy:
+                raise PermissionError(f"capture {', '.join(busy)} is running; update when it has finished")
 
     async def push_state(self) -> None:
         if self._hub is not None and self.last_state is not None:
@@ -190,6 +194,10 @@ class Agent:
             return {"captures": self.captures.list()}
         if action == "capture.run":
             return self.captures.run(str(a["name"]))
+        if action == "capture.settings":
+            return await self.captures.info(str(a["name"]))
+        if action == "capture.settings.set":
+            return await self.captures.set_settings(str(a["name"]), dict(a.get("settings") or {}))
         if action == "components.list":
             return {"components": await self._refresh_components(force=True)}
         if action == "components.check":
@@ -277,6 +285,13 @@ class Agent:
                 await self.orch.tick(st)
             await asyncio.sleep(self.cfg.poll_seconds)
 
+    async def schedule_loop(self) -> None:
+        """Scheduled captures (per-track times in settings.json / agent.toml)."""
+        while True:
+            for name in self.captures.tick():
+                log.info("scheduled capture %s started", name)
+            await asyncio.sleep(20)
+
     async def outbox_loop(self, ws) -> None:
         while True:
             raw = await self._outbox.get()
@@ -318,7 +333,7 @@ class Agent:
             backoff = min(backoff * 2, 60)
 
     async def run(self) -> None:
-        tasks = [self.poll_loop()]
+        tasks = [self.poll_loop(), self.schedule_loop()]
         if self.cfg.hub_url:
             tasks.append(self.hub_loop())
         else:

@@ -1,12 +1,14 @@
-"""Components: the separate GitHub projects this platform runs, linked by URL (never copied here).
+"""Components: what this platform runs.
 
-- ``bid-bot``      the BrightStar Bid Bot Chrome extension (works on its own; never depends on this repo)
-- ``capture-<x>``  the Node + Playwright job-capture projects (ai, de, fs, sf)
-- ``platform``     this repo (First Step of Income)
+- ``bid-bot``   the BrightStar Bid Bot Chrome extension, a separate GitHub repo linked by URL
+                (works on its own; never depends on this repo)
+- ``capture``   the job-capture engine (Node + Playwright, tracks sf / fs / de / ai), built into this
+                repo under ``capture/``; it is updated together with the platform
+- ``platform``  this repo (First Step of Income)
 
-Each one is a plain git checkout. ``setup`` clones what is missing (or uses a folder that is already
-there), the agent reports versions to the hub, and ``update`` fast-forwards one of them on the user's
-click. Update never discards local changes (a dirty checkout is refused) and never reloads the bot in
+The bot is a plain git checkout. ``setup`` clones it when missing (or uses a folder that is already
+there) and installs the capture engine's Node packages; the agent reports versions to the hub, and
+``update`` fast-forwards the bot or the platform on the user's click. Update never discards local changes (a dirty checkout is refused) and never reloads the bot in
 Chrome: the new bot code is picked up on the next bot reload / Chrome start, while the batch is idle.
 """
 from __future__ import annotations
@@ -21,16 +23,16 @@ from pathlib import Path
 
 GITHUB = "https://github.com/brightstar-0813"
 PLATFORM_DIR = Path(__file__).resolve().parent.parent
-CAPTURES = ("ai", "de", "fs", "sf")
+ENGINE_DIR = PLATFORM_DIR / "capture"
+TRACKS = ("sf", "fs", "de", "ai")
 
 
 @dataclass
 class Component:
-    name: str               # bid-bot | capture-ai | ... | platform
+    name: str               # bid-bot | capture | platform
     repo: str               # GitHub repo name
     kind: str               # bot | capture | platform
     dir: Path
-    capture: str = ""       # capture short name (agent.toml [[capture]] name)
     branch: str = ""        # clone this branch (empty = the repo default)
 
     @property
@@ -48,14 +50,10 @@ def default_root() -> Path:
 def known(cfg=None, root: Path | None = None, bot_branch: str = "") -> list[Component]:
     """All components, at the folder agent.toml names, else ``root/<repo>``."""
     root = Path(root) if root else default_root()
-    caps = {c.get("name"): c.get("dir") for c in (getattr(cfg, "capture", None) or []) if c.get("name")}
     bot_dir = getattr(cfg, "bot_path", "") or ""
     out = [Component("bid-bot", "brightstar-bid-bot", "bot",
                      Path(bot_dir) if bot_dir and Path(bot_dir).exists() else root / "brightstar-bid-bot", branch=bot_branch)]
-    for c in CAPTURES:
-        repo = f"brightstar-{c}-job-capture"
-        d = caps.get(c)
-        out.append(Component(f"capture-{c}", repo, "capture", Path(d) if d else root / repo, capture=c))
+    out.append(Component("capture", "first-step-of-income", "capture", ENGINE_DIR))
     out.append(Component("platform", "first-step-of-income", "platform", PLATFORM_DIR))
     return out
 
@@ -112,6 +110,11 @@ def info(c: Component) -> dict:
     if not d["exists"]:
         return d
     d["version"] = _pkg_version(c)
+    if c.kind == "capture":
+        d["installed"] = (c.dir / "node_modules").is_dir()
+        d["chromium"] = playwright_chromium_ready(c)
+        d["part_of"] = "platform"
+        return d
     if not (c.dir / ".git").exists():
         d["git"] = False
         return d
@@ -181,8 +184,8 @@ def playwright_chromium_ready(c: Component) -> bool:
 
 
 def npm_install(c: Component, timeout: float = 600) -> dict:
-    """Capture projects: ``npm ci`` (lock file) else ``npm install``, with ``--ignore-scripts`` so a
-    project's own browser-download hook cannot hang setup; then Playwright's Chromium only if missing."""
+    """Capture engine: ``npm ci`` (lock file) else ``npm install``, with ``--ignore-scripts`` so a
+    package's own browser-download hook cannot hang setup; then Playwright's Chromium only if missing."""
     npm = shutil.which("npm") or shutil.which("npm.cmd")
     if not npm:
         return {"npm": "skipped: Node.js / npm not installed (https://nodejs.org)"}
@@ -203,6 +206,8 @@ def npm_install(c: Component, timeout: float = 600) -> dict:
 
 def update(c: Component) -> dict:
     """Fast-forward to the upstream branch. Refuses on local changes; never resets or discards."""
+    if c.kind == "capture":
+        raise RuntimeError("the capture engine is part of the platform: update the platform")
     d = info(c)
     if not d["exists"]:
         raise RuntimeError(f"{c.name} is not installed (run: python -m fsoi setup)")
@@ -219,8 +224,8 @@ def update(c: Component) -> dict:
     if old != new:
         files = _out(c.dir, "diff", "--name-only", old, new).splitlines()
         res["files"] = len(files)
-        if c.kind == "capture" and any(f in ("package.json", "package-lock.json") for f in files):
-            res.update(npm_install(c))
+        if c.kind == "platform" and any(f in ("capture/package.json", "capture/package-lock.json") for f in files):
+            res.update(npm_install(Component("capture", c.repo, "capture", ENGINE_DIR)))
         if c.kind == "bot":
             res["note"] = "new bot code is used after the next bot reload or Chrome start (while the batch is idle)"
         if c.kind == "platform":

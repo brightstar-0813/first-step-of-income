@@ -3,7 +3,8 @@
 One control platform for the job-application tooling:
 
 - **BrightStar Bid Bot** — the Chrome extension, unchanged. You can still use it alone.
-- **Capture bots** — Node + Playwright job scrapers, unchanged.
+- **Capture engine** — Node + Playwright job scrapers for four tracks (Salesforce, Full Stack,
+  Data Engineering, AI / ML), built into this repo under [`capture/`](capture/README.md).
 - **Control hub** — this repo. It runs on your **local PC** and manages every device.
 - **Device agents** — this repo. One runs on each **Windows VPS**.
 
@@ -12,7 +13,7 @@ One control platform for the job-application tooling:
  ┌────────────────────────┐   Tailscale    ┌──────────────────────────────────────┐
  │ Control hub (FastAPI)  │◀── outbound ───│ Device agent (Python)                │
  │  devices · tasks · Q&A │    WebSocket   │  ├─ CDP ─▶ user's Chrome + Bid Bot   │
- │  CAPTCHA screen · LLM  │                │  ├─ capture runner ─▶ capture bots   │
+ │  CAPTCHA screen · LLM  │                │  ├─ capture runner ─▶ capture/       │
  │  browser UI            │                │  └─ guards (CLAUDE.md hard rules)    │
  └────────────────────────┘                └──────────────────────────────────────┘
 ```
@@ -27,7 +28,7 @@ Each feature can be used on its own or combined.
 | Mode | What runs |
 |------|-----------|
 | Bid-bot only | The extension, as today. The agent is optional. |
-| Capture only | Capture bots (`[[capture]]` in agent.toml), listed and started from the hub's Captures tab. |
+| Capture only | The built-in capture engine (`[[capture]] track = …` in agent.toml), set up, scheduled and started from the hub's Captures tab. Writing to a Google Sheet is optional per track (off by default). |
 | Remote view | The hub shows the bot state of every device (orchestrator `off` / `observe`). |
 | Remote control | Start / Pause / Stop, Batch mode, Allow auto submit, Mark applied — from the hub, through the bot's own controls. |
 | Integrated auto | Orchestrator `drive`: a paused row is filled and advanced by the Python playbook; anything unclear → `Q<n>`, CAPTCHA → hub screen. |
@@ -73,16 +74,16 @@ vps\install-agent.ps1 -DeviceId vps-1 -HubUrl ws://<PC tailscale IP>:8790/ws/age
 
 ### One command: `python -m fsoi setup`
 
-The platform is complete on its own; the bid-bot and the capture bots stay separate repos and keep
-working without it. `setup` links them by GitHub URL (it never copies their code):
+The platform is complete on its own. The capture engine is part of it (`capture/`); the bid-bot
+stays a separate repo and keeps working without it. `setup` links the bot by GitHub URL:
 
 1. `pip install -r requirements.txt`;
-2. components — `bid-bot` (`brightstar-bid-bot`) and `capture-ai|de|fs|sf`
-   (`brightstar-<x>-job-capture`): a missing folder is cloned (to `C:\` / `~/fsoi`, or
-   `--components-dir`), an existing one is used as it is (`--update` fast-forwards it), and
-   `npm ci` + Playwright Chromium run for a capture without `node_modules`;
-3. `agent.toml` — written from a template, or only `bot_path` and missing `[[capture]]` blocks are
-   added (existing values are never changed; the token is never written);
+2. components — `bid-bot` (`brightstar-bid-bot`): a missing folder is cloned (to `C:\` / `~/fsoi`,
+   or `--components-dir`), an existing one is used as it is (`--update` fast-forwards it);
+   `capture` (this repo's `capture/`): `npm ci` + Playwright Chromium when `node_modules` is missing;
+3. `agent.toml` — written from a template, or only `bot_path` and missing `[[capture]]` track blocks
+   are added (existing values are never changed; the token is never written). `--builtin-capture`
+   turns old `dir = …` entries named after a track into built-in track entries;
 4. Windows tasks — `install-runtime.ps1` (and `install-hub.ps1 -RequireKey [-Funnel]` with `--hub`);
 5. Chrome — installed, remote debugging on.
 
@@ -90,17 +91,19 @@ working without it. `setup` links them by GitHub URL (it never copies their code
 py -3.12 -m fsoi setup --check                 # report only
 py -3.12 -m fsoi setup --person person-a       # do it
 py -3.12 -m fsoi components --fetch            # versions, local changes, commits behind GitHub
-py -3.12 -m fsoi components update capture-ai  # fast-forward one (refused with local changes)
+py -3.12 -m fsoi components update bid-bot     # fast-forward one (refused with local changes)
 ```
 
 The hub's **Components** tab shows the same per device, with *Check for updates* and *Update*.
 Update is a `git pull --ff-only` (plus npm when package files change); it is refused while the
-checkout has local changes, for the bot while a batch is not idle, and for a capture while it runs.
+checkout has local changes, for the bot while a batch is not idle, and for the platform while a
+capture runs. The capture engine is updated with the platform (npm runs when its package files change).
 New bot code is loaded at the next bot reload / Chrome start; a platform update needs a restart of
 `FSOI-Agent` / `FSOI-Hub`.
 
-Use each part alone if you prefer: the bid-bot as a plain Chrome extension, a capture bot with
-`npm start` in its folder, or the platform without either (empty `bot_path`, no `[[capture]]`).
+Use each part alone if you prefer: the bid-bot as a plain Chrome extension, the capture engine with
+`node src/capture.js --track sf` in `capture/`, or the platform without either (empty `bot_path`,
+no `[[capture]]`).
 
 Or by hand: `py -3.12 -m pip install -r requirements.txt`.
 
@@ -134,7 +137,9 @@ provider = "follow-bot"                    # follow-bot | openai | anthropic | c
 
 [[capture]]
 name = "ai"
-dir = 'C:\brightstar-ai-job-capture'      # cmd = ["node", "src\\capture.js"], csv = 'download\jobs_latest.csv'
+track = "ai"                               # sf | fs | de | ai — the built-in engine (capture/)
+# schedule = ["05:00", "17:00"]            # or set it on the dashboard
+# [[capture]] name = "x"  dir = '...'      # an external capture project still works (dir mode)
 ```
 
 API keys: env `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` only.

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import re
 import secrets
 import uuid
 from pathlib import Path
@@ -206,9 +207,13 @@ def create_app(db: HubDB, admin_key: str = "", require_key: bool = False) -> Fas
     return app
 
 
+URL_RE = re.compile(r"https?://[^\s\"']+")
+
+
 def json_brief(args) -> str:
+    """Command args for the event log; addresses (sheet / web-app URLs) are never stored."""
     import json
-    return json.dumps(args or {}, separators=(",", ":"))[:200]
+    return URL_RE.sub("<url>", json.dumps(args or {}, separators=(",", ":")))[:200]
 
 
 def new_admin_key() -> str:
