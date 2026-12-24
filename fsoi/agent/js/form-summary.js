@@ -1,0 +1,56 @@
+() => {
+  // Read-only form summary for an apply tab. Walks the page, open shadow roots (SmartRecruiters oneclick) and
+  // same-origin iframes (iCIMS content frame, embedded boards); cross-origin frames stay invisible to it.
+  const roots = [];
+  const walk = (root, depth) => {
+    if (!root || depth > 8 || roots.length > 3000) return; // SmartRecruiters oneclick: ~1800 shadow roots, 10 ms
+    roots.push(root);
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) walk(el.shadowRoot, depth + 1);
+      else if (el.tagName === 'IFRAME') { try { if (el.contentDocument) walk(el.contentDocument, depth + 1); } catch (e) {} }
+    }
+  };
+  walk(document, 0);
+  const all = sel => roots.flatMap(r => [...r.querySelectorAll(sel)]);
+  const vis = e => e.offsetParent !== null;
+  // First label source with real text (a label that is only the required mark "*" does not count).
+  const lab = e => ([e.labels?.[0]?.innerText, e.getAttribute('aria-label'), e.placeholder, e.name, e.id]
+    .map(t => (t || '').replace(/\s+/g, ' ').trim()).find(t => t.replace(/[*\s]/g, '')) || '').slice(0, 70);
+  // react-select keeps its <input> empty: the pick is a single-value / multi-value node inside the same control.
+  const picked = e => e.getAttribute('role') === 'combobox' &&
+    !!e.closest('[class*="__control"],[class*="-control"]')?.querySelector('[class*="single-value"],[class*="singleValue"],[class*="multi-value"],[class*="multiValue"]');
+  const req = all('input,select,textarea').filter(e => vis(e) && e.type !== 'hidden' && (e.required || e.getAttribute('aria-required') === 'true'));
+  const empty = req.filter(e => /checkbox|radio/.test(e.type)
+    ? !e.checked && !(e.name && e.getRootNode().querySelector(`[name="${CSS.escape(e.name)}"]:checked`))
+    : !e.value && !picked(e));
+  // CAPTCHA = a challenge the user can see. Not one: the invisible reCAPTCHA v3 / Enterprise badge (~256x60,
+  // size=invisible anchor) and a hidden / off-screen challenge frame (visibility:hidden parent, top:-10000px).
+  // hCaptcha challenge frames carry size=invisible in their URL too, so that test is for reCAPTCHA only.
+  const shown = e => {
+    const src = e.src || '';
+    if (e.closest('.grecaptcha-badge') || (/recaptcha/.test(src) && /[?&]size=invisible/.test(src))) return false;
+    const w = e.ownerDocument.defaultView || window, r = e.getBoundingClientRect(), s = w.getComputedStyle(e);
+    return s.visibility !== 'hidden' && s.display !== 'none' && r.width >= 100 && r.height >= 60 && r.bottom > 0 && r.top < w.innerHeight + 2000 && r.right > 0;
+  };
+  const found = [
+    ['recaptcha', 'iframe[src*="recaptcha"]'],
+    ['hcaptcha', 'iframe[src*="hcaptcha"]'],
+    ['turnstile', 'iframe[src*="challenges.cloudflare.com"],#turnstile-container,.cf-turnstile'],
+    ['datadome', 'iframe[src*="captcha-delivery.com"]']
+  ].map(([kind, sel]) => [kind, all(sel)]).filter(([, els]) => els.length);
+  const kinds = found.filter(([, els]) => els.some(shown)).map(([kind]) => kind);
+  // Loaded but no challenge on screen (invisible hCaptcha on iCIMS / Paycom fires on Next; an expired challenge hides again).
+  const idle = found.filter(([kind, els]) => kind !== 'recaptcha' && !els.some(shown)).map(([kind]) => kind);
+  // iCIMS login (+ same-origin content iframe): the hCaptcha challenge fires on email Next and hides again at
+  // top -9999 when it expires, so an idle hCaptcha there is a CAPTCHA wall too (BerryDunn, CTG, Gallagher).
+  const captchaLikely = (idle.includes('hcaptcha') && /\.icims\.com\/jobs\/\d+\/[^/]+\/login/i.test(location.href)) || undefined;
+  // Bot-protection block page (Cloudflare "Just a moment..." / "Additional Verification Required", DataDome "blocked").
+  const text = document.body?.innerText || '';
+  if (/^just a moment/i.test(document.title) ||
+      (text.length < 3000 && /additional verification required|verify(ing)? you are human|you have been blocked/i.test(text))) kinds.push('block-page');
+  return { url: location.href.slice(0, 150), title: document.title.slice(0, 80),
+    emptyRequired: [...new Set(empty.map(lab))].slice(0, 30),
+    panel: document.querySelector('[data-brightstar-autofill-panel]')?.innerText.slice(0, 800),
+    captcha: kinds.length > 0, captchaKind: kinds.join('+') || undefined, captchaIdle: idle.join('+') || undefined, captchaLikely,
+    deepRoots: roots.length > 1 ? roots.length - 1 : undefined,
+    buttons: all('button,input[type=submit],a[role=button]').filter(vis).map(b => (b.innerText || b.value || b.getAttribute('aria-label') || b.getRootNode().host?.innerText || '').trim().slice(0, 40)).filter(Boolean).slice(0, 15) }; }

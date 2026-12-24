@@ -1,7 +1,8 @@
 """Read-only view of every BrightStar Bid Bot window in the attached Chrome.
 
-Reuses the apply-control CDP scripts (``scripts/cdp/*.js``, ``async () => {...}`` format), so
-Claude Code sessions and this agent read state the same way. Only enabled people are read.
+Scripts are the agent's own ``fsoi/agent/js/*.js`` (``async () => {...}`` format, guard-checked).
+An optional extra folder (``scripts_dir`` in agent.toml) can add scripts; the agent's own copy
+always wins. Only enabled people are read.
 """
 from __future__ import annotations
 
@@ -17,14 +18,21 @@ PERSON_JS = """() => ({ person: document.querySelector('#profileSelect')?.value 
 
 
 class ScriptLibrary:
-    def __init__(self, scripts_dir: str | Path):
-        self.dir = Path(scripts_dir)
+    OWN = Path(__file__).parent / "js"
+
+    def __init__(self, scripts_dir: str | Path | None = None):
+        self.dir = Path(scripts_dir) if scripts_dir else None
         self._cache: dict[str, str] = {}
+
+    def path(self, name: str) -> Path:
+        own = self.OWN / f"{name}.js"
+        if own.exists() or self.dir is None:
+            return own
+        return self.dir / f"{name}.js"
 
     def get(self, name: str) -> str:
         if name not in self._cache:
-            own = Path(__file__).parent / "js" / f"{name}.js"   # agent-owned copy wins (e.g. full-length bot-state)
-            src = (own if own.exists() else self.dir / f"{name}.js").read_text(encoding="utf-8")
+            src = self.path(name).read_text(encoding="utf-8")
             assert_read_only_script(src, name)
             self._cache[name] = src
         return self._cache[name]

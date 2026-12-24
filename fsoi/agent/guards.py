@@ -1,4 +1,4 @@
-"""Hard rules from apply-control CLAUDE.md as code. Every agent action passes through here."""
+"""The platform hard rules as code. Every agent action passes through here."""
 from __future__ import annotations
 
 import re

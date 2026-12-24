@@ -9,9 +9,6 @@ from fsoi.agent.chrome import read_active_port
 from fsoi.agent.guards import GuardViolation, PersonPolicy, assert_read_only_script, is_linkedin
 from fsoi.agent.lock import LockHeld, OperatorLocks
 
-APPLY_CONTROL_CDP = Path(r"C:\apply-control\scripts\cdp")
-
-
 @pytest.mark.parametrize("src", [
     "async () => { await chrome.storage.local.set({a:1}) }",
     "() => chrome.runtime.sendMessage({type:'x'})",
@@ -30,9 +27,21 @@ def test_read_scripts_pass():
     assert_read_only_script("() => document.querySelector('#x')?.value === 'y'")
 
 
-@pytest.mark.skipif(not APPLY_CONTROL_CDP.exists(), reason="apply-control not on this machine")
 def test_bot_state_script_is_read_only():
-    assert "chrome.storage.local.get" in ScriptLibrary(APPLY_CONTROL_CDP).get("bot-state")
+    assert "chrome.storage.local.get" in ScriptLibrary().get("bot-state")
+
+
+@pytest.mark.parametrize("name", sorted(p.stem for p in ScriptLibrary.OWN.glob("*.js")))
+def test_own_scripts_pass_guard(name):
+    ScriptLibrary().get(name)     # raises GuardViolation on a write
+
+
+def test_own_script_wins_over_extra_dir(tmp_path):
+    (tmp_path / "bot-state.js").write_text("() => 1", encoding="utf-8")
+    (tmp_path / "extra.js").write_text("() => 2", encoding="utf-8")
+    lib = ScriptLibrary(tmp_path)
+    assert lib.path("bot-state").parent == ScriptLibrary.OWN
+    assert lib.path("extra").parent == tmp_path
 
 
 @pytest.mark.parametrize("url,expected", [

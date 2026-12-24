@@ -120,7 +120,7 @@ class CDPClient:
         return res.get("result", {}).get("value")
 
     async def call_function(self, session_id: str, fn_source: str, *args: Any, timeout: float | None = None) -> Any:
-        """Run a ``() => ...`` / ``async (a, b) => ...`` source (same format as apply-control scripts/cdp).
+        """Run a ``() => ...`` / ``async (a, b) => ...`` source (the format of fsoi/agent/js/*.js).
 
         ``args`` are passed as JSON literals, so they can't inject code."""
         arglist = ",".join(json.dumps(a) for a in args)

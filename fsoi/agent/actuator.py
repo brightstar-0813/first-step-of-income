@@ -53,7 +53,7 @@ class Page:
         return await self.cdp.evaluate(self.sid, "location.href") or ""
 
     async def run(self, name: str, *args: Any, timeout: float | None = 30) -> Any:
-        """Agent script by name, else an apply-control script (``scripts`` library)."""
+        """Agent script by name (``fsoi/agent/js``), else the optional extra ``scripts`` folder."""
         src = agent_script(name) if (JS_DIR / f"{name}.js").exists() else self.scripts.get(name)
         return await self.cdp.call_function(self.sid, src, *args, timeout=timeout)
 

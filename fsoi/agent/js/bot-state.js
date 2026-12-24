@@ -1,4 +1,4 @@
-// Agent copy of apply-control scripts/cdp/bot-state.js with full attention text (that one cuts at 80 chars for token economy).
+// Read-only bot state per person (queue, batch, attention text up to 600 chars).
 async () => {
   const d = await chrome.storage.local.get(["job_queue","batch_state","batch_run_mode","allowSubmitOnAssist","job_channel_filter"]);
   const q = d.job_queue || [], by = {};

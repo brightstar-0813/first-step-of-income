@@ -180,13 +180,13 @@ const pretty = p => String(p || "").split(/[-_]/).map(x => x ? x[0].toUpperCase(
 const ICON = {
   devices: '<path d="M4 5h16v10H4zM8 19h8M12 15v4"/>', tasks: '<path d="M9 11l2 2 4-4M5 4h14v16H5z"/>',
   screen: '<path d="M3 4h18v12H3zM7 20h10M9 9l2 2 4-4"/>', captures: '<path d="M4 6h16M4 12h16M4 18h10"/>',
-  mail: '<path d="M3 6h18v12H3zM3 7l9 6 9-6"/>', events: '<path d="M12 8v4l3 2M12 3a9 9 0 100 18 9 9 0 000-18z"/>',
+  mail: '<path d="M3 6h18v12H3zM3 7l9 6 9-6"/>', components: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"/>', events: '<path d="M12 8v4l3 2M12 3a9 9 0 100 18 9 9 0 000-18z"/>',
 };
 const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
-const TABS = [["devices", "Devices & bots"], ["tasks", "Tasks"], ["screen", "CAPTCHA screen"], ["captures", "Captures"], ["mail", "Mail"], ["events", "Events"]];
+const TABS = [["devices", "Devices & bots"], ["tasks", "Tasks"], ["screen", "CAPTCHA screen"], ["captures", "Captures"], ["mail", "Mail"], ["components", "Components"], ["events", "Events"]];
 
 let devices = [], tasks = [], events = [], tab = (location.hash.slice(1) || "devices");
-let frame = null, screenDev = null, captureCache = {}, wsLive = false, evFilter = { level: "", q: "" };
+let frame = null, screenDev = null, captureCache = {}, compCache = {}, wsLive = false, evFilter = { level: "", q: "" };
 if (!TABS.some(t => t[0] === tab)) tab = "devices";
 
 function toast(msg, bad) {
@@ -414,6 +414,39 @@ function viewCaptures() {
   }).join("");
 }
 
+// ---------- Components ----------
+function compState(c) {
+  if (c.error) return `<span class="chip err" title="${esc(c.error)}"><i></i>error</span>`;
+  if (c.exists === false) return `<span class="chip err"><i></i>missing</span>`;
+  const out = [];
+  if (c.dirty) out.push(`<span class="chip warn" title="Local changes: Update is refused until they are committed or reverted"><i></i>local changes</span>`);
+  if (c.behind > 0) out.push(`<span class="chip info"><i></i>${esc(c.behind)} behind</span>`);
+  else if (c.behind === 0) out.push(`<span class="chip ok"><i></i>up to date</span>`);
+  else out.push(`<span class="chip">not checked</span>`);
+  if (c.ahead > 0) out.push(`<span class="chip">${esc(c.ahead)} ahead</span>`);
+  return out.join(" ");
+}
+function viewComponents() {
+  if (!devices.length) return `<div class="panel"><div class="empty">No devices.</div></div>`;
+  return devices.map(d => {
+    const list = compCache[d.id] || d.state?.components || [];
+    const checked = list.map(c => c.checked).filter(Boolean).sort().pop();
+    return `<section class="panel"><div class="panel-h"><h2>${esc(d.label || d.id)}</h2>
+        <span class="chip ${d.online ? "ok" : "err"}"><i></i>${d.online ? "Online" : "Offline"}</span>
+        <span class="meta">${checked ? `checked ${when(checked)}` : "not checked against GitHub yet"}</span><div class="spacer"></div>
+        <button class="btn sm" data-compcheck="${esc(d.id)}" ${d.online ? "" : "disabled"}>Check for updates</button></div>
+      ${list.length ? `<div class="tbl-wrap"><table><thead><tr><th>Component</th><th>Version</th><th>Branch @ commit</th><th>Last commit</th><th>State</th><th></th></tr></thead><tbody>` +
+        list.map(c => `<tr><td><b>${esc(c.name)}</b><div class="muted mono" style="font-size:11.5px">${esc(c.dir || "")}</div></td>
+          <td>${esc(c.version || "—")}</td><td class="mono">${esc(c.branch || "—")}@${esc(c.commit || "—")}</td>
+          <td><span title="${esc(c.subject || "")}">${esc((c.subject || "—").slice(0, 60))}</span><div class="muted" style="font-size:11.5px">${esc(c.date || "")}</div></td>
+          <td>${compState(c)}</td>
+          <td style="text-align:right"><button class="btn sm ${c.behind > 0 ? "primary" : ""}" data-compupd="${esc(c.name)}" data-dev="${esc(d.id)}"
+            ${!d.online || c.dirty || c.exists === false || c.error || !(c.behind > 0) ? "disabled" : ""}>Update</button></td></tr>`).join("") +
+        `</tbody></table></div>` : `<div class="empty">The agent has not reported components yet (agent 0.3+).</div>`}
+      <div class="panel-b muted" style="font-size:12.5px">Update = git fast-forward from GitHub (plus npm when package files change). The bot update is refused while a batch is not idle; new bot code loads at the next bot reload or Chrome start.</div></section>`;
+  }).join("");
+}
+
 // ---------- Mail ----------
 function viewMail() {
   const scan = devices.flatMap(d => (d.state?.bots || []).filter(b => b.enabled && b.person).map(b =>
@@ -441,7 +474,7 @@ function viewEvents() {
 }
 
 // ---------- render ----------
-const VIEWS = { devices: viewDevices, tasks: () => viewTasks(), screen: viewScreen, captures: viewCaptures, mail: viewMail, events: viewEvents };
+const VIEWS = { devices: viewDevices, tasks: () => viewTasks(), screen: viewScreen, captures: viewCaptures, mail: viewMail, components: viewComponents, events: viewEvents };
 function render(force) {
   if (!document.getElementById("view")) return;
   setNav();
@@ -531,6 +564,12 @@ document.addEventListener("click", async e => {
   }
   if (ds.sscroll) return screenInput("scroll", { dy: Number(ds.sscroll), x: (frame?.w || 200) / 2, y: (frame?.h || 200) / 2 });
   if (ds.caplist) { const r = await cmd(ds.caplist, "capture.list", {}, null, true); if (r) { captureCache[ds.caplist] = r.captures || []; render(true); } return; }
+  if (ds.compcheck) { const r = await cmd(ds.compcheck, "components.check", {}, null, true); if (r) { compCache[ds.compcheck] = r.components || []; render(true); toast("Checked against GitHub"); } return; }
+  if (ds.compupd) {
+    const r = await cmd(ds.dev, "components.update", { name: ds.compupd }, { title: `Update “${ds.compupd}”?`, text: "Fast-forwards the device's copy from GitHub. Local changes block it; nothing is overwritten.", ok: "Update", label: `Update ${ds.compupd}` }, true);
+    if (r) { delete compCache[ds.dev]; toast(r.changed ? `${ds.compupd}: ${r.from} → ${r.to}${r.note ? " · " + r.note : ""}` : `${ds.compupd} is already up to date`); cmd(ds.dev, "refresh", {}, null, true); }
+    return;
+  }
   if (ds.caprun) {
     if (await cmd(ds.dev, "capture.run", { name: ds.caprun }, { title: `Run capture “${ds.caprun}” now?`, text: "It runs on the device and refreshes the jobs CSV.", ok: "Run", label: `Capture ${ds.caprun}` })) {
       delete captureCache[ds.dev]; cmd(ds.dev, "refresh", {}, null, true);

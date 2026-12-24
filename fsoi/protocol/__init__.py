@@ -27,7 +27,8 @@ AGENT_TYPES = {HELLO, STATE, RESULT, EVENT, TASK, FRAME}
 HUB_TYPES = {WELCOME, COMMAND, ERROR}
 
 # Read-only commands: anyone with hub access may send them.
-READ_ACTIONS = {"refresh", "ping", "tasks.list", "capture.list", "screen.start", "screen.stop", "mail.scan"}
+READ_ACTIONS = {"refresh", "ping", "tasks.list", "capture.list", "screen.start", "screen.stop", "mail.scan",
+                "components.list", "components.check"}
 # Commands that change something. The hub sends them only when the user clicks them; the agent
 # still checks its own guards (enabled person, operator lock, LinkedIn, submit policy).
 CONTROL_ACTIONS = {
@@ -36,6 +37,7 @@ CONTROL_ACTIONS = {
     "task.answer",               # {task_id, answer}
     "screen.input",              # {target, kind: click | key | text, ...}  the user solving a CAPTCHA
     "capture.run",               # {name}
+    "components.update",         # {name}  git fast-forward of one component (bid-bot, capture-x, platform)
 }
 ALL_ACTIONS = READ_ACTIONS | CONTROL_ACTIONS
 

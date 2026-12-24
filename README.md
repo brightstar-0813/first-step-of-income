@@ -31,7 +31,7 @@ Each feature can be used on its own or combined.
 | Remote view | The hub shows the bot state of every device (orchestrator `off` / `observe`). |
 | Remote control | Start / Pause / Stop, Batch mode, Allow auto submit, Mark applied — from the hub, through the bot's own controls. |
 | Integrated auto | Orchestrator `drive`: a paused row is filled and advanced by the Python playbook; anything unclear → `Q<n>`, CAPTCHA → hub screen. |
-| Claude Code mode | apply-control skills, as today. The operator lock stops two controllers acting on one person. |
+| External controller | Any other controller (a person at the keyboard, another tool). The operator lock stops two controllers acting on one person. |
 
 ## What is built
 
@@ -58,7 +58,7 @@ Each feature can be used on its own or combined.
 - `fsoi/llm`: LLM gateway; provider from your choice: `follow-bot` (the bot's AI engine), `openai`, `anthropic`,
   `codex` (CLI) or `none`. Used only for open text questions, grounded on the profile summary. Keys from env only.
 - `fsoi/hub` (local PC): device registry (token hashes), agent WebSocket, REST, tasks table, UI tabs
-  Devices & bots · Tasks · CAPTCHA screen · Captures · Mail · Events. Control actions need the UI's
+  Devices & bots · Tasks · CAPTCHA screen · Captures · Mail · Components · Events. Control actions need the UI's
   `X-FSOI-Intent: user` header (no cross-site posts).
 
 ## Setup
@@ -68,8 +68,39 @@ Requirements: Python 3.11+ on both machines.
 ```powershell
 hub\install-hub.ps1 [-BindHost <PC tailscale IP>]          # local PC: requirements + logon task FSOI-Hub
 vps\install-agent.ps1 -DeviceId vps-1 -HubUrl ws://<PC tailscale IP>:8790/ws/agent -Persons person-a
-                                                          # VPS: requirements + agent.toml template + runtime tasks
+                                                          # VPS: wrapper around `python -m fsoi setup` (below)
 ```
+
+### One command: `python -m fsoi setup`
+
+The platform is complete on its own; the bid-bot and the capture bots stay separate repos and keep
+working without it. `setup` links them by GitHub URL (it never copies their code):
+
+1. `pip install -r requirements.txt`;
+2. components — `bid-bot` (`brightstar-bid-bot`) and `capture-ai|de|fs|sf`
+   (`brightstar-<x>-job-capture`): a missing folder is cloned (to `C:\` / `~/fsoi`, or
+   `--components-dir`), an existing one is used as it is (`--update` fast-forwards it), and
+   `npm ci` + Playwright Chromium run for a capture without `node_modules`;
+3. `agent.toml` — written from a template, or only `bot_path` and missing `[[capture]]` blocks are
+   added (existing values are never changed; the token is never written);
+4. Windows tasks — `install-runtime.ps1` (and `install-hub.ps1 -RequireKey [-Funnel]` with `--hub`);
+5. Chrome — installed, remote debugging on.
+
+```powershell
+py -3.12 -m fsoi setup --check                 # report only
+py -3.12 -m fsoi setup --person person-a       # do it
+py -3.12 -m fsoi components --fetch            # versions, local changes, commits behind GitHub
+py -3.12 -m fsoi components update capture-ai  # fast-forward one (refused with local changes)
+```
+
+The hub's **Components** tab shows the same per device, with *Check for updates* and *Update*.
+Update is a `git pull --ff-only` (plus npm when package files change); it is refused while the
+checkout has local changes, for the bot while a batch is not idle, and for a capture while it runs.
+New bot code is loaded at the next bot reload / Chrome start; a platform update needs a restart of
+`FSOI-Agent` / `FSOI-Hub`.
+
+Use each part alone if you prefer: the bid-bot as a plain Chrome extension, a capture bot with
+`npm start` in its folder, or the platform without either (empty `bot_path`, no `[[capture]]`).
 
 Or by hand: `py -3.12 -m pip install -r requirements.txt`.
 
@@ -141,20 +172,21 @@ py -3.12 -m fsoi.agent           # run (state also in %LOCALAPPDATA%\FirstStepOf
 ```
 
 Chrome must already run with remote debugging on. Each new CDP connection triggers
-"Allow remote debugging?", which the `BidBotAllowRemoteDebugging` task clicks.
+"Allow remote debugging?", which the `FSOI-AllowRemoteDebugging` task clicks.
 
 ## VPS runtime (phase 2) — no RDP session needed
 
 Run once, from an elevated PowerShell, as the desktop user:
 
 ```powershell
-vps\install-runtime.ps1     # power/screen-saver off, keeper + Chrome + agent tasks
+vps\install-runtime.ps1     # power/screen-saver off, watcher + Chrome + agent tasks (-ConsoleFallback: see below)
 vps\set-autologon.ps1       # YOU run this: prompts for the Windows password, stores it as an LSA secret
 ```
 
 | Task | Trigger | Does |
 |------|---------|------|
-| `BidBotSessionWatch` (apply-control) | logon + every 5 min | RDP disconnect → `tscon` to console, so Chrome keeps drawing |
+| `FSOI-AllowRemoteDebugging` | logon + every 5 min | clicks Chrome's "Allow remote debugging?" prompt (single instance) |
+| `FSOI-SessionWatch` | logon + every 5 min | logs the session state; with `-ConsoleFallback` (opt-in, runs elevated) an RDP disconnect → `tscon` to console, so Chrome keeps drawing |
 | `FSOI-Chrome` | logon | Chrome not running → starts it with `--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows` and opens the bot window; a running Chrome is never restarted |
 | `FSOI-Agent` | logon + every 5 min | the agent (single instance; log `%LOCALAPPDATA%\FirstStepOfIncome\agent.log`) |
 
@@ -175,7 +207,7 @@ replace it by deleting `hub-admin.key` and restarting `FSOI-Hub`.
 
 ## Rules enforced in code
 
-These are the apply-control hard rules:
+These are the platform hard rules:
 
 - Act only for enabled people (`enabled_persons`).
 - Bot page and service-worker evaluation is read-only: no `chrome.storage` writes, no clicks, no value writes,

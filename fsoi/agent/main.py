@@ -29,9 +29,12 @@ from .orchestrator import Orchestrator
 from .screencast import Screencast
 from .tasks import TaskStore
 from . import mail as mail_mod
+from .. import components as comps_mod
 from ..llm import LLM, LLMConfig
 
-AGENT_VERSION = "0.2.0"
+AGENT_VERSION = "0.3.0"
+IDLE_BATCH = {"idle", "done", "complete", "completed", "stopped", "none", "null", ""}
+
 log = logging.getLogger("fsoi.agent")
 
 
@@ -51,6 +54,8 @@ class Agent:
         self.orch = Orchestrator(self)
         self.screen: Screencast | None = None
         self._outbox: asyncio.Queue | None = None
+        self.components: list[dict] = []
+        self._components_at = 0.0
 
     # --- helpers used by orchestrator / playbook -----------------------------
     def botcontrol(self) -> BotControl:
@@ -108,10 +113,44 @@ class Agent:
         state["captures"] = [{k: c[k] for k in ("name", "exists", "running", "rows", "csv_mtime", "exit") if k in c}
                              for c in self.captures.list()]
         state["screen"] = self.screen.target[:8] if self.screen and self.screen.target else None
+        await self._refresh_components()
+        state["components"] = self.components
         self.last_state = state
         self.cfg.home.mkdir(parents=True, exist_ok=True)
         self.cfg.state_file.write_text(json.dumps(state, indent=1), encoding="utf-8")
         return state
+
+    def _components(self) -> list:
+        return comps_mod.known(self.cfg)
+
+    async def _refresh_components(self, force: bool = False, fetch: bool = False) -> list[dict]:
+        """Local git facts every 10 min (cheap); ``fetch`` also asks GitHub how far behind each one is."""
+        import time
+        if force or fetch or time.time() - self._components_at > 600:
+            try:
+                fresh = await asyncio.to_thread(comps_mod.summary, self._components(), fetch)
+            except (RuntimeError, OSError) as e:
+                fresh = [{"name": "git", "error": str(e)[:200]}]
+            if not fetch:   # keep the last behind / ahead counts until the next check
+                old = {c.get("name"): c for c in self.components}
+                for c in fresh:
+                    o = old.get(c.get("name")) or {}
+                    if o.get("commit") == c.get("commit"):
+                        c.update({k: o[k] for k in ("behind", "ahead", "checked") if k in o})
+            else:
+                for c in fresh:
+                    c["checked"] = P.now()
+            self.components, self._components_at = fresh, time.time()
+        return self.components
+
+    def _update_allowed(self, comp) -> None:
+        if comp.kind == "bot":
+            busy = [b.get("person") for b in (self.last_state or {}).get("bots") or []
+                    if str((b.get("state") or {}).get("batch") or "idle").lower() not in IDLE_BATCH]
+            if busy:
+                raise PermissionError(f"a batch is not idle ({', '.join(map(str, busy))}); update the bot when it is idle")
+        if comp.kind == "capture" and comp.capture and self.captures.is_running(comp.capture):
+            raise PermissionError(f"capture {comp.capture} is running")
 
     async def push_state(self) -> None:
         if self._hub is not None and self.last_state is not None:
@@ -151,6 +190,19 @@ class Agent:
             return {"captures": self.captures.list()}
         if action == "capture.run":
             return self.captures.run(str(a["name"]))
+        if action == "components.list":
+            return {"components": await self._refresh_components(force=True)}
+        if action == "components.check":
+            return {"components": await self._refresh_components(fetch=True)}
+        if action == "components.update":
+            comp = comps_mod.find(str(a["name"]), self._components())
+            self._update_allowed(comp)
+            res = await asyncio.to_thread(comps_mod.update, comp)
+            self.event("component", f"{comp.name}: " + (f"{res['from']} -> {res['to']}" if res["changed"] else "already up to date"))
+            await self._refresh_components(force=True)
+            await self.collect()
+            await self.push_state()
+            return res
         if action == "task.answer":
             t = self.tasks.answer(str(a["task_id"]), str(a.get("answer", "")))
             if self.screen and self.screen.target == t.get("target"):
@@ -238,7 +290,7 @@ class Agent:
                     await ws.send(P.make(P.HELLO, device_id=self.cfg.device_id, token=self.cfg.token,
                                          version=P.VERSION, agent_version=AGENT_VERSION,
                                          capabilities=["bot-read", "bot-control", "orchestrator",
-                                                       "tasks", "screen", "capture", "mail-read"]))
+                                                       "tasks", "screen", "capture", "mail-read", "components"]))
                     first = P.parse(await asyncio.wait_for(ws.recv(), 20), P.HUB_TYPES)
                     if first["type"] != P.WELCOME:
                         raise RuntimeError(first.get("error", "hub refused"))

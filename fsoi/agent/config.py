@@ -24,7 +24,7 @@ class AgentConfig:
     token: str = ""
     enabled_persons: list[str] = field(default_factory=list)
     extension_id: str = BOT_EXTENSION_ID
-    scripts_dir: str = r"C:\apply-control\scripts\cdp"
+    scripts_dir: str = ""          # optional extra CDP scripts folder; the agent ships its own (fsoi/agent/js)
     chrome_user_data: str = ""     # empty = default Chrome User Data dir
     poll_seconds: float = 30.0
     bot_path: str = r"C:\brightstar-bid-bot"   # unpacked bot folder (reloaded if Chrome dropped it)

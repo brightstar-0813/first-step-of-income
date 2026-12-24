@@ -1,6 +1,6 @@
 """Read-only job-mail scan of an enabled person's Outlook tab → ``M<n>`` cards for the user.
 
-Uses apply-control's ``outlook-inbox.js`` (scrolls the list, opens nothing, changes nothing).
+Uses ``fsoi/agent/js/outlook-inbox.js`` (scrolls the list, opens nothing, changes nothing).
 Python never sends, moves, flags or deletes mail: replies stay with the ``mail-check`` skill / the
 user. Cards carry the subject and a masked preview only (no addresses, no phone numbers).
 """

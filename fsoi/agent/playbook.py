@@ -1,4 +1,4 @@
-"""Finish one paused application row (what the ``handoff`` subagent does in apply-control), in Python.
+"""Finish one paused application row (a hand-off), in Python.
 
 Steps on the row's apply tab:
  1. CAPTCHA visible → ``captcha`` task, stop (the user solves it on the hub's CAPTCHA screen; the
