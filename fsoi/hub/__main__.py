@@ -32,6 +32,8 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("serve")
     s.add_argument("--host", default="127.0.0.1", help="bind address (Tailscale IP to accept VPS agents)")
     s.add_argument("--port", type=int, default=8790)
+    s.add_argument("--require-key", action="store_true",
+                   help="always require the admin key, also from loopback (hub behind Tailscale Funnel / a proxy)")
     a = sub.add_parser("add-device", help="register a device; prints its token once")
     a.add_argument("device_id")
     a.add_argument("--label", default="")
@@ -42,7 +44,11 @@ def main(argv: list[str] | None = None) -> int:
     db = HubDB(db_path())
     if args.cmd == "serve":
         import uvicorn
-        uvicorn.run(create_app(db, admin_key()), host=args.host, port=args.port, log_level="info")
+        if sys.stdout is None or sys.stderr is None:      # pythonw (scheduled task): no console → log file
+            log = open(data_dir() / "hub.log", "a", encoding="utf-8", buffering=1)
+            sys.stdout = sys.stdout or log
+            sys.stderr = sys.stderr or log
+        uvicorn.run(create_app(db, admin_key(), require_key=args.require_key), host=args.host, port=args.port, log_level="info")
     elif args.cmd == "add-device":
         token = db.add_device(args.device_id, args.label)
         print(f"device {args.device_id} registered. Token (shown once; put it in that device's agent.toml or FSOI_DEVICE_TOKEN):")

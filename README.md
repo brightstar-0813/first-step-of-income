@@ -161,6 +161,18 @@ vps\set-autologon.ps1       # YOU run this: prompts for the Windows password, st
 After a reboot: auto-logon → console session → the tasks above. The anti-throttle flags only apply
 to a Chrome started by `start-chrome.ps1`; `runtime.log` says when a running Chrome lacks them.
 
+### Hub on the VPS, opened by URL (nothing to install on your PC)
+
+```powershell
+hub\install-hub.ps1 -RequireKey -Funnel     # on the VPS: hub on 127.0.0.1:8790 + Tailscale Funnel on :8443
+```
+
+Agent config on the same VPS: `hub_url = "ws://127.0.0.1:8790/ws/agent"`. Open
+`https://<machine>.<tailnet>.ts.net:8443/?key=<admin key>` from any browser and bookmark it. With
+`--require-key` every request needs the admin key, also from the VPS itself; requests that come
+through a proxy (Funnel headers / `X-Forwarded-For`) always need it. Keep the key private and
+replace it by deleting `hub-admin.key` and restarting `FSOI-Hub`.
+
 ## Rules enforced in code
 
 These are the apply-control hard rules:

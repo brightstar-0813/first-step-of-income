@@ -68,3 +68,16 @@ def test_tasks_frames_and_control_intent(setup):
         r = client.post("/api/devices/vps-1/tasks/Q1/answer", json={"answer": "Solved"})
         assert r.status_code == 403
     assert client.get("/api/tasks?status=open").json()[0]["id"] == "Q1"
+
+
+def test_proxied_loopback_needs_key(tmp_path):
+    from fsoi.hub.app import Hub
+    from fsoi.hub.db import HubDB
+    hub = Hub(HubDB(tmp_path / "h.sqlite"), "k")
+    assert hub.is_admin("127.0.0.1", None, {})
+    assert not hub.is_admin("127.0.0.1", None, {"x-forwarded-for": "1.2.3.4"})
+    assert not hub.is_admin("127.0.0.1", None, {"tailscale-funnel-request": "?1"})
+    assert hub.is_admin("127.0.0.1", "k", {"tailscale-funnel-request": "?1"})
+    strict = Hub(HubDB(tmp_path / "s.sqlite"), "k", require_key=True)
+    assert not strict.is_admin("127.0.0.1", None, {}) and strict.is_admin("127.0.0.1", "k", {})
+    assert not Hub(HubDB(tmp_path / "e.sqlite"), "", require_key=True).is_admin("127.0.0.1", "", {})

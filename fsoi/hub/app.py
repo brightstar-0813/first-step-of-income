@@ -19,19 +19,25 @@ from .db import HubDB
 
 STATIC = Path(__file__).parent / "static"
 LOOPBACK = {"127.0.0.1", "::1", "localhost", "testclient"}
+# A reverse proxy on this machine (Tailscale Funnel / Serve, nginx, ...) makes every outside request look
+# like loopback. Any of these headers = proxied = the admin key is required.
+PROXY_HEADERS = ("x-forwarded-for", "x-forwarded-host", "x-real-ip", "forwarded",
+                 "tailscale-funnel-request", "tailscale-user-login")
 
 
 class Hub:
-    def __init__(self, db: HubDB, admin_key: str = ""):
+    def __init__(self, db: HubDB, admin_key: str = "", require_key: bool = False):
         self.db = db
         self.admin_key = admin_key
+        self.require_key = require_key            # True = no loopback exemption (hub behind a public URL)
         self.agents: dict[str, WebSocket] = {}
         self.ui: set[WebSocket] = set()
         self.pending: dict[str, asyncio.Future] = {}
         self.frames: dict[str, dict] = {}         # device -> last CAPTCHA screen frame (memory only)
 
-    def is_admin(self, host: str | None, key: str | None) -> bool:
-        if host in LOOPBACK:
+    def is_admin(self, host: str | None, key: str | None, headers=None) -> bool:
+        proxied = bool(headers) and any(h in headers for h in PROXY_HEADERS)
+        if host in LOOPBACK and not proxied and not self.require_key:
             return True
         return bool(self.admin_key) and bool(key) and hmac.compare_digest(self.admin_key, key)
 
@@ -58,14 +64,14 @@ class Hub:
             self.pending.pop(cid, None)
 
 
-def create_app(db: HubDB, admin_key: str = "") -> FastAPI:
-    hub = Hub(db, admin_key)
+def create_app(db: HubDB, admin_key: str = "", require_key: bool = False) -> FastAPI:
+    hub = Hub(db, admin_key, require_key)
     app = FastAPI(title="First Step of Income — Control Hub", docs_url=None, redoc_url=None)
     app.state.hub = hub
 
     def require_admin(request: Request) -> None:
         key = request.headers.get("x-fsoi-key") or request.query_params.get("key")
-        if not hub.is_admin(request.client.host if request.client else None, key):
+        if not hub.is_admin(request.client.host if request.client else None, key, request.headers):
             raise HTTPException(401, "admin key required")
 
     @app.get("/")
@@ -74,7 +80,10 @@ def create_app(db: HubDB, admin_key: str = "") -> FastAPI:
         return FileResponse(STATIC / "index.html")
 
     @app.get("/api/health")
-    def health():
+    def health(request: Request):
+        key = request.headers.get("x-fsoi-key") or request.query_params.get("key")
+        if not hub.is_admin(request.client.host if request.client else None, key, request.headers):
+            return {"ok": True}                    # public: no device names
         return {"ok": True, "online": sorted(hub.agents)}
 
     @app.get("/api/devices")
@@ -178,7 +187,7 @@ def create_app(db: HubDB, admin_key: str = "") -> FastAPI:
     @app.websocket("/ws/ui")
     async def ws_ui(ws: WebSocket):
         key = ws.query_params.get("key")
-        if not hub.is_admin(ws.client.host if ws.client else None, key):
+        if not hub.is_admin(ws.client.host if ws.client else None, key, ws.headers):
             await ws.close(code=4401)
             return
         await ws.accept()
