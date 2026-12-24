@@ -75,9 +75,11 @@ def create_app(db: HubDB, admin_key: str = "", require_key: bool = False) -> Fas
             raise HTTPException(401, "admin key required")
 
     @app.get("/")
-    def index(request: Request):
-        require_admin(request)
-        return FileResponse(STATIC / "index.html")
+    def index():
+        # The page holds no data or secrets (it shows a sign-in form); every API and /ws/ui needs the key.
+        return FileResponse(STATIC / "index.html", headers={
+            "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff"})
 
     @app.get("/api/health")
     def health(request: Request):

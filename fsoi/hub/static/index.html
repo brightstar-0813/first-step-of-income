@@ -3,170 +3,382 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>First Step of Income — Control Hub</title>
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>First Step of Income · Control Hub</title>
 <style>
-  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-  body { margin: 0; padding: 1rem 1.5rem; }
-  h1 { font-size: 1.3rem; margin: 0 0 .2rem; }
-  .sub { opacity: .7; margin: 0 0 .8rem; font-size: .9rem; }
-  nav { display: flex; gap: .3rem; flex-wrap: wrap; margin-bottom: 1rem; border-bottom: 1px solid #8884; }
-  nav button { border: 0; background: none; padding: .45rem .9rem; border-bottom: 2px solid transparent; }
-  nav button.on { border-bottom-color: #36c; font-weight: 600; }
-  .badge { background: #c33; color: #fff; border-radius: 9px; padding: 0 .4rem; font-size: .75rem; margin-left: .3rem; }
-  .device, .card { border: 1px solid #8884; border-radius: 8px; padding: .8rem 1rem; margin-bottom: 1rem; }
-  .device h2 { font-size: 1.05rem; margin: 0 0 .5rem; display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
-  .dot { width: .6rem; height: .6rem; border-radius: 50%; background: #999; display: inline-block; }
-  .on .dot { background: #2a2; }
-  table { border-collapse: collapse; width: 100%; font-size: .9rem; }
-  th, td { text-align: left; padding: .3rem .5rem; border-bottom: 1px solid #8883; vertical-align: top; }
-  .muted { opacity: .65; }
-  .warn { color: #c60; }
-  .err { color: #c33; }
-  button, select, input { font: inherit; padding: .2rem .6rem; }
-  button { cursor: pointer; }
-  ul { margin: 0; padding-left: 1.1rem; }
-  .ctl { display: flex; gap: .35rem; flex-wrap: wrap; align-items: center; margin-top: .3rem; }
-  .card h3 { margin: 0 0 .3rem; font-size: 1rem; }
-  .card pre, .tail { white-space: pre-wrap; font-size: .8rem; max-height: 12rem; overflow: auto; margin: .3rem 0; }
-  #scanvas { max-width: 100%; border: 1px solid #8886; cursor: crosshair; touch-action: none; }
-  #toast { position: fixed; right: 1rem; bottom: 1rem; max-width: 30rem; padding: .6rem .9rem; border-radius: 6px;
-           background: #333; color: #fff; display: none; font-size: .9rem; }
+  :root {
+    --bg: #0b0f17; --panel: #121826; --panel-2: #172033; --line: #24304a; --text: #e6eaf2; --muted: #8b96ab;
+    --accent: #4f8cff; --accent-2: #2f6fe8; --ok: #22c55e; --warn: #f59e0b; --err: #ef4444; --chip: #1d2740;
+    --radius: 10px; --shadow: 0 1px 2px #0006, 0 8px 24px #0003;
+    font-family: Inter, "Segoe UI", system-ui, -apple-system, sans-serif; font-size: 14px; color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f4f6fa; --panel: #fff; --panel-2: #f8fafc; --line: #e2e8f0; --text: #0f172a; --muted: #64748b;
+            --chip: #eef2f8; --shadow: 0 1px 2px #0001, 0 8px 24px #0f172a0d; color-scheme: light; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.45; }
+  button, select, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .muted { color: var(--muted); }
+  .mono { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: .85em; }
+
+  /* shell */
+  .app { display: grid; grid-template-columns: 232px 1fr; min-height: 100vh; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); padding: 18px 12px; position: sticky; top: 0; height: 100vh;
+          display: flex; flex-direction: column; gap: 4px; }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 18px; }
+  .logo { width: 30px; height: 30px; border-radius: 8px; background: linear-gradient(135deg, var(--accent), #8b5cf6);
+          display: grid; place-items: center; font-weight: 800; color: #fff; font-size: 13px; }
+  .brand b { display: block; font-size: 14px; } .brand span { font-size: 11px; color: var(--muted); }
+  .nav { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: none; padding: 9px 10px;
+         border-radius: 8px; color: var(--muted); cursor: pointer; text-align: left; }
+  .nav:hover { background: var(--panel-2); color: var(--text); }
+  .nav.on { background: var(--chip); color: var(--text); font-weight: 600; }
+  .nav svg { width: 17px; height: 17px; flex: none; }
+  .nav .count { margin-left: auto; background: var(--err); color: #fff; border-radius: 999px; font-size: 11px; padding: 0 7px; font-weight: 600; }
+  .side-foot { margin-top: auto; padding: 10px; font-size: 12px; color: var(--muted); display: grid; gap: 8px; }
+  main { padding: 22px 28px 40px; min-width: 0; }
+  header.top { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
+  header.top h1 { font-size: 20px; margin: 0; font-weight: 650; letter-spacing: -.01em; }
+  header.top .spacer { flex: 1; }
+  .live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .live i { width: 8px; height: 8px; border-radius: 50%; background: var(--err); }
+  .live.on i { background: var(--ok); box-shadow: 0 0 0 3px #22c55e33; }
+
+  /* building blocks */
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; box-shadow: var(--shadow); }
+  .kpi .l { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .kpi .v { font-size: 24px; font-weight: 700; margin-top: 2px; }
+  .kpi .v.alert { color: var(--err); }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); margin-bottom: 16px; }
+  .panel-h { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  .panel-h h2 { font-size: 15px; margin: 0; font-weight: 650; }
+  .panel-h .meta { color: var(--muted); font-size: 12.5px; }
+  .panel-h .spacer { flex: 1; }
+  .panel-b { padding: 14px 16px; }
+  .empty { padding: 28px 16px; text-align: center; color: var(--muted); }
+
+  .btn { border: 1px solid var(--line); background: var(--panel-2); padding: 6px 12px; border-radius: 7px; cursor: pointer;
+         font-weight: 550; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .btn:hover:not(:disabled) { border-color: var(--accent); }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: var(--accent-2); }
+  .btn.danger { color: var(--err); }
+  .btn.danger.solid { background: var(--err); border-color: var(--err); color: #fff; }
+  .btn.ghost { background: none; border-color: transparent; color: var(--muted); }
+  .btn.ghost:hover { color: var(--text); }
+  .btn.sm { padding: 3px 9px; font-size: 12px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--panel-2); }
+  .seg button { border: 0; background: none; padding: 5px 11px; cursor: pointer; font-size: 12.5px; font-weight: 550; color: var(--muted); }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .seg button:disabled { cursor: not-allowed; opacity: .5; }
+  .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; border: 0; background: none; padding: 0; font-size: 13px; }
+  .switch .track { width: 34px; height: 19px; border-radius: 999px; background: var(--line); position: relative; transition: .15s; }
+  .switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 15px; height: 15px; border-radius: 50%; background: #fff; transition: .15s; }
+  .switch.on .track { background: var(--ok); } .switch.on .track::after { left: 17px; }
+  .switch:disabled { opacity: .5; cursor: not-allowed; }
+
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600;
+          background: var(--chip); color: var(--muted); white-space: nowrap; }
+  .chip i { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .chip.ok { color: var(--ok); background: #22c55e1a; } .chip.warn { color: var(--warn); background: #f59e0b1a; }
+  .chip.err { color: var(--err); background: #ef44441a; } .chip.info { color: var(--accent); background: #4f8cff1a; }
+
+  /* bot card */
+  .bot { border-top: 1px solid var(--line); padding: 16px; display: grid; gap: 14px; }
+  .bot:first-child { border-top: 0; }
+  .bot-h { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .avatar { width: 34px; height: 34px; border-radius: 50%; background: var(--chip); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+  .bot-h .name { font-weight: 650; font-size: 14.5px; } .bot-h .sub { font-size: 12px; color: var(--muted); }
+  .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+  .fact { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px; min-width: 0; }
+  .fact .l { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .fact .v { font-weight: 600; margin-top: 1px; overflow-wrap: anywhere; }
+  .attn { border: 1px solid #f59e0b55; background: #f59e0b12; border-radius: 8px; padding: 10px 12px; }
+  .attn h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--warn); }
+  .attn ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+  .attn li { white-space: normal; overflow-wrap: anywhere; }
+  .actions { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; }
+  .group { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .group .gl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; margin-right: 2px; }
+
+  /* tables */
+  .tbl-wrap { overflow: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600;
+       padding: 9px 12px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); }
+  td { padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+  tr:last-child td { border-bottom: 0; }
+  tbody tr:hover td { background: var(--panel-2); }
+  .tail { white-space: pre-wrap; font-size: 12px; max-height: 14rem; overflow: auto; margin: 0; background: var(--panel-2);
+          border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+
+  /* tasks */
+  .task { border-top: 1px solid var(--line); padding: 14px 16px; display: grid; gap: 8px; }
+  .task:first-child { border-top: 0; }
+  .task .t { font-weight: 600; } .task .detail { white-space: pre-wrap; font-size: 13px; color: var(--muted); }
+  .answer { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .input { border: 1px solid var(--line); background: var(--panel-2); border-radius: 7px; padding: 6px 10px; min-width: 0; }
+  .input:focus { border-color: var(--accent); outline: none; }
+
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  #scanvas { width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; cursor: crosshair; touch-action: none; background: #000; display: block; }
+
+  /* overlays */
+  #toasts { position: fixed; right: 18px; bottom: 18px; display: grid; gap: 8px; z-index: 50; max-width: min(420px, calc(100vw - 36px)); }
+  .toast { background: var(--panel); border: 1px solid var(--line); border-left: 3px solid var(--ok); border-radius: 8px;
+           padding: 10px 14px; box-shadow: var(--shadow); font-size: 13px; overflow-wrap: anywhere; }
+  .toast.bad { border-left-color: var(--err); }
+  dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); padding: 0;
+           width: min(440px, calc(100vw - 32px)); box-shadow: var(--shadow); }
+  dialog::backdrop { background: #0009; backdrop-filter: blur(2px); }
+  dialog .d-b { padding: 18px 20px 8px; } dialog h3 { margin: 0 0 6px; font-size: 16px; }
+  dialog .d-f { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px 18px; }
+  .login { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
+  .login .panel { width: min(400px, 100%); }
+  .login form { display: grid; gap: 12px; }
+
+  @media (max-width: 860px) {
+    .app { grid-template-columns: 1fr; }
+    aside { position: static; height: auto; flex-direction: row; flex-wrap: wrap; padding: 10px; gap: 2px; }
+    .brand { padding: 4px 8px; width: 100%; } .side-foot { display: none; }
+    .nav { width: auto; padding: 7px 10px; } .nav span.lbl { font-size: 13px; }
+    main { padding: 16px; }
+  }
 </style>
 </head>
 <body>
-<h1>First Step of Income</h1>
-<p class="sub">Control hub · bots, tasks, CAPTCHA screen, captures, mail</p>
-<nav id="tabs">
-  <button data-tab="devices" class="on">Devices &amp; bots</button>
-  <button data-tab="tasks">Tasks <span id="tcount"></span></button>
-  <button data-tab="screen">CAPTCHA screen</button>
-  <button data-tab="captures">Captures</button>
-  <button data-tab="mail">Mail</button>
-  <button data-tab="events">Events</button>
-</nav>
-<div id="view"><p class="muted">Loading…</p></div>
-<div id="toast"></div>
+<div id="root"></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<dialog id="confirm"><form method="dialog">
+  <div class="d-b"><h3 id="c-title">Confirm</h3><div id="c-text" class="muted"></div></div>
+  <div class="d-f"><button class="btn" value="no">Cancel</button><button class="btn primary" id="c-ok" value="yes">Confirm</button></div>
+</form></dialog>
 <script>
-const key = new URLSearchParams(location.search).get("key") || "";
+"use strict";
+// ---------- key: read once from ?key=, keep in this browser, strip from the address bar ----------
+const KEY_STORE = "fsoi.hub.key";
+(() => {
+  const u = new URL(location.href), k = u.searchParams.get("key");
+  if (k) { localStorage.setItem(KEY_STORE, k); u.searchParams.delete("key"); history.replaceState(null, "", u.pathname + u.search + u.hash); }
+})();
+let key = localStorage.getItem(KEY_STORE) || "";
 const withKey = p => key ? `${p}${p.includes("?") ? "&" : "?"}key=${encodeURIComponent(key)}` : p;
+
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const ago = t => t ? `${Math.max(0, Math.round(Date.now()/1000 - t))}s ago` : "never";
-const when = t => t ? new Date(t * 1000).toLocaleString() : "";
-let devices = [], tasks = [], events = [], tab = "devices";
-let frame = null, screenDev = null, captureCache = {};
+const ago = t => { if (!t) return "never"; const s = Math.max(0, Math.round(Date.now()/1000 - t));
+  return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s/60)}m ago` : s < 86400 ? `${Math.round(s/3600)}h ago` : `${Math.round(s/86400)}d ago`; };
+const when = t => t ? new Date(t * 1000).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
+const initials = p => String(p || "?").split(/[-_ ]/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join("");
+const pretty = p => String(p || "").split(/[-_]/).map(x => x ? x[0].toUpperCase() + x.slice(1) : x).join(" ");
+
+const ICON = {
+  devices: '<path d="M4 5h16v10H4zM8 19h8M12 15v4"/>', tasks: '<path d="M9 11l2 2 4-4M5 4h14v16H5z"/>',
+  screen: '<path d="M3 4h18v12H3zM7 20h10M9 9l2 2 4-4"/>', captures: '<path d="M4 6h16M4 12h16M4 18h10"/>',
+  mail: '<path d="M3 6h18v12H3zM3 7l9 6 9-6"/>', events: '<path d="M12 8v4l3 2M12 3a9 9 0 100 18 9 9 0 000-18z"/>',
+};
+const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
+const TABS = [["devices", "Devices & bots"], ["tasks", "Tasks"], ["screen", "CAPTCHA screen"], ["captures", "Captures"], ["mail", "Mail"], ["events", "Events"]];
+
+let devices = [], tasks = [], events = [], tab = (location.hash.slice(1) || "devices");
+let frame = null, screenDev = null, captureCache = {}, wsLive = false, evFilter = { level: "", q: "" };
+if (!TABS.some(t => t[0] === tab)) tab = "devices";
 
 function toast(msg, bad) {
-  const t = document.getElementById("toast");
-  t.textContent = msg; t.style.background = bad ? "#933" : "#333"; t.style.display = "block";
-  clearTimeout(toast.h); toast.h = setTimeout(() => t.style.display = "none", 6000);
+  const el = document.createElement("div");
+  el.className = `toast${bad ? " bad" : ""}`; el.textContent = msg;
+  document.getElementById("toasts").appendChild(el);
+  setTimeout(() => el.remove(), bad ? 9000 : 4500);
+}
+
+function ask(title, text, { danger = false, ok = "Confirm" } = {}) {
+  const d = document.getElementById("confirm");
+  document.getElementById("c-title").textContent = title;
+  document.getElementById("c-text").textContent = text || "";
+  const b = document.getElementById("c-ok"); b.textContent = ok; b.className = `btn ${danger ? "danger solid" : "primary"}`;
+  d.returnValue = "";
+  d.showModal();
+  return new Promise(res => d.addEventListener("close", () => res(d.returnValue === "yes"), { once: true }));
 }
 
 async function api(path, body) {
-  const opt = body === undefined ? {} : { method: "POST", body: JSON.stringify(body),
-    headers: { "content-type": "application/json", "x-fsoi-intent": "user" } };
-  const r = await fetch(withKey(path), opt);
+  const opt = { headers: { "x-fsoi-key": key } };
+  if (body !== undefined) Object.assign(opt, { method: "POST", body: JSON.stringify(body),
+    headers: { ...opt.headers, "content-type": "application/json", "x-fsoi-intent": "user" } });
+  const r = await fetch(path, opt);
+  if (r.status === 401) { signOut(true); throw new Error("Sign-in required"); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.detail || r.statusText);
   return data;
 }
 
-async function cmd(device, action, args, confirmText, quiet) {
-  if (confirmText && !confirm(confirmText)) return null;
+async function cmd(device, action, args, conf, quiet) {
+  if (conf && !(await ask(conf.title, conf.text, conf))) return null;
   try {
     const res = await api(`/api/devices/${encodeURIComponent(device)}/command`, { action, args: args || {} });
-    if (res.ok === false) { toast(`${action}: ${res.error}`, true); return null; }
-    if (!quiet) toast(`${action}: done`);
+    if (res.ok === false) { toast(`${conf?.label || action}: ${res.error}`, true); return null; }
+    if (!quiet) toast(`${conf?.label || action}: done`);
     return res.result ?? res;
-  } catch (e) { toast(`${action}: ${e.message}`, true); return null; }
+  } catch (e) { toast(`${conf?.label || action}: ${e.message}`, true); return null; }
 }
 
-function rerender() { document.getElementById("view").innerHTML = ""; render(true); }
-function selectTab(name) {
-  tab = name;
-  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x.dataset.tab === name));
-  rerender();
+// ---------- sign-in ----------
+function viewLogin(expired) {
+  document.getElementById("root").innerHTML = `<div class="login"><div class="panel">
+    <div class="panel-h"><div class="logo">FS</div><h2>First Step of Income</h2></div>
+    <div class="panel-b"><form id="login">
+      <div class="muted">${expired ? "The saved key was not accepted. " : ""}Enter the hub admin key. It is kept in this browser only.</div>
+      <input class="input mono" id="lkey" type="password" autocomplete="current-password" placeholder="Admin key" required autofocus>
+      <button class="btn primary" type="submit">Sign in</button>
+    </form></div></div></div>`;
 }
+function signOut(expired) { localStorage.removeItem(KEY_STORE); key = ""; try { ws?.close(); } catch {} viewLogin(expired); }
+
+// ---------- shell ----------
+function shell() {
+  document.getElementById("root").innerHTML = `<div class="app">
+    <aside aria-label="Sections"><div class="brand"><div class="logo">FS</div><div><b>First Step of Income</b><span>Control hub</span></div></div>
+      ${TABS.map(([id, label]) => `<button class="nav" data-tab="${id}">${svg(id)}<span class="lbl">${label}</span><span id="n-${id}"></span></button>`).join("")}
+      <div class="side-foot"><span class="live" id="live"><i></i><span>connecting…</span></span>
+        <button class="btn ghost sm" data-signout="1">Sign out of this browser</button></div>
+    </aside>
+    <main><header class="top"><h1 id="title"></h1><div class="spacer"></div><div id="top-actions" class="toolbar"></div></header>
+      <div id="view"></div></main></div>`;
+}
+
+function setNav() {
+  document.querySelectorAll(".nav").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  const open = tasks.filter(t => t.status === "open");
+  const set = (id, n) => { const el = document.getElementById(`n-${id}`); if (el) el.innerHTML = n ? `<span class="count">${n}</span>` : ""; };
+  set("tasks", open.length);
+  set("screen", open.filter(t => t.kind === "captcha").length);
+  set("mail", open.filter(t => t.kind === "mail").length);
+  const l = document.getElementById("live");
+  if (l) { l.classList.toggle("on", wsLive); l.lastElementChild.textContent = wsLive ? "Live" : "Reconnecting…"; }
+}
+
+function selectTab(name) { tab = name; history.replaceState(null, "", `#${name}`); render(true); }
 
 // ---------- Devices & bots ----------
-function botRows(d) {
-  const state = d.state;
-  if (!state) return `<p class="muted">No state yet.</p>`;
-  if (state.chrome && state.chrome.ok === false) return `<p class="warn">Chrome: ${esc(state.chrome.error)}</p>`;
-  const bots = state.bots || [];
-  const orch = state.orchestrator || {};
-  if (!bots.length) return `<p class="muted">No bot window open.</p>`;
-  return `<table><tr><th>Person</th><th>Batch</th><th>Mode</th><th>Auto submit</th><th>Queue</th><th>Applied</th><th>Status</th><th>Needs attention</th><th>Controls</th></tr>` +
-    bots.map(b => {
-      if (b.loading) return `<tr class="muted"><td colspan="9">Bot window ${esc(b.target)}: loading…</td></tr>`;
-      if (!b.enabled) return `<tr class="muted"><td colspan="9">Bot window ${esc(b.target)}: person not enabled on this device (not read)</td></tr>`;
-      const s = b.state || {}, p = b.person, o = orch[p] || {};
-      const by = Object.entries(s.by || {}).map(([k, v]) => `${esc(k)} ${v}`).join(" · ");
-      const att = (s.attention || []).map(a => `<li>${esc(a)}</li>`).join("");
-      const a = (act, label, args, conf) => `<button data-cmd="${esc(act)}" data-dev="${esc(d.id)}" data-person="${esc(p)}"
-        data-args="${esc(JSON.stringify(args || {}))}" ${conf ? `data-confirm="${esc(conf)}"` : ""} ${d.online ? "" : "disabled"}>${label}</button>`;
-      return `<tr><td>${esc(p)} <span class="muted">${esc(b.track)}</span></td><td>${esc(s.batch)}</td><td>${esc(s.mode)}</td>
-        <td>${s.submit ? "on" : "off"}</td><td>${by}</td><td>${esc(s.applied)}</td><td>${esc(s.status)}${s.now ? `<br><span class="muted">${esc(s.now)}</span>` : ""}</td>
-        <td>${att ? `<ul>${att}</ul>` : ""}${b.error ? `<span class="err">${esc(b.error)}</span>` : ""}</td>
-        <td><div class="ctl">
-          ${a("bot.start", "Start", {}, `Start the batch for ${p}? Only on a queue you reviewed.`)}
-          ${a("bot.pause", "Pause")} ${a("bot.stop", "Stop", {}, `Stop the batch for ${p}?`)}
-        </div><div class="ctl">
-          ${a("bot.set_mode", "Generate", { mode: "generate" }, `Set Batch mode to Generate for ${p}?`)}
-          ${a("bot.set_mode", "Generate + Apply", { mode: "apply" }, `Set Batch mode to Generate + Apply for ${p}?`)}
-        </div><div class="ctl">
-          ${a("bot.set_submit", "Submit on", { on: true }, `Turn Allow auto submit ON for ${p}?`)}
-          ${a("bot.set_submit", "Submit off", { on: false })}
-        </div><div class="ctl">Agent:
-          <select data-orch="${esc(p)}" data-dev="${esc(d.id)}" ${d.online ? "" : "disabled"}>
-            ${["off", "observe", "drive"].map(m => `<option ${o.mode === m ? "selected" : ""}>${m}</option>`).join("")}
-          </select>${o.busy ? ` <span class="warn">driving…</span>` : ""}
-        </div></td></tr>`;
-    }).join("") + `</table>`;
+function batchChip(b) {
+  const v = String(b || "idle").toLowerCase();
+  const cls = /run|build|apply|generat/.test(v) ? "ok" : /pause|wait|hold/.test(v) ? "warn" : /err|fail/.test(v) ? "err" : "";
+  return `<span class="chip ${cls}"><i></i>${esc(v)}</span>`;
+}
+
+function botCard(d, b, orch) {
+  if (b.loading) return `<div class="bot muted">Bot window ${esc(String(b.target).slice(0, 8))}: loading…</div>`;
+  if (!b.enabled) return `<div class="bot muted">Bot window ${esc(String(b.target).slice(0, 8))}: person not enabled on this device (not read).</div>`;
+  const s = b.state || {}, p = b.person, o = orch[p] || {}, off = d.online ? "" : "disabled";
+  const by = Object.entries(s.by || {}).map(([k, v]) => `${esc(k)} ${esc(v)}`).join(" · ") || "—";
+  const att = s.attention || [];
+  const bst = String(s.batch || "idle").toLowerCase(), idle = bst === "idle", running = /run|build|apply|generat/.test(bst);
+  const A = (act, args) => `data-cmd="${esc(act)}" data-dev="${esc(d.id)}" data-person="${esc(p)}" data-args="${esc(JSON.stringify(args || {}))}"`;
+  return `<div class="bot">
+    <div class="bot-h"><div class="avatar">${esc(initials(p))}</div>
+      <div><div class="name">${esc(pretty(p))}</div><div class="sub">${esc(p)}${b.track ? ` · ${esc(b.track)} track` : ""}</div></div>
+      ${batchChip(s.batch)} ${o.busy ? `<span class="chip info"><i></i>agent driving</span>` : ""}
+      ${b.error ? `<span class="chip err"><i></i>${esc(b.error)}</span>` : ""}</div>
+    <div class="facts">
+      <div class="fact"><div class="l">Status</div><div class="v">${esc(s.status || "—")}</div>${s.now ? `<div class="muted" style="font-size:12px">${esc(s.now)}</div>` : ""}</div>
+      <div class="fact"><div class="l">Queue</div><div class="v">${by}</div></div>
+      <div class="fact"><div class="l">Applied</div><div class="v">${esc(s.applied ?? "—")}</div></div>
+      <div class="fact"><div class="l">Batch mode</div><div class="v">${s.mode === "apply" ? "Generate + Apply" : s.mode === "generate" ? "Generate" : esc(s.mode || "—")}</div></div>
+      <div class="fact"><div class="l">Auto submit</div><div class="v">${s.submit ? "On" : "Off"}</div></div>
+    </div>
+    ${att.length ? `<div class="attn"><h4>Needs attention · ${att.length}</h4><ul>${att.map(a => `<li>${esc(a)}</li>`).join("")}</ul></div>` : ""}
+    <div class="actions">
+      <div class="group"><span class="gl">Batch</span>
+        <button class="btn primary" ${A("bot.start")} data-c-title="Start batch for ${esc(pretty(p))}?" data-c-text="Only start on a queue you have reviewed." data-c-ok="Start batch" ${off || (running ? "disabled" : "")}>Start</button>
+        <button class="btn" ${A("bot.pause")} ${off || (idle ? "disabled" : "")}>Pause</button>
+        <button class="btn danger" ${A("bot.stop")} data-c-title="Stop batch for ${esc(pretty(p))}?" data-c-text="The current row is left as it is." data-c-ok="Stop batch" data-c-danger="1" ${off || (idle ? "disabled" : "")}>Stop</button></div>
+      <div class="group"><span class="gl">Mode</span><div class="seg" role="group" aria-label="Batch mode">
+        <button class="${s.mode === "generate" ? "on" : ""}" ${A("bot.set_mode", { mode: "generate" })} data-c-title="Switch ${esc(pretty(p))} to Generate?" data-c-text="Builds resumes and files only; nothing is submitted." ${off}>Generate</button>
+        <button class="${s.mode === "apply" ? "on" : ""}" ${A("bot.set_mode", { mode: "apply" })} data-c-title="Switch ${esc(pretty(p))} to Generate + Apply?" data-c-text="The bot builds files and then applies." ${off}>Generate + Apply</button></div></div>
+      <div class="group"><span class="gl">Auto submit</span>
+        <button class="switch ${s.submit ? "on" : ""}" role="switch" aria-checked="${!!s.submit}" aria-label="Allow auto submit"
+          ${A("bot.set_submit", { on: !s.submit })} ${s.submit ? "" : `data-c-title="Turn auto submit ON for ${esc(pretty(p))}?" data-c-text="The bot will submit applications on supported sites without asking."`} ${off}><span class="track"></span>${s.submit ? "On" : "Off"}</button></div>
+      <div class="group"><span class="gl">Agent</span><div class="seg" role="group" aria-label="Agent mode">
+        ${["off", "observe", "drive"].map(m => `<button class="${(o.mode || "observe") === m ? "on" : ""}" data-orch="${esc(p)}" data-mode="${m}" data-dev="${esc(d.id)}" ${off}>${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
+      </div></div>
+    </div></div>`;
+}
+
+function deviceKpis() {
+  const online = devices.filter(d => d.online).length;
+  const bots = devices.flatMap(d => (d.state?.bots || []).filter(b => b.enabled));
+  const applied = bots.reduce((n, b) => n + (Number(b.state?.applied) || 0), 0);
+  const att = bots.reduce((n, b) => n + (b.state?.attention?.length || 0), 0);
+  const open = tasks.filter(t => t.status === "open").length;
+  const caps = devices.flatMap(d => d.state?.captures || []).filter(c => c.running).length;
+  const k = (l, v, alert) => `<div class="kpi"><div class="l">${l}</div><div class="v ${alert ? "alert" : ""}">${v}</div></div>`;
+  return `<div class="kpis">${k("Devices online", `${online}<span class="muted" style="font-size:15px"> / ${devices.length}</span>`)}
+    ${k("Open tasks", open, open > 0)}${k("Applied (session)", applied)}${k("Needs attention", att, att > 0)}${k("Captures running", caps)}</div>`;
 }
 
 function viewDevices() {
-  if (!devices.length) return `<p class="muted">No devices. Register one: <code>python -m fsoi.hub add-device vps-1</code></p>`;
-  return devices.map(d => `<section class="device ${d.online ? "on" : ""}">
-    <h2><span class="dot"></span>${esc(d.label || d.id)} <span class="muted">${d.online ? "online" : "offline"} · seen ${ago(d.last_seen)} · agent ${esc(d.agent_version || "-")}
-    · open tasks ${esc(d.state?.tasks_open ?? 0)}${d.state?.screen ? ` · screen ${esc(d.state.screen)}` : ""}</span>
-    <button data-cmd="refresh" data-dev="${esc(d.id)}" ${d.online ? "" : "disabled"}>Refresh</button></h2>
-    ${botRows(d)}</section>`).join("");
+  if (!devices.length) return `<div class="panel"><div class="empty">No devices yet. Register one on the hub machine:<br><span class="mono">python -m fsoi.hub add-device vps-1</span></div></div>`;
+  return deviceKpis() + devices.map(d => {
+    const st = d.state || {}, orch = st.orchestrator || {}, bots = st.bots || [];
+    let body;
+    if (!st || !Object.keys(st).length) body = `<div class="empty">No state reported yet.</div>`;
+    else if (st.chrome && st.chrome.ok === false) body = `<div class="panel-b"><span class="chip err"><i></i>Chrome</span> ${esc(st.chrome.error)}</div>`;
+    else if (!bots.length) body = `<div class="empty">No bot window open on this device.</div>`;
+    else body = bots.map(b => botCard(d, b, orch)).join("");
+    return `<section class="panel"><div class="panel-h">
+        <h2>${esc(d.label || d.id)}</h2><span class="chip ${d.online ? "ok" : "err"}"><i></i>${d.online ? "Online" : "Offline"}</span>
+        <span class="meta">${esc(d.id)} · seen ${ago(d.last_seen)} · agent ${esc(d.agent_version || st.agent_version || "—")}${st.screen ? ` · screen ${esc(st.screen)}` : ""}</span>
+        <div class="spacer"></div><button class="btn sm" data-cmd="refresh" data-dev="${esc(d.id)}" data-quiet="1" ${d.online ? "" : "disabled"}>Refresh</button>
+      </div>${body}</section>`;
+  }).join("");
 }
 
 // ---------- Tasks ----------
-function taskCard(t, withScreen) {
-  const opts = (t.options || []).map(o => `<button data-answer="${esc(o)}" data-tid="${esc(t.id)}" data-dev="${esc(t.device_id)}">${esc(o)}</button>`).join(" ");
-  const screenBtn = withScreen && t.target && ["captcha", "handoff"].includes(t.kind)
-    ? `<button data-screen="${esc(t.target)}" data-dev="${esc(t.device_id)}">Open screen</button>` : "";
+const KIND = { captcha: "err", handoff: "warn", question: "info", mail: "info" };
+function taskItem(t, withScreen) {
   const open = t.status === "open";
-  return `<div class="card"><h3>${esc(t.id)} · ${esc(t.kind)} · ${esc(t.person)}${t.row ? ` · row ${esc(t.row)}` : ""}
-      <span class="muted">${esc(t.device_id)} · ${when(t.created)}</span></h3>
-    <div><b>${esc(t.title)}</b></div>${t.detail ? `<pre>${esc(t.detail)}</pre>` : ""}
-    ${open ? `<div class="ctl">${opts} ${screenBtn}
-      <input data-free="${esc(t.id)}" placeholder="Answer…" size="30"><button data-answer-free="${esc(t.id)}" data-dev="${esc(t.device_id)}">Send</button></div>`
+  const opts = (t.options || []).map(o => `<button class="btn sm" data-answer="${esc(o)}" data-tid="${esc(t.id)}" data-dev="${esc(t.device_id)}">${esc(o)}</button>`).join("");
+  const screenBtn = withScreen && t.target && ["captcha", "handoff"].includes(t.kind)
+    ? `<button class="btn sm primary" data-screen="${esc(t.target)}" data-dev="${esc(t.device_id)}">Open screen</button>` : "";
+  return `<div class="task">
+    <div class="toolbar"><span class="chip ${KIND[t.kind] || ""}"><i></i>${esc(t.kind)}</span><b class="mono">${esc(t.id)}</b>
+      <span class="muted">${esc(pretty(t.person))}${t.row ? ` · row ${esc(t.row)}` : ""} · ${esc(t.device_id)} · ${when(t.created)}</span></div>
+    <div class="t">${esc(t.title)}</div>${t.detail ? `<div class="detail">${esc(t.detail)}</div>` : ""}
+    ${open ? `<div class="answer">${screenBtn}${opts}
+        <input class="input" data-free="${esc(t.id)}" placeholder="Type an answer…" style="flex:1;min-width:180px">
+        <button class="btn primary sm" data-answer-free="${esc(t.id)}" data-dev="${esc(t.device_id)}">Send</button></div>`
       : `<div class="muted">${esc(t.status)}${t.answer ? `: ${esc(t.answer)}` : ""}</div>`}</div>`;
 }
 
 function viewTasks(kinds) {
   const list = tasks.filter(t => !kinds || kinds.includes(t.kind));
   const open = list.filter(t => t.status === "open"), done = list.filter(t => t.status !== "open").slice(0, 30);
-  return (open.length ? open.map(t => taskCard(t, true)).join("") : `<p class="muted">No open tasks.</p>`) +
-    (done.length ? `<h3>Recent</h3>${done.map(t => taskCard(t)).join("")}` : "");
+  return `<section class="panel"><div class="panel-h"><h2>Open</h2><span class="chip ${open.length ? "err" : "ok"}">${open.length}</span></div>
+      ${open.length ? open.map(t => taskItem(t, true)).join("") : `<div class="empty">Nothing waiting for you.</div>`}</section>` +
+    (done.length ? `<section class="panel"><div class="panel-h"><h2>Recent</h2></div>${done.map(t => taskItem(t)).join("")}</section>` : "");
 }
 
 // ---------- CAPTCHA screen ----------
 function viewScreen() {
   const open = tasks.filter(t => t.status === "open" && t.target && ["captcha", "handoff"].includes(t.kind));
-  const pick = open.map(t => `<button data-screen="${esc(t.target)}" data-dev="${esc(t.device_id)}">${esc(t.id)} ${esc(t.person)} row ${esc(t.row ?? "")}</button>`).join(" ");
-  return `<div class="card"><div class="ctl">${pick || `<span class="muted">No CAPTCHA or hand-off task open — the screen opens only for those.</span>`}
-      ${screenDev ? `<button data-screen-stop="1">Stop screen</button>` : ""}</div>
-    <p class="muted">Click on the picture to click in the tab. Type in the box and press Send (or use the key buttons).
-      Answer the task (Solved / Skip row) when done — the stream stops then, or after 15 min.</p>
-    <div class="ctl"><input id="stext" placeholder="Text to type" size="30"><button data-skey="text">Send text</button>
-      ${["Enter", "Tab", "Backspace", "Escape", "ArrowDown", "ArrowUp", "Space"].map(k => `<button data-skey="${k}">${k}</button>`).join("")}
-      <button data-sscroll="300">Scroll ↓</button><button data-sscroll="-300">Scroll ↑</button></div>
-    <canvas id="scanvas" width="800" height="500"></canvas>
-    <div class="muted" id="sinfo">${frame ? "" : "no frame yet"}</div></div>`;
+  const pick = open.map(t => `<button class="btn sm ${t.kind === "captcha" ? "primary" : ""}" data-screen="${esc(t.target)}" data-dev="${esc(t.device_id)}">${esc(t.id)} · ${esc(pretty(t.person))}${t.row ? ` · row ${esc(t.row)}` : ""}</button>`).join("");
+  return `<section class="panel"><div class="panel-h"><h2>Live screen</h2>
+      <span class="meta" id="sinfo">${frame ? "" : "Not streaming"}</span><div class="spacer"></div>
+      ${screenDev ? `<button class="btn sm danger" data-screen-stop="1">Stop stream</button>` : ""}</div>
+    <div class="panel-b" style="display:grid;gap:12px">
+      <div class="toolbar">${pick || `<span class="muted">The screen opens only for an open CAPTCHA or hand-off task.</span>`}</div>
+      <div class="toolbar"><input class="input" id="stext" placeholder="Text to type into the tab" style="flex:1;min-width:200px">
+        <button class="btn sm primary" data-skey="text">Send text</button>
+        ${["Enter", "Tab", "Backspace", "Escape", "ArrowUp", "ArrowDown", "Space"].map(k => `<button class="btn sm" data-skey="${k}">${k.replace("Arrow", "")}</button>`).join("")}
+        <button class="btn sm" data-sscroll="-300">Scroll ↑</button><button class="btn sm" data-sscroll="300">Scroll ↓</button></div>
+      <canvas id="scanvas" width="800" height="500" aria-label="Remote tab; click to click there"></canvas>
+      <div class="muted" style="font-size:12.5px">Click the picture to click in the tab. When done, answer the task (Solved / Skip row); the stream stops then, or after 15 minutes.</div>
+    </div></section>`;
 }
 
 function drawFrame() {
@@ -176,114 +388,153 @@ function drawFrame() {
   img.onload = () => { c.width = img.width; c.height = img.height; c.getContext("2d").drawImage(img, 0, 0); };
   img.src = `data:image/jpeg;base64,${frame.data}`;
   const i = document.getElementById("sinfo");
-  if (i) i.textContent = `${String(frame.target || "").slice(0, 8)} · ${frame.w}×${frame.h} · ${new Date().toLocaleTimeString()}`;
+  if (i) i.textContent = `Streaming · ${String(frame.target || "").slice(0, 8)} · ${frame.w}×${frame.h} · ${new Date().toLocaleTimeString()}`;
 }
 
 function screenInput(kind, args) {
-  if (!screenDev || !frame) return toast("start the screen first", true);
+  if (!screenDev || !frame) return toast("Start the screen from a task first", true);
   cmd(screenDev, "screen.input", { target: String(frame.target).slice(0, 8), kind, ...args }, null, true);
 }
 
 // ---------- Captures ----------
 function viewCaptures() {
+  if (!devices.length) return `<div class="panel"><div class="empty">No devices.</div></div>`;
   return devices.map(d => {
     const caps = captureCache[d.id] || d.state?.captures || [];
-    return `<section class="device ${d.online ? "on" : ""}"><h2><span class="dot"></span>${esc(d.label || d.id)}
-      <button data-caplist="${esc(d.id)}" ${d.online ? "" : "disabled"}>Reload</button></h2>
-      ${caps.length ? `<table><tr><th>Project</th><th>Rows</th><th>CSV updated</th><th>Last exit</th><th></th></tr>` + caps.map(c => `<tr>
-        <td>${esc(c.name)}${c.exists === false ? ` <span class="err">folder missing</span>` : ""}</td><td>${esc(c.rows ?? "")}</td>
-        <td>${when(c.csv_mtime)}</td><td>${esc(c.exit ?? "")}</td>
-        <td><button data-caprun="${esc(c.name)}" data-dev="${esc(d.id)}" ${c.running || !d.online ? "disabled" : ""}>${c.running ? "running…" : "Run"}</button></td></tr>
-        ${c.tail ? `<tr><td colspan="5"><div class="tail">${esc(c.tail)}</div></td></tr>` : ""}`).join("") + `</table>`
-        : `<p class="muted">No capture projects configured ([[capture]] in agent.toml).</p>`}</section>`;
-  }).join("") || `<p class="muted">No devices.</p>`;
+    return `<section class="panel"><div class="panel-h"><h2>${esc(d.label || d.id)}</h2>
+        <span class="chip ${d.online ? "ok" : "err"}"><i></i>${d.online ? "Online" : "Offline"}</span><div class="spacer"></div>
+        <button class="btn sm" data-caplist="${esc(d.id)}" ${d.online ? "" : "disabled"}>Reload</button></div>
+      ${caps.length ? `<div class="tbl-wrap"><table><thead><tr><th>Project</th><th>State</th><th>Rows</th><th>CSV updated</th><th>Last exit</th><th></th></tr></thead><tbody>` +
+        caps.map(c => `<tr><td><b>${esc(c.name)}</b>${c.exists === false ? ` <span class="chip err">folder missing</span>` : ""}</td>
+          <td>${c.running ? `<span class="chip ok"><i></i>running</span>` : `<span class="chip">idle</span>`}</td>
+          <td>${esc(c.rows ?? "—")}</td><td>${when(c.csv_mtime)}</td><td>${esc(c.exit ?? "—")}</td>
+          <td style="text-align:right"><button class="btn sm primary" data-caprun="${esc(c.name)}" data-dev="${esc(d.id)}" ${c.running || !d.online || c.exists === false ? "disabled" : ""}>Run</button></td></tr>
+          ${c.tail ? `<tr><td colspan="6"><pre class="tail">${esc(c.tail)}</pre></td></tr>` : ""}`).join("") + `</tbody></table></div>`
+        : `<div class="empty">No capture projects configured (<span class="mono">[[capture]]</span> in agent.toml).</div>`}</section>`;
+  }).join("");
 }
 
 // ---------- Mail ----------
 function viewMail() {
   const scan = devices.flatMap(d => (d.state?.bots || []).filter(b => b.enabled && b.person).map(b =>
-    `<button data-cmd="mail.scan" data-dev="${esc(d.id)}" data-person="${esc(b.person)}" data-args="{}" ${d.online ? "" : "disabled"}>Scan inbox: ${esc(b.person)}</button>`)).join(" ");
-  return `<div class="card"><div class="ctl">${scan || `<span class="muted">No enabled person online.</span>`}</div>
-    <p class="muted">Scanning reads the Outlook tab only. Positive unread job mail becomes an M card; replies go through the mail-check flow, never from here.</p></div>` +
-    viewTasks(["mail"]);
+    `<button class="btn primary sm" data-cmd="mail.scan" data-dev="${esc(d.id)}" data-person="${esc(b.person)}" data-args="{}" data-label="Mail scan" ${d.online ? "" : "disabled"}>Scan inbox · ${esc(pretty(b.person))}</button>`)).join("");
+  return `<section class="panel"><div class="panel-h"><h2>Inbox scan</h2></div><div class="panel-b" style="display:grid;gap:10px">
+      <div class="toolbar">${scan || `<span class="muted">No enabled person online.</span>`}</div>
+      <div class="muted" style="font-size:12.5px">Reads the Outlook tab only. Positive unread job mail becomes an M card below; replies go through the mail-check flow, never from here.</div>
+    </div></section>` + viewTasks(["mail"]);
 }
 
 // ---------- Events ----------
 function viewEvents() {
-  if (!events.length) return `<p class="muted">No events.</p>`;
-  return `<table><tr><th>Time</th><th>Device</th><th>Kind</th><th>Text</th></tr>` +
-    events.map(e => `<tr class="${e.level === "error" ? "err" : e.level === "warn" ? "warn" : ""}"><td>${when(e.ts)}</td><td>${esc(e.device_id)}</td><td>${esc(e.kind)}</td><td>${esc(e.text)}</td></tr>`).join("") + `</table>`;
+  const q = evFilter.q.toLowerCase();
+  const list = events.filter(e => (!evFilter.level || (e.level || "info") === evFilter.level) &&
+    (!q || `${e.kind} ${e.text} ${e.device_id}`.toLowerCase().includes(q)));
+  const lv = l => l === "error" ? "err" : l === "warn" ? "warn" : "";
+  return `<section class="panel"><div class="panel-h"><h2>Events</h2><span class="meta">${list.length} of ${events.length}</span><div class="spacer"></div>
+      <div class="seg" role="group" aria-label="Level">${[["", "All"], ["info", "Info"], ["warn", "Warn"], ["error", "Error"]].map(([v, l]) =>
+        `<button class="${evFilter.level === v ? "on" : ""}" data-evlevel="${v}">${l}</button>`).join("")}</div>
+      <input class="input" id="evq" placeholder="Filter…" value="${esc(evFilter.q)}" style="width:200px"></div>
+    ${list.length ? `<div class="tbl-wrap" style="max-height:70vh"><table><thead><tr><th style="width:140px">Time</th><th style="width:90px">Device</th><th style="width:110px">Kind</th><th>Message</th></tr></thead><tbody>` +
+      list.map(e => `<tr><td class="muted">${when(e.ts)}</td><td>${esc(e.device_id)}</td>
+        <td><span class="chip ${lv(e.level)}">${esc(e.kind)}</span></td><td>${esc(e.text)}</td></tr>`).join("") + `</tbody></table></div>`
+      : `<div class="empty">No events match.</div>`}</section>`;
 }
 
+// ---------- render ----------
+const VIEWS = { devices: viewDevices, tasks: () => viewTasks(), screen: viewScreen, captures: viewCaptures, mail: viewMail, events: viewEvents };
 function render(force) {
-  const n = tasks.filter(t => t.status === "open").length;
-  document.getElementById("tcount").innerHTML = n ? `<span class="badge">${n}</span>` : "";
+  if (!document.getElementById("view")) return;
+  setNav();
   if (!force) {
-    if (tab === "screen" && document.getElementById("scanvas")) return drawFrame();   // keep the canvas, just repaint
+    if (tab === "screen" && document.getElementById("scanvas")) return drawFrame();
     const a = document.activeElement;
-    if (a && (a.tagName === "INPUT" || a.tagName === "SELECT") && document.getElementById("view").contains(a)) return; // don't wipe typing
+    if (a && a.tagName === "INPUT" && document.getElementById("view").contains(a)) return;   // never wipe typing
+    if (document.getElementById("confirm").open) return;
   }
-  const v = { devices: viewDevices, tasks: () => viewTasks(), screen: viewScreen, captures: viewCaptures, mail: viewMail, events: viewEvents }[tab];
-  document.getElementById("view").innerHTML = v();
+  document.getElementById("title").textContent = TABS.find(t => t[0] === tab)[1];
+  document.getElementById("top-actions").innerHTML = tab === "devices" ? `<span class="muted" style="font-size:12px">Updated ${new Date().toLocaleTimeString()}</span>` : "";
+  document.getElementById("view").innerHTML = VIEWS[tab]();
   if (tab === "screen") drawFrame();
 }
 
 async function load() {
-  try {
-    [devices, tasks, events] = await Promise.all([api("/api/devices"), api("/api/tasks"), api("/api/events?limit=200")]);
-  } catch (e) { toast(e.message, true); }
+  try { [devices, tasks, events] = await Promise.all([api("/api/devices"), api("/api/tasks"), api("/api/events?limit=300")]); }
+  catch (e) { if (key) toast(e.message, true); return false; }
   render(true);
+  return true;
 }
 
-document.getElementById("tabs").addEventListener("click", e => {
-  const b = e.target.closest("button[data-tab]");
-  if (b) selectTab(b.dataset.tab);
+// ---------- events ----------
+document.addEventListener("submit", async e => {
+  if (e.target.id !== "login") return;
+  e.preventDefault();
+  key = document.getElementById("lkey").value.trim();
+  localStorage.setItem(KEY_STORE, key);
+  start();
 });
 
-document.addEventListener("change", async e => {
-  const s = e.target.closest("select[data-orch]");
-  if (!s) return;
-  if (s.value === "drive" && !confirm(`Let the agent drive paused rows for ${s.dataset.orch}? It fills and advances forms, submits only if Allow auto submit is on, and asks you on anything unclear.`)) return load();
-  s.blur();
-  await cmd(s.dataset.dev, "orchestrator.set", { person: s.dataset.orch, mode: s.value });
-  cmd(s.dataset.dev, "refresh", {}, null, true);
+document.addEventListener("input", e => {
+  if (e.target.id === "evq") { evFilter.q = e.target.value; const pos = e.target.selectionStart; render(true);
+    const el = document.getElementById("evq"); el.focus(); el.setSelectionRange(pos, pos); }
+});
+
+document.addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  if (e.target.matches("input[data-free]")) document.querySelector(`button[data-answer-free="${CSS.escape(e.target.dataset.free)}"]`)?.click();
+  if (e.target.id === "stext") document.querySelector('button[data-skey="text"]')?.click();
 });
 
 document.addEventListener("click", async e => {
   const b = e.target.closest("button");
-  if (!b || b.closest("#tabs")) return;
+  if (!b || b.disabled) return;
   const ds = b.dataset;
+  if (ds.tab) return selectTab(ds.tab);
+  if (ds.signout) return signOut(false);
+  if (ds.evlevel !== undefined) { evFilter.level = ds.evlevel; return render(true); }
+  if (ds.orch) {
+    if (ds.mode === "drive" && !(await ask(`Let the agent drive ${pretty(ds.orch)}?`,
+        "It fills and advances paused forms, submits only if Allow auto submit is on, and asks you on anything unclear.", { ok: "Enable drive" }))) return;
+    await cmd(ds.dev, "orchestrator.set", { person: ds.orch, mode: ds.mode }, null, false);
+    return cmd(ds.dev, "refresh", {}, null, true);
+  }
   if (ds.cmd) {
+    const conf = ds.cTitle ? { title: ds.cTitle, text: ds.cText, ok: ds.cOk || "Confirm", danger: !!ds.cDanger, label: ds.cOk || b.textContent.trim() }
+                           : { label: ds.label || b.textContent.trim(), skip: true };
+    if (!conf.skip && !(await ask(conf.title, conf.text, conf))) return;
     b.disabled = true;
     const args = { ...JSON.parse(ds.args || "{}"), ...(ds.person ? { person: ds.person } : {}) };
-    const res = await cmd(ds.dev, ds.cmd, args, ds.confirm);
-    if (res && ds.cmd === "mail.scan") { toast(`mail: ${JSON.stringify(res).slice(0, 200)}`); tasks = await api("/api/tasks"); }
+    const res = await cmd(ds.dev, ds.cmd, args, null, !!ds.quiet);
     b.disabled = false;
+    if (res && ds.cmd === "mail.scan") { toast(`Mail scan: ${JSON.stringify(res).slice(0, 200)}`); tasks = await api("/api/tasks"); render(true); }
     if (res && ds.cmd !== "refresh") cmd(ds.dev, "refresh", {}, null, true);
-  } else if (ds.answer !== undefined || ds.answerFree) {
+    return;
+  }
+  if (ds.answer !== undefined || ds.answerFree) {
     const tid = ds.tid || ds.answerFree;
     const ans = ds.answer ?? document.querySelector(`input[data-free="${CSS.escape(tid)}"]`)?.value;
     if (!ans) return;
     try { await api(`/api/devices/${encodeURIComponent(ds.dev)}/tasks/${encodeURIComponent(tid)}/answer`, { answer: ans }); toast(`${tid}: answered`); }
     catch (err) { toast(`${tid}: ${err.message}`, true); }
     if (screenDev && frame && ds.dev === screenDev) { screenDev = null; frame = null; }
-    load();
-  } else if (ds.screen) {
+    return load();
+  }
+  if (ds.screen) {
     const res = await cmd(ds.dev, "screen.start", { target: ds.screen.slice(0, 8) }, null, true);
     if (res) { screenDev = ds.dev; selectTab("screen"); }
-  } else if (ds.screenStop) {
-    if (screenDev) await cmd(screenDev, "screen.stop", {}, null, true);
-    screenDev = null; frame = null; rerender();
-  } else if (ds.skey) {
+    return;
+  }
+  if (ds.screenStop) { if (screenDev) await cmd(screenDev, "screen.stop", {}, null, true); screenDev = null; frame = null; return render(true); }
+  if (ds.skey) {
     if (ds.skey === "text") { const t = document.getElementById("stext"); if (t.value) { screenInput("text", { text: t.value }); t.value = ""; } }
     else screenInput("key", { key: ds.skey === "Space" ? " " : ds.skey });
-  } else if (ds.sscroll) {
-    screenInput("scroll", { dy: Number(ds.sscroll), x: (frame?.w || 200) / 2, y: (frame?.h || 200) / 2 });
-  } else if (ds.caplist) {
-    const r = await cmd(ds.caplist, "capture.list", {}, null, true);
-    if (r) { captureCache[ds.caplist] = r.captures || []; rerender(); }
-  } else if (ds.caprun) {
-    if (await cmd(ds.dev, "capture.run", { name: ds.caprun }, `Run capture ${ds.caprun} now?`)) { delete captureCache[ds.dev]; cmd(ds.dev, "refresh", {}, null, true); }
+    return;
+  }
+  if (ds.sscroll) return screenInput("scroll", { dy: Number(ds.sscroll), x: (frame?.w || 200) / 2, y: (frame?.h || 200) / 2 });
+  if (ds.caplist) { const r = await cmd(ds.caplist, "capture.list", {}, null, true); if (r) { captureCache[ds.caplist] = r.captures || []; render(true); } return; }
+  if (ds.caprun) {
+    if (await cmd(ds.dev, "capture.run", { name: ds.caprun }, { title: `Run capture “${ds.caprun}” now?`, text: "It runs on the device and refreshes the jobs CSV.", ok: "Run", label: `Capture ${ds.caprun}` })) {
+      delete captureCache[ds.dev]; cmd(ds.dev, "refresh", {}, null, true);
+    }
   }
 });
 
@@ -295,33 +546,43 @@ document.addEventListener("pointerdown", e => {
   screenInput("click", { x: Math.round(x), y: Math.round(y) });
 });
 
+// ---------- live updates ----------
+let ws = null;
 function connect() {
+  if (!key) return;
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  const ws = new WebSocket(withKey(`${proto}://${location.host}/ws/ui`));
+  ws = new WebSocket(withKey(`${proto}://${location.host}/ws/ui`));
+  ws.onopen = () => { wsLive = true; setNav(); };
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
-    if (m.type === "frame") {
-      if (!screenDev || m.id === screenDev) { screenDev = m.id; frame = m; if (tab === "screen") drawFrame(); }
-      return;
-    }
+    if (m.type === "frame") { if (!screenDev || m.id === screenDev) { screenDev = m.id; frame = m; if (tab === "screen") drawFrame(); } return; }
     if (m.type === "task") {
       const t = { ...m.task, device_id: m.id };
       const i = tasks.findIndex(x => x.id === t.id && x.device_id === t.device_id);
       if (i >= 0) tasks[i] = t; else tasks.unshift(t);
-      if (t.status === "open" && t.kind === "captcha") toast(`${t.id}: CAPTCHA for ${t.person} row ${t.row ?? ""} — open the CAPTCHA screen`, true);
+      if (t.status === "open" && t.kind === "captcha") toast(`${t.id}: CAPTCHA for ${pretty(t.person)}${t.row ? ` row ${t.row}` : ""} · open the CAPTCHA screen`, true);
       return render();
     }
-    if (m.type === "event") { events.unshift({ ts: Date.now() / 1000, device_id: m.id, kind: m.kind, text: m.text, level: m.level }); events = events.slice(0, 300); if (tab === "events") render(); return; }
+    if (m.type === "event") {
+      events.unshift({ ts: Date.now() / 1000, device_id: m.id, kind: m.kind, text: m.text, level: m.level }); events = events.slice(0, 300);
+      if (tab === "events") render(); return;
+    }
     const d = devices.find(x => x.id === m.id);
     if (!d) return load();
     if (m.type === "state") { d.state = m.state; d.last_seen = Date.now() / 1000; }
     if (m.type === "device") d.online = m.online;
     render();
   };
-  ws.onclose = () => setTimeout(connect, 3000);
+  ws.onclose = ev => { wsLive = false; setNav(); if (ev.code === 4401) return signOut(true); if (key) setTimeout(connect, 3000); };
 }
-load().then(connect);
-setInterval(() => { if (tab !== "screen") render(); }, 5000);
+
+async function start() {
+  if (!key) return viewLogin(false);
+  shell();
+  if (await load()) connect();
+}
+start();
+setInterval(() => { if (key && tab !== "screen") render(); }, 5000);
 </script>
 </body>
 </html>

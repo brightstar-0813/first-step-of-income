@@ -81,3 +81,14 @@ def test_proxied_loopback_needs_key(tmp_path):
     strict = Hub(HubDB(tmp_path / "s.sqlite"), "k", require_key=True)
     assert not strict.is_admin("127.0.0.1", None, {}) and strict.is_admin("127.0.0.1", "k", {})
     assert not Hub(HubDB(tmp_path / "e.sqlite"), "", require_key=True).is_admin("127.0.0.1", "", {})
+
+
+def test_index_public_but_api_needs_key(tmp_path):
+    from fastapi.testclient import TestClient
+    from fsoi.hub.app import create_app
+    from fsoi.hub.db import HubDB
+    c = TestClient(create_app(HubDB(tmp_path / "h.db"), admin_key="k", require_key=True))
+    r = c.get("/")
+    assert r.status_code == 200 and "Sign in" in r.text and r.headers["x-frame-options"] == "DENY"
+    assert c.get("/api/devices").status_code == 401
+    assert c.get("/api/devices", headers={"x-fsoi-key": "k"}).status_code == 200
