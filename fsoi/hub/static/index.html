@@ -319,7 +319,7 @@ function botCard(d, b, orch) {
         ${["off", "observe", "drive"].map(m => `<button class="${(o.mode || "observe") === m ? "on" : ""}" data-orch="${esc(p)}" data-mode="${m}" data-dev="${esc(d.id)}" ${off}>${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
       </div></div>
     </div>${b.source && sheetEdit && sheetEdit.dev === d.id && sheetEdit.person === p ? sheetForm(b.source) : ""}
-    ${b.settings && setEdit && setEdit.dev === d.id && setEdit.person === p ? settingsForm(b.settings, !idle) : ""}</div>`;
+    ${b.settings && setEdit && setEdit.dev === d.id && setEdit.person === p ? settingsForm(b.settings, !idle, b.source, d.id, p) : ""}</div>`;
 }
 
 // Job source of a bot: b.source = { source, jobsTab, jobsSheetSet, bidSheetSet, webAppSet, csvSet, csvFile } (addresses only as set / not set)
@@ -332,7 +332,7 @@ function settingsGroup(d, b, off) {
     <button class="btn" data-setedit="${esc(b.person)}" data-dev="${esc(d.id)}" ${off}>Change settings</button>
     <span class="muted" style="font-size:12px">Engine: <b>${esc((ENGINES[s.engine] || s.engine || "—").split(" (")[0])}</b> · Template: <b>${esc((t?.label || s.template || "—").replace(/^\d+ · /, ""))}</b>${s.rewrites === null ? "" : ` · Extra rewrites: <b>${s.rewrites === "0" ? "off" : `up to ${esc(s.rewrites)}`}</b>`}</span></div>`;
 }
-function settingsForm(s, live) {
+function settingsForm(s, live, src, dev, person) {
   const box = (label, input, help) => `<label style="display:grid;gap:4px"><span style="font-size:12px;font-weight:600">${label}</span>${input}<span class="muted" style="font-size:12px">${help}</span></label>`;
   const sel = (k, opts, label, help, lock) => s[k] === null ? "" : box(label, `<select class="input" data-set="${k}" data-was="${esc(s[k])}" ${lock ? "disabled" : ""}>${opts.map(([v, t]) =>
     `<option value="${esc(v)}" ${v === s[k] ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`, lock ? "Stop the batch to change this." : help);
@@ -350,6 +350,9 @@ function settingsForm(s, live) {
       ${num("jobGap", 15, 180, "Seconds between jobs", "15 to 180. Used from the next Start. Too short can trigger rate limits.")}
       ${num("hardPause", 2, 10, "Pause after rate limits", "2 to 10 hits in one batch. Used from the next Start.")}</div>
     <div style="${grid}">${chk("skipSameCompany", "Skip companies already applied to")}${chk("skipHybrid", "Skip hybrid / on-site jobs")}${chk("autofill", "Autofill application forms")}${chk("deleteChats", "Delete the AI chat after each job")}</div>
+    ${src ? `<div class="toolbar"><span class="l">Bid-tracking sheet</span><span style="font-size:12px">${src.bidSheetSet ? `tab <b>${esc(src.bidTab || "—")}</b>` : "not set"}</span>
+      <button class="btn sm" data-sheetedit="${esc(person)}" data-dev="${esc(dev)}" ${live ? "disabled" : ""}>Change bid sheet</button>
+      <span class="muted" style="font-size:12px">${live ? "Stop the batch to change this." : "Where Ready / Applied rows are written."}</span></div>` : ""}
     <div class="toolbar"><button class="btn primary" data-setsave="1">Save settings</button><button class="btn" data-setclose="1">Close</button>
       <span class="muted" style="font-size:12px">Only what you change is sent. Settings are saved in the bot on the device.</span></div></div>`;
 }
@@ -387,8 +390,8 @@ function sourceGroup(d, b, src, A, off) {
       `<option value="${esc(c.v)}" ${c.v === pick.v ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>`}
     <button class="btn" ${A("bot.load_jobs", sheet ? { source: "sheet" } : pick?.v === "@pin" ? { source: "csv" } : { source: "capture", capture: pick?.v })} ${off_ ? `data-c-danger="1"` : ""} data-c-title="Load jobs for ${esc(pretty(p))}?" data-c-ok="Load jobs"
       data-c-text="${esc(text)} The batch is not started." ${off || (ready ? "" : "disabled")}>Load jobs</button>
-    <button class="btn" data-sheetedit="${esc(p)}" data-dev="${esc(d.id)}" ${off}>Sheet settings</button>
-    <span class="muted" style="font-size:12px">Bid sheet: ${src.bidSheetSet ? `tab <b>${esc(src.bidTab || "—")}</b>` : "not set"}</span>
+    ${sheet ? `<button class="btn" data-sheetedit="${esc(p)}" data-dev="${esc(d.id)}" ${off}>Sheet settings</button>
+    <span class="muted" style="font-size:12px">Bid sheet: ${src.bidSheetSet ? `tab <b>${esc(src.bidTab || "—")}</b>` : "not set"}</span>` : ""}
     ${off_ ? `<span class="chip warn"><i></i>${esc(TRACK_LABEL[pick.track])} jobs · ${esc(TRACK_LABEL[b.track] || b.track)} person</span>` : `<span class="muted" style="font-size:12px">${esc(from)}</span>`}</div>`;
 }
 function sheetForm(src) {
@@ -401,10 +404,10 @@ function sheetForm(src) {
         <input class="input" id="bs-bidTab" maxlength="100" value="${esc(src.bidTab)}" placeholder="Jordan-SF">
         <span class="muted" style="font-size:12px">Only for this person. Also the folder under Downloads. A missing tab is created.</span></label>
       ${field("bs-webappUrl", "Apps Script web-app URL", src.webAppSet, "Used for both sheets. Ends in /exec.")}</div>
-    <div class="l">Jobs sheet · where the queue is loaded from</div><div style="${grid}">
+    ${src.source !== "sheet" ? "" : `<div class="l">Jobs sheet · where the queue is loaded from</div><div style="${grid}">
       ${field("bs-jobsUrl", "Jobs sheet URL", src.jobsSheetSet, "Open the tab in Google Sheets and copy its link (with gid=).")}
       <label style="display:grid;gap:4px"><span style="font-size:12px;font-weight:600">Tab name</span>
-        <input class="input" id="bs-jobsTab" maxlength="100" value="${esc(src.jobsTab)}" placeholder="US-SF-Jobs"></label></div>
+        <input class="input" id="bs-jobsTab" maxlength="100" value="${esc(src.jobsTab)}" placeholder="US-SF-Jobs"></label></div>`}
     <div class="toolbar"><button class="btn primary" data-sheetsave="1">Save sheets</button><button class="btn" data-sheetclose="1">Close</button>
       <span class="muted" style="font-size:12px">Saved in the bot on the device; the hub only sees whether they are set.</span></div></div>`;
 }
@@ -812,8 +815,8 @@ document.addEventListener("click", async e => {
   if (ds.sheetclose) { sheetEdit = null; return render(true); }
   if (ds.sheetsave) {
     const args = { person: sheetEdit.person };
-    for (const k of ["jobsUrl", "bidUrl", "webappUrl"]) { const v = document.getElementById(`bs-${k}`).value.trim(); if (v) args[k] = v; }
-    for (const k of ["jobsTab", "bidTab"]) { const el = document.getElementById(`bs-${k}`), v = el.value.trim(); if (v && v !== el.defaultValue) args[k] = v; }
+    for (const k of ["jobsUrl", "bidUrl", "webappUrl"]) { const v = document.getElementById(`bs-${k}`)?.value.trim(); if (v) args[k] = v; }
+    for (const k of ["jobsTab", "bidTab"]) { const el = document.getElementById(`bs-${k}`), v = el?.value.trim(); if (v && v !== el.defaultValue) args[k] = v; }
     if (/[:\\/?*[\]]/.test(args.bidTab || "")) return toast("A tab name can't contain : \\ / ? * [ ]", true);
     if (Object.keys(args).length === 1) return toast("Nothing to save", true);
     if (args.bidUrl && !(await ask("Change the bid sheet?", "Every person in this bot writes Ready / Applied rows to it from now on.", { ok: "Change" }))) return;
