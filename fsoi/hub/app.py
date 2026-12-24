@@ -151,7 +151,7 @@ def create_app(db: HubDB, admin_key: str = "", require_key: bool = False) -> Fas
             require_user_intent(request)
             hub.db.add_event(device_id, "command", f"user: {action} {json_brief(body.get('args'))}")
         timeout = (900 if action == "components.update" else 150 if action == "bot.load_jobs" else 300 if action == "components.check"
-                   else 180 if action in ("mail.scan", "bot.mark_applied") else 60)
+                   else 180 if action in ("mail.scan", "bot.mark_applied", "bot.settings.set") else 60)
         return await hub.command(device_id, action, body.get("args"), timeout=timeout)
 
     @app.websocket("/ws/agent")

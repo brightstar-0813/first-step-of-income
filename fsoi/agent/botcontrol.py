@@ -30,6 +30,24 @@ BID_FIELDS = {
     "webappUrl": ("#sheetsWebAppUrl", "sheets_web_app_url", _WEBAPP_URL),
     "bidTab": ("#sheetTabName", "bid_tab", re.compile(r"[^:\\/?*\[\]\r\n]{1,100}")),   # this person's tab
 }
+# bot.settings.set: name -> (bot tab, kind, selector with {v}, accepted values: a tuple, a (min, max) range or bool)
+BOT_SETTINGS = {
+    "engine": ("settings", "press", '[data-provider="{v}"]', ("chatgpt", "claude", "claude-api", "openai", "codex")),
+    "template": ("settings", "template", '#templatePickerMenu [data-template-id="{v}"]', None),
+    "rewrites": ("settings", "press", '[data-ats-rewrites="{v}"]', ("0", "1", "2")),
+    "humanize": ("settings", "press", '[data-humanize="{v}"]', ("off", "auto", "on")),
+    "deleteChats": ("settings", "toggle", "#deleteAiChatToggle", bool),
+    "jobGap": ("settings", "number", "#chatgptJobGapSec", range(15, 181)),
+    "hardPause": ("settings", "number", "#chatgptHardPauseHits", range(2, 11)),
+    "filter": ("jobs", "press", '.channel-btn[data-filter="{v}"]',
+               ("builtin", "himalayas", "greenhouse", "dice", "linkedin", "jobright", "workday", "etc", "all")),
+    "skipSameCompany": ("jobs", "toggle", "#skipSameCompanyToggle", bool),
+    "skipHybrid": ("jobs", "toggle", "#skipHybridOnsiteToggle", bool),
+    "autofill": ("jobs", "toggle", "#autofillEnabledToggle", bool),
+}
+# The bot re-reads the engine in the middle of a job, and the source filter rebuilds the queue.
+_IDLE_ONLY = ("engine", "filter")
+_TEMPLATE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
 _BUSY = re.compile(r"^(Loading jobs from sheet|Refreshing CSV|Parsing CSV|Checking Google Sheet|"
                    r"Google Sheet not configured|Sheet duplicate check failed)")
 _LOADED = re.compile(r"^(Loaded \d|Sheet \(.*rows|Refreshed|Pinned CSV unchanged|CSV unchanged|No CSV changes|Refresh done)")
@@ -117,11 +135,11 @@ class BotControl:
         return {"submit": ex["submit"], "ok": ex["submit"] == bool(on)}
 
     # --- job source ----------------------------------------------------------
-    async def _require_idle(self, person: str) -> None:
+    async def _require_idle(self, person: str, what: str = "the job source") -> None:
         """Loading replaces / merges the queue and a sheet load resets the batch: never under a live one."""
         batch = (await self.extra(person))["batch"] or "idle"
         if batch != "idle":
-            raise RuntimeError(f"the batch is {batch}: stop it before changing the job source")
+            raise RuntimeError(f"the batch is {batch}: stop it before changing {what}")
 
     @staticmethod
     async def _press(p: Page, css: str, what: str) -> None:
@@ -247,6 +265,88 @@ class BotControl:
                     await self._pick(p, before)
             got = await p.run("bot-source", None)
         return {k: got[k] for k in ("source", "jobsTab", "bidTab", "jobsSheetSet", "bidSheetSet", "webAppSet")}
+
+    @staticmethod
+    def _clean_settings(values: dict) -> dict:
+        clean = {}
+        for k, (_, kind, _, ok) in BOT_SETTINGS.items():
+            if values.get(k) is None:
+                continue
+            v = values[k]
+            if kind == "toggle":
+                good = isinstance(v, bool)
+            elif kind == "number":
+                good = isinstance(v, int) and not isinstance(v, bool) and v in ok
+            else:
+                v = str(v)
+                good = bool(_TEMPLATE_ID.fullmatch(v)) if kind == "template" else v in ok
+            if not good:
+                raise ValueError(f"{k}: not an accepted value")
+            clean[k] = v
+        if not clean:
+            raise ValueError("nothing to save")
+        return clean
+
+    async def set_settings(self, person: str, values: dict) -> dict:
+        """The bot's own settings (engine, resume template, rewrites, pacing, skips), changed through its own
+        controls one by one and re-read after each. Never touches Batch mode, auto submit or the batch itself."""
+        self.policy.require(person)
+        clean = self._clean_settings(values)
+        held = [k for k in _IDLE_ONLY if k in clean]
+        if held:
+            await self._require_idle(person, "the " + " and ".join({"engine": "AI engine", "filter": "source filter"}[k] for k in held))
+        self._lock(person)
+        done: list[str] = []
+        async with Page(self.cdp, await self.bot_target(person), check_url=False) as p:
+            now = await p.run("bot-settings")
+            missing = [k for k in clean if now.get(k) is None]
+            if missing:
+                raise RuntimeError("this bot version has no setting for: " + ", ".join(missing))
+            if "template" in clean and clean["template"] not in {t["id"] for t in now["templates"]}:
+                raise ValueError("template: the bot has no such template")
+            panel = False
+            try:
+                for k, v in clean.items():
+                    if now[k] == v and (k != "template" or now["templateOwn"]):
+                        continue
+                    tab, kind, css, _ = BOT_SETTINGS[k]
+                    if panel and kind != "number":              # close it while its tab still shows
+                        await p.click(css="#togglePacingSlackPanel")
+                        panel = False
+                    if tab == "jobs":
+                        await self._show_jobs(p)
+                    elif not (await p.locate(css="#templatePickerTrigger")).get("found"):
+                        await self._press(p, "#mainTabSettings", "the Settings tab")
+                    if kind == "number":
+                        if not (await p.locate(css=css)).get("found"):
+                            await self._press(p, "#togglePacingSlackPanel", "the pacing panel")
+                            panel = True
+                        await self._press(p, css, f"the {k} field")
+                        await p.select_all()
+                        await p.type_text(str(v))
+                        await p.key("Tab")
+                    elif kind == "toggle":
+                        await self._press(p, f"label:has({css})", f"the {k} switch")
+                    else:
+                        if kind == "template":
+                            await self._press(p, "#templatePickerTrigger", "the resume template menu")
+                        await self._press(p, css.format(v=v), f"the {k} choice")
+                    for _ in range(6):
+                        now = await p.run("bot-settings")
+                        if now[k] == v and (k != "template" or now["templateOwn"]):
+                            break
+                        await asyncio.sleep(0.5)
+                    else:
+                        raise RuntimeError(f"the bot did not save {k}")
+                    done.append(k)
+                if panel:
+                    await p.click(css="#togglePacingSlackPanel")
+            except RuntimeError as e:
+                raise RuntimeError(f"{e}" + (f" (saved before that: {', '.join(done)})" if done else "")) from e
+            finally:
+                if (await p.locate(css="#mainTabBid")).get("found"):
+                    await p.click(css="#mainTabBid")
+        return {"changed": done, "settings": {k: now[k] for k in BOT_SETTINGS}}
 
     async def mark_applied(self, person: str, row: int, *, confirmed: bool) -> dict:
         """Rule 3: only after a real confirmation page (``confirmed``). One click, then verify."""

@@ -88,6 +88,7 @@ class BotReader:
             try:
                 entry["state"] = await self._on_target(t["targetId"], self.scripts.get("bot-state"))
                 entry["source"] = await self._on_target(t["targetId"], self.scripts.get("bot-source"))
+                entry["settings"] = await self._on_target(t["targetId"], self.scripts.get("bot-settings"))
             except (CDPError, OSError) as e:
                 entry["error"] = str(e)[:200]
             bots.append(entry)

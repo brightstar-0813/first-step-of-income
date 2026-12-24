@@ -314,14 +314,55 @@ function botCard(d, b, orch) {
         <button class="switch ${s.submit ? "on" : ""}" role="switch" aria-checked="${!!s.submit}" aria-label="Allow auto submit"
           ${A("bot.set_submit", { on: !s.submit })} ${s.submit ? "" : `data-c-title="Turn auto submit ON for ${esc(pretty(p))}?" data-c-text="The bot will submit applications on supported sites without asking."`} ${off}><span class="track"></span>${s.submit ? "On" : "Off"}</button></div>
       ${b.source ? sourceGroup(d, b, b.source, A, off || (idle ? "" : "disabled")) : ""}
+      ${b.settings ? settingsGroup(d, b, off) : ""}
       <div class="group"><span class="gl">Agent</span><div class="seg" role="group" aria-label="Agent mode">
         ${["off", "observe", "drive"].map(m => `<button class="${(o.mode || "observe") === m ? "on" : ""}" data-orch="${esc(p)}" data-mode="${m}" data-dev="${esc(d.id)}" ${off}>${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
       </div></div>
-    </div>${b.source && sheetEdit && sheetEdit.dev === d.id && sheetEdit.person === p ? sheetForm(b.source) : ""}</div>`;
+    </div>${b.source && sheetEdit && sheetEdit.dev === d.id && sheetEdit.person === p ? sheetForm(b.source) : ""}
+    ${b.settings && setEdit && setEdit.dev === d.id && setEdit.person === p ? settingsForm(b.settings, !idle) : ""}</div>`;
 }
 
 // Job source of a bot: b.source = { source, jobsTab, jobsSheetSet, bidSheetSet, webAppSet, csvSet, csvFile } (addresses only as set / not set)
-let sheetEdit = null;
+let sheetEdit = null, setEdit = null;
+const ENGINES = { codex: "Codex (your ChatGPT login)", chatgpt: "ChatGPT (browser tab)", claude: "Claude (browser tab)", "claude-api": "Claude API (key in the bot's .env)", openai: "OpenAI API (key in the bot's .env)" };
+const FILTERS = { all: "All sources", builtin: "Built In", himalayas: "Himalayas", greenhouse: "Greenhouse", dice: "Dice", linkedin: "LinkedIn", jobright: "Jobright", workday: "Workday", etc: "Other boards" };
+function settingsGroup(d, b, off) {
+  const s = b.settings, t = s.templates.find(x => x.id === s.template);
+  return `<div class="group"><span class="gl">Bot settings</span>
+    <button class="btn" data-setedit="${esc(b.person)}" data-dev="${esc(d.id)}" ${off}>Change settings</button>
+    <span class="muted" style="font-size:12px">Engine: <b>${esc((ENGINES[s.engine] || s.engine || "—").split(" (")[0])}</b> · Template: <b>${esc((t?.label || s.template || "—").replace(/^\d+ · /, ""))}</b>${s.rewrites === null ? "" : ` · Extra rewrites: <b>${s.rewrites === "0" ? "off" : `up to ${esc(s.rewrites)}`}</b>`}</span></div>`;
+}
+function settingsForm(s, live) {
+  const box = (label, input, help) => `<label style="display:grid;gap:4px"><span style="font-size:12px;font-weight:600">${label}</span>${input}<span class="muted" style="font-size:12px">${help}</span></label>`;
+  const sel = (k, opts, label, help, lock) => s[k] === null ? "" : box(label, `<select class="input" data-set="${k}" data-was="${esc(s[k])}" ${lock ? "disabled" : ""}>${opts.map(([v, t]) =>
+    `<option value="${esc(v)}" ${v === s[k] ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`, lock ? "Stop the batch to change this." : help);
+  const num = (k, min, max, label, help) => s[k] === null ? "" : box(label, `<input class="input" type="number" min="${min}" max="${max}" step="1" data-set="${k}" data-was="${esc(s[k])}" value="${esc(s[k])}">`, help);
+  const chk = (k, label) => s[k] === null ? "" : `<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-set="${k}" data-was="${s[k]}" ${s[k] ? "checked" : ""}><span>${label}</span></label>`;
+  const grid = `display:grid;gap:12px;align-items:start;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))`;
+  return `<div class="fact" id="setform" style="display:grid;gap:12px;padding:12px 14px;margin-top:12px">
+    <div class="l">Resume</div><div style="${grid}">
+      ${sel("engine", Object.entries(ENGINES), "AI engine", "Writes the resume and cover letter. Shared by every person in this bot.", live)}
+      ${sel("template", s.templates.map(t => [t.id, t.label.replace(/^\d+ · /, "")]), "Resume template", "Only for this person. Used from the next job.")}
+      ${sel("rewrites", [["0", "Off (fastest)"], ["1", "Up to 1"], ["2", "Up to 2 (slowest)"]], "Extra resume rewrites", "Each one is another full AI reply, made when the ATS score is under 90 or recent roles are thin.")}
+      ${sel("humanize", [["off", "Off"], ["auto", "Auto (some boards)"], ["on", "Always"]], "Strong humanize", "Extra wording rules in the resume prompt.")}</div>
+    <div class="l">Queue and pacing</div><div style="${grid}">
+      ${sel("filter", s.filters.map(f => [f, FILTERS[f] || f]), "Source filter", "Which boards from the loaded jobs are in the queue.", live)}
+      ${num("jobGap", 15, 180, "Seconds between jobs", "15 to 180. Used from the next Start. Too short can trigger rate limits.")}
+      ${num("hardPause", 2, 10, "Pause after rate limits", "2 to 10 hits in one batch. Used from the next Start.")}</div>
+    <div style="${grid}">${chk("skipSameCompany", "Skip companies already applied to")}${chk("skipHybrid", "Skip hybrid / on-site jobs")}${chk("autofill", "Autofill application forms")}${chk("deleteChats", "Delete the AI chat after each job")}</div>
+    <div class="toolbar"><button class="btn primary" data-setsave="1">Save settings</button><button class="btn" data-setclose="1">Close</button>
+      <span class="muted" style="font-size:12px">Only what you change is sent. Settings are saved in the bot on the device.</span></div></div>`;
+}
+function settingsPatch() {
+  const out = {};
+  for (const el of document.querySelectorAll("#setform [data-set]")) {
+    const v = el.type === "checkbox" ? el.checked : el.value.trim();
+    if (el.disabled || String(v) === el.dataset.was) continue;
+    if (el.type === "number" && !(el.checkValidity() && v)) throw new Error(`Use a whole number from ${el.min} to ${el.max}`);
+    out[el.dataset.set] = el.type === "number" ? Number(v) : v;
+  }
+  return out;
+}
 const capPick = {};                                  // "device|person" -> capture name, or "@pin" = the CSV pinned in the bot
 function csvChoices(d, src) {
   const caps = (d.state?.captures || []).filter(c => c.rows > 0 && !c.running)
@@ -647,7 +688,7 @@ function render(force) {
     if (tab === "screen" && document.getElementById("scanvas")) return drawFrame();
     const a = document.activeElement;
     if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && document.getElementById("view").contains(a)) return;   // never wipe typing
-    if (tab === "devices" && sheetEdit) return;                                                                 // same for the sheets form
+    if (tab === "devices" && (sheetEdit || setEdit)) return;                                                                 // same for the sheets form
     if (tab === "captures" && capEdit) return;                                                                  // keep unsaved settings
     if (document.getElementById("confirm").open) return;
   }
@@ -747,8 +788,26 @@ document.addEventListener("click", async e => {
     return;
   }
   if (ds.sheetedit) {
+    setEdit = null;
     sheetEdit = sheetEdit && sheetEdit.dev === ds.dev && sheetEdit.person === ds.sheetedit ? null : { dev: ds.dev, person: ds.sheetedit };
     return render(true);
+  }
+  if (ds.setedit) {
+    sheetEdit = null;
+    setEdit = setEdit && setEdit.dev === ds.dev && setEdit.person === ds.setedit ? null : { dev: ds.dev, person: ds.setedit };
+    return render(true);
+  }
+  if (ds.setclose) { setEdit = null; return render(true); }
+  if (ds.setsave) {
+    let patch;
+    try { patch = settingsPatch(); } catch (err) { return toast(err.message, true); }
+    if (!Object.keys(patch).length) return toast("Nothing to save", true);
+    const { dev, person } = setEdit;
+    b.disabled = true;
+    const r = await cmd(dev, "bot.settings.set", { person, ...patch }, { label: "Save settings", skip: true });
+    b.disabled = false;
+    if (r) { setEdit = null; render(true); cmd(dev, "refresh", {}, null, true); }
+    return;
   }
   if (ds.sheetclose) { sheetEdit = null; return render(true); }
   if (ds.sheetsave) {

@@ -1251,6 +1251,18 @@
               Always
             </button>
           </div>
+          <p class="ai-engine-label">Extra resume rewrites</p>
+          <div class="ai-provider-toggle humanize-toggle" role="radiogroup" aria-label="Extra resume rewrites">
+            <button type="button" class="ai-provider-btn" id="atsRewrite0" data-ats-rewrites="0" aria-pressed="false" title="Fastest: keep the first resume">
+              Off
+            </button>
+            <button type="button" class="ai-provider-btn" id="atsRewrite1" data-ats-rewrites="1" aria-pressed="false" title="One rewrite when the ATS score is under 90">
+              Up to 1
+            </button>
+            <button type="button" class="ai-provider-btn is-active" id="atsRewrite2" data-ats-rewrites="2" aria-pressed="true" title="Two rewrites when the ATS score is under 90 (slowest)">
+              Up to 2
+            </button>
+          </div>
           <div id="aiChatTools">
           <label class="checkbox-field toggle-field">
             <span>Delete AI chat after job</span>

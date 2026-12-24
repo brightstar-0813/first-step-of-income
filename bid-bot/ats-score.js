@@ -17,6 +17,17 @@ export const ATS_TARGET_SCORE = 90;
 /** Project-bank rewrites run while the first score is under this (target is 90). */
 export const ATS_RETRY_BELOW = 90;
 
+/** User setting: how many same-chat rewrites a weak resume may cost (each one is a full AI reply). */
+export const ATS_REWRITE_MAX_KEY = "ats_rewrite_max";
+export const ATS_REWRITE_MAX_DEFAULT = 2;
+
+/** Stored `ats_rewrite_max` -> 0, 1 or 2; unset or unknown -> the default. */
+export function normalizeAtsRewriteMax(value) {
+  if (value === null || value === undefined || String(value).trim() === "") return ATS_REWRITE_MAX_DEFAULT;
+  const n = Number(value);
+  return n === 0 || n === 1 || n === 2 ? n : ATS_REWRITE_MAX_DEFAULT;
+}
+
 /** Three most recent roles: bullet count and metric floors. Content rule, not a score component. */
 export const RECENT_ROLE_COUNT = 3;
 export const RECENT_ROLE_MIN_BULLETS = 10;

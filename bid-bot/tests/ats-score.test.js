@@ -501,6 +501,18 @@ test("ATS project-bank retry runs for scores below ATS_RETRY_BELOW (90)", async 
   assert.equal(shouldRetryAtsScore(NaN), false);
 });
 
+test("extra resume rewrites: 0, 1 or 2, unset keeps two, and the batch loop obeys it", async () => {
+  const { normalizeAtsRewriteMax } = await import("../ats-score.js");
+  assert.deepEqual([0, "0", 1, 2].map(normalizeAtsRewriteMax), [0, 0, 1, 2]);
+  for (const v of [undefined, null, "", " ", 9, -1, 1.5, "x"]) assert.equal(normalizeAtsRewriteMax(v), 2);
+  const { readFileSync } = await import("node:fs");
+  const bg = readFileSync(new URL("../background.js", import.meta.url), "utf8");
+  assert.match(bg, /const maxRewrites = await getAtsRewriteMax\(\);/);
+  assert.match(bg, /attempt <= maxRewrites && needsRewrite\(\)/);
+  const html = readFileSync(new URL("../popup.html", import.meta.url), "utf8");
+  assert.deepEqual([...html.matchAll(/data-ats-rewrites="(\d)"/g)].map((m) => m[1]), ["0", "1", "2"]);
+});
+
 test("recentRolesDepthGaps flags a short third role and thin metrics", () => {
   const plain = (n) => Array.from({ length: n }, () => "Built the integration for the platform team.");
   const withMetrics = (n) =>

@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from fsoi.agent.botcontrol import BotControl
+from fsoi.agent.botcontrol import BOT_SETTINGS, BotControl
 from fsoi.agent.capture import CaptureManager, mask
 from fsoi.agent.guards import GuardViolation, PersonPolicy
 from fsoi.agent.lock import OperatorLocks
@@ -234,3 +234,86 @@ def test_load_a_capture_file(tmp_path, _fast):
     for bad in (("capture", None), ("csv", "C:/x.csv")):
         with pytest.raises(ValueError):
             asyncio.run(bot.load_jobs("person-a", *bad))
+
+
+class SettingsBot(FakeBot):
+    """The bot's settings: a press / toggle / number saves at once; `stuck` never saves."""
+    def __init__(self, stuck=(), **kw):
+        super().__init__(**kw)
+        self.stuck, self.menu, self.pacing = stuck, False, False
+        self.s = {"templates": [{"id": "ats-modern", "label": "2"}, {"id": "skills-first", "label": "6"}], "templateOwn": False,
+                  "engine": "chatgpt", "template": "ats-modern", "rewrites": "2", "humanize": "auto", "filter": "all", "jobGap": 45,
+                  "hardPause": 3, "skipSameCompany": True, "skipHybrid": True, "autofill": True, "deleteChats": True}
+
+    def visible(self, css):
+        if css.startswith("#mainTab"):
+            return True
+        if css.startswith("#templatePickerMenu"):
+            return self.settings_tab and self.menu
+        if css in ("#chatgptJobGapSec", "#chatgptHardPauseHits"):
+            return self.settings_tab and self.pacing
+        jobs = ".channel-btn" in css or "skip" in css or "autofill" in css or css == "#batchSourceCsv"
+        return self.settings_tab != jobs
+
+    async def call_function(self, sid, src, *args, timeout=None):
+        return dict(self.s) if "ats_rewrite_max" in src else await super().call_function(sid, src, *args)
+
+    def save(self, k, v):
+        if k not in self.stuck:
+            self.s[k] = v
+
+    async def send(self, method, params=None, session_id=None):
+        r = await super().send(method, params, session_id)
+        if (params or {}).get("type") == "mouseReleased":
+            css = self.at
+            self.menu = css == "#templatePickerTrigger"
+            self.pacing ^= css == "#togglePacingSlackPanel"
+            for k, (_, kind, sel, _) in BOT_SETTINGS.items():
+                head, _, tail = sel.partition("{v}")
+                if kind == "toggle" and css == f"label:has({sel})":
+                    self.save(k, not self.s[k])
+                elif tail and css.startswith(head):
+                    self.save(k, css[len(head):-len(tail)])
+                    if k == "template":
+                        self.s["templateOwn"] = True
+        elif (params or {}).get("key") == "Tab" and params["type"] == "rawKeyDown":
+            self.save({"chatgptJobGapSec": "jobGap", "chatgptHardPauseHits": "hardPause"}[self.focus], int(self.typed))
+        return r
+
+    IDS = {**FakeBot.IDS, "chatgptJobGapSec": "x", "chatgptHardPauseHits": "y"}
+
+
+def test_settings_change_only_what_differs(tmp_path, _fast):
+    cdp = SettingsBot()
+    bot = _bot(tmp_path, cdp)
+    want = {"engine": "codex", "template": "skills-first", "rewrites": "0", "humanize": "off", "filter": "dice", "jobGap": 20,
+            "hardPause": 4, "skipSameCompany": False, "skipHybrid": False, "autofill": False, "deleteChats": False}
+    got = asyncio.run(bot.set_settings("person-a", want))
+    assert got["settings"] == want and set(got["changed"]) == set(want) and not cdp.settings_tab and not cdp.pacing
+    assert not {"#batchStart", "#batchStop", "#batchModeApply", "#batchModeGenerate"} & set(cdp.clicks)
+    cdp.clicks.clear()
+    assert asyncio.run(bot.set_settings("person-a", want))["changed"] == [] and cdp.clicks == ["#mainTabBid"]
+    cdp.s["templateOwn"] = False                       # shown, but not what this person's batches use: saved again
+    assert asyncio.run(bot.set_settings("person-a", {"template": "skills-first"}))["changed"] == ["template"]
+
+
+def test_settings_refusals(tmp_path, _fast):
+    run = asyncio.run
+    cdp = SettingsBot(batch="running")
+    bot = _bot(tmp_path, cdp)
+    for one in ({"engine": "codex"}, {"filter": "dice"}):
+        with pytest.raises(RuntimeError, match="stop it before changing the"):
+            run(bot.set_settings("person-a", one))
+    assert cdp.clicks == []
+    assert run(bot.set_settings("person-a", {"rewrites": "0"}))["changed"] == ["rewrites"]      # fine under a live batch
+    for bad in ({}, {"submit": True}, {"engine": "x"}, {"template": '"] #batchStart'}, {"template": "nope"}, {"jobGap": 5},
+                {"jobGap": "20"}, {"jobGap": True}, {"autofill": "yes"}, {"rewrites": "3"}):
+        with pytest.raises(ValueError):
+            run(bot.set_settings("person-a", bad))
+    with pytest.raises(GuardViolation):
+        run(bot.set_settings("person-b", {"rewrites": "0"}))
+    cdp.s["rewrites"] = None
+    with pytest.raises(RuntimeError, match="no setting for: rewrites"):
+        run(bot.set_settings("person-a", {"rewrites": "0"}))
+    with pytest.raises(RuntimeError, match=r"did not save humanize \(saved before that: template\)"):
+        run(_bot(tmp_path, SettingsBot(stuck=("humanize",))).set_settings("person-a", {"template": "skills-first", "humanize": "on"}))

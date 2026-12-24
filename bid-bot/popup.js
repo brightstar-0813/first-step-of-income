@@ -27,7 +27,12 @@ import {
   applyRoleTrackToggleState,
   SESSION_ROLE_TRACK_KEY
 } from "./role-tracks.js";
-import { ATS_TARGET_SCORE, describeAtsGaps } from "./ats-score.js";
+import {
+  ATS_REWRITE_MAX_KEY,
+  ATS_TARGET_SCORE,
+  describeAtsGaps,
+  normalizeAtsRewriteMax
+} from "./ats-score.js";
 import {
   getAllTemplates,
   DEFAULT_TEMPLATE_ID,
@@ -409,6 +414,7 @@ const aiProviderOpenaiBtn = document.getElementById("aiProviderOpenai");
 const aiProviderCodexBtn = document.getElementById("aiProviderCodex");
 const aiChatToolsEl = document.getElementById("aiChatTools");
 const aiProviderStateEl = document.getElementById("aiProviderState");
+const atsRewriteBtns = [...document.querySelectorAll("[data-ats-rewrites]")];
 let aiProviderCache = AI_PROVIDERS.CHATGPT;
 const humanizeOffBtn = document.getElementById("humanizeOff");
 const humanizeAutoBtn = document.getElementById("humanizeAuto");
@@ -1135,6 +1141,22 @@ async function setHumanizeMode(mode) {
   setStatus(`Strong humanize: ${strongHumanizeModeLabel(next)}.`);
 }
 
+function renderAtsRewriteMax(value) {
+  const max = normalizeAtsRewriteMax(value);
+  for (const btn of atsRewriteBtns) {
+    const active = Number(btn.dataset.atsRewrites) === max;
+    btn.classList.toggle("is-active", active);
+    btn.setAttribute("aria-pressed", active ? "true" : "false");
+  }
+}
+
+async function setAtsRewriteMax(value) {
+  const max = normalizeAtsRewriteMax(value);
+  await chrome.storage.local.set({ [ATS_REWRITE_MAX_KEY]: max });
+  renderAtsRewriteMax(max);
+  setStatus(max ? `Extra resume rewrites: up to ${max}.` : "Extra resume rewrites: off.");
+}
+
 function renderIndeedGrabState(state) {
   const current = state && typeof state === "object" ? state : {};
   const status = String(current.status || "idle");
@@ -1204,6 +1226,7 @@ async function loadSettings() {
     "slack_webhook_url",
     CHATGPT_PACING_KEY,
     AI_PROVIDER_KEY,
+    ATS_REWRITE_MAX_KEY,
     STRONG_HUMANIZE_MODE_KEY,
     MANUAL_PANEL_OPEN_KEY,
     PROFILE_EDITOR_PANEL_OPEN_KEY,
@@ -1285,6 +1308,7 @@ async function loadSettings() {
   }
   renderAiProvider(storedAiProvider(data[AI_PROVIDER_KEY]));
   renderHumanizeMode(data[STRONG_HUMANIZE_MODE_KEY]);
+  renderAtsRewriteMax(data[ATS_REWRITE_MAX_KEY]);
   const allowBatch = resolveAllowBatch(data);
   renderAllowBatch(allowBatch, { expandManual: false });
   renderMainTab(data[MAIN_TAB_KEY], { persist: false });
@@ -5000,6 +5024,11 @@ autofillEnabledToggleEl?.addEventListener("change", () => {
   chrome.storage.local.set({ [AUTOFILL_ENABLED_KEY]: enabled }).catch(() => {});
   setStatus(enabled ? "Autofill on." : "Autofill off.");
 });
+for (const btn of atsRewriteBtns) {
+  btn.addEventListener("click", () => {
+    setAtsRewriteMax(btn.dataset.atsRewrites).catch((e) => setStatus(String(e.message || e)));
+  });
+}
 aiProviderChatgptBtn?.addEventListener("click", () => {
   setAiProvider(AI_PROVIDERS.CHATGPT).catch((e) => setStatus(String(e.message || e)));
 });
@@ -5136,10 +5165,9 @@ function installTemplatePicker() {
   };
 
   const chooseTemplate = (id) => {
-    if (templateSelectEl.value !== id) {
-      templateSelectEl.value = id;
-      templateSelectEl.dispatchEvent(new Event("change"));
-    }
+    // Always save: the shown style can differ from the one stored for this person, which batches use.
+    templateSelectEl.value = id;
+    templateSelectEl.dispatchEvent(new Event("change"));
     syncTemplatePickerLabel();
     closeTemplatePicker();
     templatePickerTrigger.focus();
@@ -5384,6 +5412,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (changes[INDEED_GRAB_STATUS_KEY]) {
     renderIndeedGrabState(changes[INDEED_GRAB_STATUS_KEY].newValue);
   }
+  if (changes[ATS_REWRITE_MAX_KEY]) renderAtsRewriteMax(changes[ATS_REWRITE_MAX_KEY].newValue);
   if (changes[AI_PROVIDER_KEY] && changes[AI_PROVIDER_KEY].newValue !== undefined) {
     renderAiProvider(changes[AI_PROVIDER_KEY].newValue);
   }

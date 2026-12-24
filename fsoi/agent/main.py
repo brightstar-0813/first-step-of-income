@@ -258,6 +258,8 @@ class Agent:
             return await bot.load_jobs(person, source, path)
         if action == "bot.sheets.set":
             return await bot.set_sheets(person, a)
+        if action == "bot.settings.set":
+            return await bot.set_settings(person, a)
         if action == "bot.mark_applied":
             # The user clicked it on the hub; the confirmation-page check still applies.
             return await self.orch_mark(person, int(a["row"]))

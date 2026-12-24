@@ -37,6 +37,8 @@ CONTROL_ACTIONS = {
     "bot.load_jobs",             # {person, source: csv | sheet | capture, capture?}  capture = a capture's CSV by name;
                                  # never starts the batch
     "bot.sheets.set",            # {person, jobsUrl?, jobsTab?, bidUrl?, bidTab?, webappUrl?}  omitted / "" = keep
+    "bot.settings.set",          # {person, engine?, template?, rewrites?, humanize?, deleteChats?, jobGap?, hardPause?,
+                                 #  filter?, skipSameCompany?, skipHybrid?, autofill?}  omitted = keep
     "orchestrator.set",          # {person, mode: off | observe | drive}
     "task.answer",               # {task_id, answer}
     "screen.input",              # {target, kind: click | key | text, ...}  the user solving a CAPTCHA

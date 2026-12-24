@@ -1,10 +1,10 @@
 {
   "repo": "https://github.com/brightstar-0813/brightstar-bid-bot.git",
   "ref": "develop",
-  "commit": "6b9895549cab0b0e4e42317978308d27437a4d05",
-  "commit_date": "2026-12-24T06:17:23-08:00",
-  "subject": "Q&A bank: bundle a made-up example instead of saved answers",
+  "commit": "65fd5f8da6767a87a4219537eabf6fdf92edc03e",
+  "commit_date": "2026-12-24T10:59:31-08:00",
+  "subject": "Settings: extra resume rewrites (off / 1 / 2); always save the picked template",
   "version": "1.9.7",
   "files": 313,
-  "synced": "2026-12-24T14:18:34+00:00"
+  "synced": "2026-12-24T18:59:44+00:00"
 }

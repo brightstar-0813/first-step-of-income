@@ -246,7 +246,9 @@ import {
   buildAtsScoreRetryPrompt,
   recentRolesDepthGaps,
   enforceAtsTerms,
-  restoreLockedResumeFields
+  restoreLockedResumeFields,
+  ATS_REWRITE_MAX_KEY,
+  normalizeAtsRewriteMax
 } from "./ats-score.js";
 import {
   AI_PROVIDER_KEY,
@@ -10598,10 +10600,13 @@ async function resolveApiDocsBackend() {
   return null;
 }
 
-const ATS_RAISE_ATTEMPTS = 2;
+async function getAtsRewriteMax() {
+  const stored = await chrome.storage.local.get(ATS_REWRITE_MAX_KEY).catch(() => ({}));
+  return normalizeAtsRewriteMax(stored?.[ATS_REWRITE_MAX_KEY]);
+}
 
 /**
- * Up to two same-chat rewrites while the local score is under 90 or the three
+ * Up to two same-chat rewrites (Settings: Extra resume rewrites; 0 = none) while the local score is under 90 or the three
  * most recent roles are short on bullets or metrics, then a local term enforce.
  * Identity, employers, dates, education, and certifications stay on the pre-rewrite JSON.
  */
@@ -10622,17 +10627,18 @@ async function raiseResumeAts({ resumeData, person, jobMeta, roleTrack, rowLabel
   const atsFirstScore = Number(atsEvaluation?.score);
   let atsRetried = false;
   const lockedSnapshot = data;
+  const maxRewrites = await getAtsRewriteMax();
 
   const needsRewrite = () =>
     shouldRetryAtsScore(atsEvaluation?.score) || recentRolesDepthGaps(data).length > 0;
 
-  for (let attempt = 1; attempt <= ATS_RAISE_ATTEMPTS && needsRewrite(); attempt += 1) {
+  for (let attempt = 1; attempt <= maxRewrites && needsRewrite(); attempt += 1) {
     if (batchControl.skipCurrent || batchControl.stop) break;
     if (typeof rewrite !== "function") break;
     atsRetried = true;
     const gaps = recentRolesDepthGaps(data);
     await setStatus(
-      `Row ${rowLabel}${jobMeta.companyName}: ATS ${atsEvaluation.score}/100 — project-bank retry ${attempt}/${ATS_RAISE_ATTEMPTS}…`
+      `Row ${rowLabel}${jobMeta.companyName}: ATS ${atsEvaluation.score}/100 — project-bank retry ${attempt}/${maxRewrites}…`
     );
     try {
       const retryRaw = await rewrite(
