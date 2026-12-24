@@ -159,8 +159,11 @@ class Orchestrator:
             if out.status == "applied":
                 self.resume_ok.add(person)
                 await asyncio.sleep(2)
-                res = await bot.start(person, reviewed=True)     # resume the batch the user already started
-                ag.event("resume", f"{person}: {res.get('batch')}")
+                try:
+                    res = await bot.start(person, reviewed=True)     # resume the batch the user already started
+                    ag.event("resume", f"{person}: {res.get('batch')}")
+                except RuntimeError as e:                            # the row itself is applied
+                    ag.event("resume", f"{person}: {e}"[:300])
                 self.resume_ok.discard(person)
             return out.as_dict()
         finally:

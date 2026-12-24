@@ -88,29 +88,37 @@ class BotControl:
             return await p.run("bot-extra", row)
 
     async def _click(self, person: str, css: str) -> dict:
+        """Click a control of the bot's Bid tab, opening that tab first (the user may have left it on Settings)."""
         self._lock(person)
         async with Page(self.cdp, await self.bot_target(person), check_url=False) as p:
+            if not (await p.locate(css=css)).get("found"):
+                await self._press(p, "#mainTabBid", "the bid tab")
             return await p.click(css=css)
+
+    async def _batch(self, person: str, css: str, what: str, want: str | None) -> dict:
+        """Press a batch button and wait for the bot to reach ``want``: a click is not yet an effect."""
+        hit = await self._click(person, css)
+        if not hit.get("clicked"):
+            raise RuntimeError(f"{what} is {hit.get('reason') or 'not visible'} in the bot window")
+        for _ in range(12):
+            await asyncio.sleep(1)
+            ex = await self.extra(person)
+            if want is None or ex["batch"] == want:
+                return {"clicked": True, "batch": ex["batch"], "status": ex["status"][:200]}
+        raise RuntimeError(f"{what} was pressed, but the batch is still {ex['batch']}: {ex['status'][:200]}")
 
     # --- batch ---------------------------------------------------------------
     async def start(self, person: str, *, reviewed: bool) -> dict:
         """Rule 4: only on the user's go (``reviewed``) or to resume after a row the agent closed."""
         if not reviewed:
             raise GuardViolation("Start needs the user's go on this queue (rule 4)")
-        hit = await self._click(person, "#batchStart")
-        await asyncio.sleep(2)
-        ex = await self.extra(person)
-        return {"clicked": hit.get("clicked", False), "batch": ex["batch"], "status": ex["status"][:200]}
+        return await self._batch(person, "#batchStart", "Start", "running")
 
     async def pause(self, person: str) -> dict:
-        hit = await self._click(person, "#batchPause")
-        await asyncio.sleep(1.5)
-        return {"clicked": hit.get("clicked", False), "batch": (await self.extra(person))["batch"]}
+        return await self._batch(person, "#batchPause", "Pause", None)      # takes effect after the current job
 
     async def stop(self, person: str) -> dict:
-        hit = await self._click(person, "#batchStop")
-        await asyncio.sleep(1.5)
-        return {"clicked": hit.get("clicked", False), "batch": (await self.extra(person))["batch"]}
+        return await self._batch(person, "#batchStop", "Stop", "idle")
 
     async def set_mode(self, person: str, mode: str, *, by_user: bool) -> dict:
         if not by_user:
@@ -122,7 +130,9 @@ class BotControl:
             await self._click(person, "#batchModeApply" if mode == "apply" else "#batchModeGenerate")
             await asyncio.sleep(1)
             ex = await self.extra(person)
-        return {"mode": ex["mode"], "ok": ex["mode"] == mode}
+            if ex["mode"] != mode:
+                raise RuntimeError("the bot did not change its batch mode")
+        return {"mode": ex["mode"], "ok": True}
 
     async def set_submit(self, person: str, on: bool, *, by_user: bool) -> dict:
         if not by_user:
@@ -132,7 +142,9 @@ class BotControl:
             await self._click(person, "label:has(#allowSubmitToggle)")
             await asyncio.sleep(1)
             ex = await self.extra(person)
-        return {"submit": ex["submit"], "ok": ex["submit"] == bool(on)}
+            if ex["submit"] != bool(on):
+                raise RuntimeError("the bot did not change Allow auto submit")
+        return {"submit": ex["submit"], "ok": True}
 
     # --- job source ----------------------------------------------------------
     async def _require_idle(self, person: str, what: str = "the job source") -> None:

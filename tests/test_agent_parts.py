@@ -317,3 +317,41 @@ def test_settings_refusals(tmp_path, _fast):
         run(bot.set_settings("person-a", {"rewrites": "0"}))
     with pytest.raises(RuntimeError, match=r"did not save humanize \(saved before that: template\)"):
         run(_bot(tmp_path, SettingsBot(stuck=("humanize",))).set_settings("person-a", {"template": "skills-first", "humanize": "on"}))
+
+
+class BatchBot(FakeBot):
+    """Batch buttons, mode and auto submit work only while the Bid tab shows; `dead` ignores every click."""
+    EFFECT = {"#batchStart": ("batch", "running"), "#batchStop": ("batch", "idle"), "#batchModeApply": ("mode", "apply"),
+              "label:has(#allowSubmitToggle)": ("submit", True)}
+
+    def __init__(self, dead=False, **kw):
+        super().__init__(**kw)
+        self.x, self.dead, self.settings_tab = {"batch": self.batch, "mode": "generate", "submit": False}, dead, True
+
+    async def call_function(self, sid, src, *args, timeout=None):
+        return {**self.x, "modeSet": True, "status": "Row 185 paused"} if "held_apply_tabs" in src else await super().call_function(sid, src, *args)
+
+    async def send(self, method, params=None, session_id=None):
+        r = await super().send(method, params, session_id)
+        if (params or {}).get("type") == "mouseReleased" and self.at in self.EFFECT and not self.dead:
+            k, v = self.EFFECT[self.at]
+            self.x[k] = v
+        return r
+
+
+def test_batch_controls_open_the_bid_tab_and_report_no_effect(tmp_path, _fast):
+    run = asyncio.run
+    for call, want in ((lambda b: b.start("person-a", reviewed=True), {"batch": "running"}), (lambda b: b.stop("person-a"), {"batch": "idle"}),
+                       (lambda b: b.pause("person-a"), {"batch": "paused"}), (lambda b: b.set_mode("person-a", "apply", by_user=True), {"mode": "apply"}),
+                       (lambda b: b.set_submit("person-a", True, by_user=True), {"submit": True})):
+        cdp = BatchBot(batch="paused")                      # the bot window was left on Settings
+        assert want.items() <= run(call(_bot(tmp_path, cdp))).items() and cdp.clicks[0] == "#mainTabBid"
+    dead = _bot(tmp_path, BatchBot(dead=True, batch="paused"))
+    with pytest.raises(RuntimeError, match="Start was pressed, but the batch is still paused: Row 185"):
+        run(dead.start("person-a", reviewed=True))
+    with pytest.raises(RuntimeError, match="still paused"):
+        run(dead.stop("person-a"))
+    with pytest.raises(RuntimeError, match="batch mode"):
+        run(dead.set_mode("person-a", "apply", by_user=True))
+    with pytest.raises(RuntimeError, match="auto submit"):
+        run(dead.set_submit("person-a", True, by_user=True))
