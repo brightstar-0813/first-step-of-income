@@ -56,7 +56,13 @@ class ExtensionKeeper:
 
     @staticmethod
     def contexts(targets: list[dict]) -> set[str]:
-        return {t.get("browserContextId") or "" for t in targets if t.get("type") in ("page", "service_worker")}
+        """Browser contexts (Chrome profiles) with open pages or web service workers. Extension
+        service workers are left out: Chrome runs some built-in extensions in a context of their own."""
+        def counts(t: dict) -> bool:
+            if t.get("type") == "page":
+                return True
+            return t.get("type") == "service_worker" and not t.get("url", "").startswith("chrome-extension://")
+        return {t.get("browserContextId") or "" for t in targets if counts(t)}
 
     async def ensure(self, cdp: CDPClient, targets: list[dict]) -> KeeperResult:
         r = KeeperResult()

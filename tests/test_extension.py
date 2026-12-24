@@ -86,3 +86,11 @@ def test_missing_cdp_domain_is_unknown_not_reload():
     cdp = FakeCDP(has_domain=False)
     r = run(ExtensionKeeper(EXT, "C:/bot", open_window=False), cdp, [])
     assert r.loaded is None and not r.reloaded
+
+
+def test_builtin_extension_context_is_not_a_second_profile():
+    cdp = FakeCDP(loaded=False)
+    sw = {"type": "service_worker", "url": "chrome-extension://glbjnfimcajjenihimblfaponejbkoph/background.js",
+          "browserContextId": "X", "targetId": "sw"}
+    r = run(ExtensionKeeper(EXT, "C:/bot"), cdp, [page("https://a/", "A"), sw])
+    assert not r.skipped and r.reloaded
