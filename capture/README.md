@@ -51,23 +51,31 @@ which writes this file on the device. You can also edit the file by hand.
 | `recentDays`, `maxPages` | number | age limit and page depth |
 | `diceMode` | `browser` \| `api` | Dice through Playwright, or through the public job API (no browser) |
 | `schedule` | `["HH:MM", …]` | the times the agent starts this track (empty means manual) |
-| `syncJobsSheet` | bool | write to a Google Sheet (**off by default**) |
+| `syncJobsSheet` | bool | `false` = CSV only (default), `true` = also write to a Google Sheet |
+| `sheetMode` | `append` \| `replace` | add new jobs and keep existing rows (default), or clear and refill the tab every run |
 | `jobsSheetWebappUrl`, `jobsSheetUrl`, `jobsSheetName` | string | sheet output, see below |
 | `bidTrackingSheetUrl`, `excludeBidTrackingSheet` | string, bool | skip jobs already on a bid-tracking sheet |
 
 `node src/info.js --track <t>` prints the settings in effect. Sheet addresses appear only as
 *set* / *not set*. The hub never stores them, and the agent masks them in logs.
 
-## Google Sheet output (optional)
+## Output: CSV or Google Sheet
 
-Each run always writes the CSV. Writing to a sheet is a choice you make per track:
+Each run always writes the CSV. On the dashboard (Captures → Settings → **Output**) you choose, per track:
+
+| Output | What happens |
+|--------|--------------|
+| **CSV file only** (default) | jobs stay in `download/jobs_latest.csv` on the device |
+| **Append to Google Sheet** | jobs not sent before are added below the existing rows; rows you edit or delete stay that way. Use a tab only for captured jobs: row 1 becomes the header |
+| **Replace Google Sheet tab** | every run clears the tab and refills it with the current CSV |
+
+To use a sheet:
 
 1. Deploy `apps-script/Code.gs` as a web app in your own Google account (see `apps-script/README.md`).
-2. On the dashboard, open Captures → Settings and turn on **Write captured jobs to a Google Sheet**.
-   Then paste the web-app URL, plus the sheet URL and tab name if you like, and save.
-   Sheet writing can't be turned on without a web-app URL.
+2. On the dashboard, open Captures → Settings and choose one of the two sheet outputs.
+   Then paste the web-app URL and the sheet URL (both required), change the tab name if you like, and save.
 
-To stop writing, turn the switch off. The saved addresses stay, unless you also tick
+To stop writing, choose **CSV file only**. The saved addresses stay, unless you also tick
 *remove the saved address*.
 
 ## Running

@@ -111,7 +111,7 @@ class Agent:
         state["orchestrator"] = self.orch.status()
         state["tasks_open"] = len(self.tasks.open())
         state["captures"] = [{k: c[k] for k in ("name", "track", "exists", "running", "rows", "csv_mtime", "exit",
-                                                "sheet", "schedule", "ended", "reason") if k in c}
+                                                "sheet", "sheet_mode", "schedule", "ended", "reason") if k in c}
                              for c in self.captures.list()]
         state["screen"] = self.screen.target[:8] if self.screen and self.screen.target else None
         await self._refresh_components()

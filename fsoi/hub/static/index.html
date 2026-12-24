@@ -6,7 +6,7 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
 <title>First Step of Income · Control Hub</title>
-<link rel="icon" type="image/png" sizes="64x64" href="/brand/icon-64.png">
+<link rel="icon" type="image/gif" href="/brand/star.gif">
 <link rel="apple-touch-icon" href="/brand/icon-192.png">
 <meta name="theme-color" content="#0b1020">
 <style>
@@ -430,21 +430,29 @@ function urlField(id, label, isSet, help) {
     ${isSet ? `<label class="muted" style="font-size:12px"><input type="checkbox" id="${id}-clear"> remove the saved address</label>` : ""}
     ${help ? `<span class="muted" style="font-size:12px">${help}</span>` : ""}</label>`;
 }
+const OUT_LABEL = { csv: "CSV file only", append: "Append to Google Sheet", replace: "Replace Google Sheet tab" };
+const capOut = d => d.syncJobsSheet ? d.sheetMode || "append" : "csv";
 function capSettings() {
   const d = capEdit.data, srcs = Object.entries(d.sources || {}).sort((a, b) => srcName(a[0]).localeCompare(srcName(b[0])));
   const num = (id, label, v, lo, hi) => `<label style="display:grid;gap:4px"><span style="font-size:12px;font-weight:600">${label}</span>
       <input class="input" id="${id}" type="number" min="${lo}" max="${hi}" value="${esc(v)}" style="width:110px"></label>`;
   const box = (title, body) => `<div class="fact" style="display:grid;gap:10px;padding:12px 14px"><div class="l">${title}</div>${body}</div>`;
   return `<div style="display:grid;gap:12px;padding:4px 0 8px">
-    ${box("Google Sheet output", `
-      <button class="switch ${d.syncJobsSheet ? "on" : ""}" id="cs-sync" type="button" role="switch" aria-checked="${!!d.syncJobsSheet}"><span class="track"></span>
-        <span><b>Write captured jobs to a Google Sheet</b> <span class="muted">· off = jobs stay in the CSV on the device only</span></span></button>
-      <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
+    ${box("Output", `
+      <div role="radiogroup" aria-label="Output" style="display:grid;gap:8px">${[
+        ["csv", "Jobs are saved to the CSV on the device."],
+        ["append", "New jobs are added below the rows already in the tab. Existing jobs stay as they are. Use a tab only for captured jobs: row 1 is the header."],
+        ["replace", "Every run clears the tab, then refills it with the current jobs. Your own edits in it are lost."],
+      ].map(([k, t]) => `<label style="display:flex;gap:8px;align-items:baseline;font-size:13px"><input type="radio" name="cs-out" value="${k}" ${capOut(d) === k ? "checked" : ""}>
+        <span><b>${OUT_LABEL[k]}</b> <span class="muted">· ${t}</span></span></label>`).join("")}</div>
+      <div class="muted" style="font-size:12px">The CSV is always written, because the bid-bot and the sheet output read it.</div>
+      <div id="cs-sheet-fields" style="display:${capOut(d) === "csv" ? "none" : "grid"};gap:12px;align-items:start;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
         ${urlField("cs-webapp", "Apps Script web-app URL", d.jobsSheetWebappUrlSet, "Required to write. Deploy <span class='mono'>capture/apps-script</span> on your sheet.")}
-        ${urlField("cs-sheet", "Sheet URL (link only)", d.jobsSheetUrlSet, "")}
+        ${urlField("cs-sheet", "Google Sheet URL", d.jobsSheetUrlSet, "Required to write. The sheet the jobs go to.")}
         <label style="display:grid;gap:4px"><span style="font-size:12px;font-weight:600">Tab name</span>
           <input class="input" id="cs-tab" value="${esc(d.jobsSheetName || "")}" placeholder="Jobs"></label>
-      </div>
+      </div>`)}
+    ${box("Skip jobs already tracked", `
       <div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">
         ${urlField("cs-bid", "Bid-tracking sheet URL (read-only)", d.bidTrackingSheetSet, "Jobs already in it are skipped.")}
         <label class="muted" style="font-size:12.5px;align-self:center"><input type="checkbox" id="cs-exclude" ${d.excludeBidTrackingSheet !== false ? "checked" : ""}> Skip jobs already in the bid-tracking sheet</label>
@@ -472,8 +480,9 @@ function capSettings() {
 function capPatch() {
   const v = id => document.getElementById(id);
   const lines = id => v(id).value.split("\n").map(x => x.trim()).filter(Boolean);
+  const out = document.querySelector("input[name=cs-out]:checked")?.value || "csv";
   const patch = {
-    syncJobsSheet: v("cs-sync").classList.contains("on"), jobsSheetName: v("cs-tab").value.trim(),
+    syncJobsSheet: out !== "csv", ...(out !== "csv" ? { sheetMode: out } : {}), jobsSheetName: v("cs-tab").value.trim(),
     excludeBidTrackingSheet: v("cs-exclude").checked, searchQueries: lines("cs-queries"), roleTitles: lines("cs-titles"),
     recentDays: Number(v("cs-days").value) || 1, maxPages: Number(v("cs-pages").value) || 1, diceMode: v("cs-dice").value,
     schedule: v("cs-sched").value.split(/[\s,;]+/).filter(Boolean),
@@ -495,7 +504,7 @@ function viewCaptures() {
     return `<section class="panel"><div class="panel-h"><h2>${esc(d.label || d.id)}</h2>
         <span class="chip ${d.online ? "ok" : "err"}"><i></i>${d.online ? "Online" : "Offline"}</span><div class="spacer"></div>
         <button class="btn sm" data-caplist="${esc(d.id)}" ${d.online ? "" : "disabled"}>Reload</button></div>
-      ${caps.length ? `<div class="tbl-wrap"><table><thead><tr><th>Capture</th><th>Last run</th><th>Jobs in CSV</th><th>Google Sheet</th><th>Schedule</th><th></th></tr></thead><tbody>` +
+      ${caps.length ? `<div class="tbl-wrap"><table><thead><tr><th>Capture</th><th>Last run</th><th>Jobs in CSV</th><th>Output</th><th>Schedule</th><th></th></tr></thead><tbody>` +
         caps.map(c => {
           const open = capEdit && capEdit.dev === d.id && capEdit.name === c.name;
           return `<tr><td><b>${esc(c.track ? TRACK_LABEL[c.track] || c.track : c.name)}</b>
@@ -503,11 +512,11 @@ function viewCaptures() {
               ${c.exists === false ? ` <span class="chip err">folder missing</span>` : ""}</td>
             <td>${capLast(c)}</td>
             <td>${esc(c.rows ?? "—")}<div class="muted" style="font-size:11.5px">${c.csv_mtime ? when(c.csv_mtime) : ""}</div></td>
-            <td>${c.track ? (c.sheet ? `<span class="chip info"><i></i>writing</span>` : `<span class="chip">off</span>`) : `<span class="muted">—</span>`}</td>
+            <td>${c.track ? (c.sheet ? `<span class="chip info"><i></i>CSV + sheet</span><div class="muted" style="font-size:11.5px">${c.sheet_mode === "replace" ? "replaces the tab" : "appends"}</div>` : `<span class="chip">CSV</span>`) : `<span class="muted">—</span>`}</td>
             <td class="mono">${(c.schedule || []).length ? esc(c.schedule.join(", ")) : `<span class="muted">manual</span>`}</td>
             <td style="text-align:right;white-space:nowrap">
               ${c.track ? `<button class="btn sm ${open ? "primary" : ""}" data-capedit="${esc(c.name)}" data-dev="${esc(d.id)}" ${!d.online || c.running ? "disabled" : ""}>Settings</button>` : ""}
-              <button class="btn sm primary" data-caprun="${esc(c.name)}" data-dev="${esc(d.id)}" data-sheet="${c.sheet ? 1 : ""}" ${c.running || !d.online || c.exists === false ? "disabled" : ""}>Run</button></td></tr>
+              <button class="btn sm primary" data-caprun="${esc(c.name)}" data-dev="${esc(d.id)}" data-sheet="${c.sheet ? esc(c.sheet_mode || "append") : ""}" ${c.running || !d.online || c.exists === false ? "disabled" : ""}>Run</button></td></tr>
             ${(c.health || []).length ? `<tr><td colspan="6" style="padding-top:0">${capHealth(c.health)}</td></tr>` : ""}
             ${open ? `<tr><td colspan="6">${capSettings()}</td></tr>` : ""}
             ${c.tail && !open ? `<tr><td colspan="6"><pre class="tail">${esc(c.tail)}</pre></td></tr>` : ""}`; }).join("") + `</tbody></table></div>`
@@ -681,13 +690,14 @@ document.addEventListener("click", async e => {
     return;
   }
   if (ds.capclose) { capEdit = null; return render(true); }
-  if (b.id === "cs-sync") { b.classList.toggle("on"); b.setAttribute("aria-checked", b.classList.contains("on")); return; }
   if (ds.capsave) {
     let patch;
     try { patch = capPatch(); } catch (err) { return toast(err.message, true); }
     if (patch.syncJobsSheet && !capEdit.data.jobsSheetWebappUrlSet && !patch.jobsSheetWebappUrl) return toast("Add the Apps Script web-app URL before turning sheet writing on", true);
-    if (patch.syncJobsSheet && !capEdit.data.syncJobsSheet &&
-        !(await ask("Write captured jobs to the Google Sheet?", "From the next run, new jobs of this track are appended to the sheet behind the web-app URL.", { ok: "Turn on" }))) return;
+    if (patch.syncJobsSheet && !(patch.jobsSheetUrl ?? capEdit.data.jobsSheetUrlSet)) return toast("Add the Google Sheet URL before turning sheet writing on", true);
+    if (patch.syncJobsSheet && capOut(capEdit.data) !== patch.sheetMode && !(await ask(`${OUT_LABEL[patch.sheetMode]}?`,
+        patch.sheetMode === "replace" ? "Every run will CLEAR the tab and refill it. Anything you typed or added there is lost."
+          : "From the next run, new jobs of this track are added below the existing rows of the tab.", { ok: "Use this output" }))) return;
     b.disabled = true;
     const r = await cmd(capEdit.dev, "capture.settings.set", { name: capEdit.name, settings: patch }, { label: `Settings ${capEdit.name}`, skip: true });
     b.disabled = false;
@@ -695,10 +705,14 @@ document.addEventListener("click", async e => {
     return;
   }
   if (ds.caprun) {
-    if (await cmd(ds.dev, "capture.run", { name: ds.caprun }, { title: `Run capture “${ds.caprun}” now?`, text: "It runs on the device and refreshes the jobs CSV" + (ds.sheet ? " and writes new jobs to the Google Sheet." : ". Google Sheet writing is off for it."), ok: "Run", label: `Capture ${ds.caprun}` })) {
+    if (await cmd(ds.dev, "capture.run", { name: ds.caprun }, { title: `Run capture “${ds.caprun}” now?`, text: "It runs on the device and refreshes the jobs CSV" + (ds.sheet ? (ds.sheet === "replace" ? ", then clears and refills the Google Sheet tab." : " and appends new jobs to the Google Sheet.") : " only (no Google Sheet)."), ok: "Run", label: `Capture ${ds.caprun}` })) {
       delete captureCache[ds.dev]; cmd(ds.dev, "refresh", {}, null, true);
     }
   }
+});
+
+document.addEventListener("change", e => {
+  if (e.target.name === "cs-out") document.getElementById("cs-sheet-fields").style.display = e.target.value === "csv" ? "none" : "grid";
 });
 
 document.addEventListener("pointerdown", e => {

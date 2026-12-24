@@ -1,8 +1,9 @@
 /**
  * Jobs-warehouse Google Sheet tab (config.jobsSheetName, per track) via YOUR
  * Apps Script web app (apps-script/). Off unless syncJobsSheet is on and
- * jobsSheetWebappUrl + jobsSheetUrl are set. Capture mirrors the full jobs_latest.csv to the tab after each run
- * (replaceJobsSheet: clear + refill). appendJobsToSheet is kept for sheet:sync.
+ * jobsSheetWebappUrl + jobsSheetUrl are set. After each run, config.sheetMode decides (writeJobsSheet):
+ *   append  - add the CSV jobs not sent to this tab before; existing rows are never touched
+ *   replace - clear the tab and refill it with the full jobs_latest.csv
  *
  * Warehouse columns: Role | Company | Link | JD | Salary
  * (no Status / Bid mode — those stay on bid-tracker profile tabs)
@@ -177,6 +178,8 @@ export async function appendJobsToSheet(jobs = [], opts = {}) {
     total: list.length,
     sheetName: config.jobsSheetName,
     error: "",
+    /** Ids now on the sheet (added, or already there). */
+    doneIds: [],
   };
 
   if (!opts.force && !config.syncJobsSheet) {
@@ -229,10 +232,10 @@ export async function appendJobsToSheet(jobs = [], opts = {}) {
         console.warn(
           `[sheet] append failed id=${job?.id || "?"} title=${fields.jobTitle}: ${err}`
         );
-      } else if (json.duplicate) {
-        result.duplicate += 1;
       } else {
-        result.appended += 1;
+        if (json.duplicate) result.duplicate += 1;
+        else result.appended += 1;
+        if (job.id) result.doneIds.push(String(job.id));
       }
     } catch (err) {
       result.failed += 1;
@@ -300,4 +303,41 @@ export async function replaceJobsSheet(jobs = []) {
 
   const appended = await appendJobsToSheet(list, { force: true });
   return { ...appended, sheetName: reset.sheetName || sheetName };
+}
+
+/** Remembered ids are capped; the web app still skips links already on the tab. */
+const LEDGER_MAX = 20000;
+
+function parseLedger(raw, target) {
+  try {
+    const l = JSON.parse(raw || "{}");
+    if (l.target === target && Array.isArray(l.ids)) return l.ids.map(String);
+  } catch {
+    /* unreadable = start again; the web app skips duplicates */
+  }
+  return [];
+}
+
+/**
+ * Write the CSV jobs to the sheet as config.sheetMode says. `ledger` is the string returned by the
+ * last call: the ids already sent to this tab, so a row the user deleted does not come back.
+ * @param {object[]} jobs
+ * @param {string | null} ledger
+ */
+export async function writeJobsSheet(jobs = [], ledger = null) {
+  const list = Array.isArray(jobs) ? jobs.filter(Boolean) : [];
+  const target = `${spreadsheetIdFromUrl(config.jobsSheetUrl)}|${String(config.jobsSheetName).trim()}`;
+  let known = [];
+  let result;
+  if (config.sheetMode === "replace") {
+    result = await replaceJobsSheet(list);
+    // Nothing was cleared: keep what we knew.
+    if (!result.doneIds) return { ...result, mode: "replace", ledger };
+  } else {
+    known = parseLedger(ledger, target);
+    const sent = new Set(known);
+    result = await appendJobsToSheet(list.filter((j) => !sent.has(String(j.id))));
+  }
+  const ids = [...known, ...(result.doneIds || [])].slice(-LEDGER_MAX);
+  return { ...result, mode: config.sheetMode, ledger: JSON.stringify({ target, ids }) };
 }

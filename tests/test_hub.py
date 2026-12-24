@@ -115,6 +115,8 @@ def test_brand_images_public_fixed_list(setup):
     _, _, c = setup
     r = c.get("/brand/icon-64.png")
     assert r.status_code == 200 and r.headers["content-type"] == "image/png"
-    assert c.get("/favicon.ico").status_code == 200
+    fav = c.get("/favicon.ico")
+    assert fav.status_code == 200 and fav.headers["content-type"] == "image/gif" and fav.content[:4] == b"GIF8"
+    assert c.get("/brand/star.gif").content == fav.content
     assert c.get("/brand/..%2Fapp.py").status_code == 404
     assert c.get("/brand/nope.png").status_code == 404

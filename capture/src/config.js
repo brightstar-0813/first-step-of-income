@@ -165,6 +165,8 @@ export const config = {
    * SYNC_JOBS_SHEET=true) AND sets the web-app URL.
    */
   syncJobsSheet: bool("SYNC_JOBS_SHEET", "syncJobsSheet", false),
+  /** `append` = add jobs not sent before, keep existing rows; `replace` = clear the tab and refill it. */
+  sheetMode: str("SHEET_MODE", "sheetMode", "append").toLowerCase() === "replace" ? "replace" : "append",
   jobsSheetWebappUrl: str("JOBS_SHEET_WEBAPP_URL", "jobsSheetWebappUrl", ""),
   jobsSheetUrl: str("JOBS_SHEET_URL", "jobsSheetUrl", ""),
   jobsSheetName: str("JOBS_SHEET_NAME", "jobsSheetName", track.jobsSheetName),

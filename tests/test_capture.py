@@ -30,17 +30,23 @@ def test_dir_mode_unchanged(tmp_path):
 def test_sheet_off_by_default(tmp_path):
     cm = CaptureManager([{"name": "fs", "track": "fs", "home": str(tmp_path)}])
     row = cm.list()[0]
-    assert row["track"] == "fs" and row["sheet"] is False and row["schedule"] == []
+    assert row["track"] == "fs" and row["sheet"] is False and row["sheet_mode"] == "append" and row["schedule"] == []
 
 
 def test_clean_settings_rules():
-    s = clean_settings({}, {"jobsSheetWebappUrl": "https://script.google.com/macros/s/X/exec",
+    sheet = "https://docs.google.com/spreadsheets/d/T/edit"
+    s = clean_settings({}, {"jobsSheetWebappUrl": "https://script.google.com/macros/s/X/exec", "jobsSheetUrl": sheet,
                             "syncJobsSheet": True, "jobsSheetName": "Jobs"})
     assert s["syncJobsSheet"] is True and s["jobsSheetName"] == "Jobs"
     with pytest.raises(ValueError):
         clean_settings({}, {"jobsSheetUrl": "http://docs.google.com/x"})
     with pytest.raises(ValueError):
-        clean_settings({}, {"syncJobsSheet": True})                     # needs the web-app URL
+        clean_settings({}, {"syncJobsSheet": True, "jobsSheetUrl": sheet})   # needs the web-app URL
+    with pytest.raises(ValueError):                                    # ... and the sheet URL
+        clean_settings({}, {"syncJobsSheet": True, "jobsSheetWebappUrl": s["jobsSheetWebappUrl"]})
+    assert clean_settings(s, {"sheetMode": "replace"})["sheetMode"] == "replace"
+    with pytest.raises(ValueError):
+        clean_settings(s, {"sheetMode": "wipe"})
     with pytest.raises(ValueError):
         clean_settings(s, {"jobsSheetWebappUrl": ""})                   # clearing it while sync is on
     off = clean_settings(s, {"syncJobsSheet": False, "jobsSheetWebappUrl": ""})
@@ -105,7 +111,9 @@ def test_info_and_set_settings_via_engine(tmp_path):
         info = await cm.info("fs")
         assert info["track"] == "fs" and info["syncJobsSheet"] is False and "home" not in info
         res = await cm.set_settings("fs", {"jobsSheetWebappUrl": "https://script.google.com/macros/s/T/exec",
-                                           "syncJobsSheet": True, "diceMode": "api"})
+                                           "jobsSheetUrl": "https://docs.google.com/spreadsheets/d/T/edit",
+                                           "syncJobsSheet": True, "sheetMode": "replace", "diceMode": "api"})
+        assert res["sheetMode"] == "replace" and cm.list()[0]["sheet_mode"] == "replace"
         assert res["syncJobsSheet"] is True and res["jobsSheetWebappUrlSet"] is True and res["diceMode"] == "api"
         assert "script.google" not in json.dumps(res)
     asyncio.run(go())

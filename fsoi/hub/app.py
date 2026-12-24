@@ -82,7 +82,8 @@ def create_app(db: HubDB, admin_key: str = "", require_key: bool = False) -> Fas
             "Cache-Control": "no-store", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff"})
 
-    BRAND = {f.name: f for f in (STATIC / "brand").glob("*.png")}
+    BRAND_TYPES = {".png": "image/png", ".gif": "image/gif"}
+    BRAND = {f.name: f for f in (STATIC / "brand").iterdir() if f.suffix in BRAND_TYPES}
 
     @app.get("/brand/{name}")
     def brand(name: str):
@@ -90,12 +91,12 @@ def create_app(db: HubDB, admin_key: str = "", require_key: bool = False) -> Fas
         f = BRAND.get(name)
         if not f:
             raise HTTPException(404)
-        return FileResponse(f, media_type="image/png", headers={
+        return FileResponse(f, media_type=BRAND_TYPES[f.suffix], headers={
             "Cache-Control": "public, max-age=86400", "X-Content-Type-Options": "nosniff"})
 
     @app.get("/favicon.ico")
     def favicon():
-        return brand("icon-64.png")
+        return brand("star.gif")
 
     @app.get("/api/health")
     def health(request: Request):

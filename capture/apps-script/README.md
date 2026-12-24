@@ -1,8 +1,8 @@
 # Google Sheet web app (optional)
 
 Writing captured jobs to a Google Sheet is **off by default**. Turn it on per
-track in the dashboard (Captures → *Write to Google Sheet*) or with
-`SYNC_JOBS_SHEET=true`, and give it **your own** sheet:
+track in the dashboard (Captures → Settings → *Output*) or with
+`SYNC_JOBS_SHEET=true` (and `SHEET_MODE=append` or `replace`), and give it **your own** sheet:
 
 1. Open your spreadsheet → **Extensions → Apps Script**, paste [`Code.gs`](Code.gs).
 2. **Deploy → New deployment → Web app** (execute as you; access as needed).

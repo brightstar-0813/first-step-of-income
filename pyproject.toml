@@ -18,4 +18,4 @@ include = ["fsoi*"]
 
 [tool.setuptools.package-data]
 "fsoi.agent" = ["js/*.js"]
-"fsoi.hub" = ["static/*"]
+"fsoi.hub" = ["static/*", "static/brand/*"]

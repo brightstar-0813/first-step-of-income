@@ -14,7 +14,7 @@ function run(track, code, settings) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "fsoi-cap-"));
   if (settings) fs.writeFileSync(path.join(home, "settings.json"), JSON.stringify(settings));
   const env = { ...process.env, FSOI_CAPTURE_HOME: home, FSOI_TRACK: track };
-  for (const k of Object.keys(env)) if (/^(SYNC_JOBS_SHEET|JOBS_SHEET_|BID_TRACKING_|SEARCH_Q)/.test(k)) delete env[k];
+  for (const k of Object.keys(env)) if (/^(SYNC_JOBS_SHEET|SHEET_MODE|JOBS_SHEET_|BID_TRACKING_|SEARCH_Q)/.test(k)) delete env[k];
   try {
     const out = execFileSync(process.execPath, ["--input-type=module", "-e", code], { cwd: root, env, encoding: "utf8" });
     return JSON.parse(out.trim().split("\n").pop());
@@ -82,4 +82,56 @@ test("settings.json turns sheet writing on and picks sources", () => {
   assert.equal(c.dice, false);
   assert.equal(c.remotive, true);
   assert.equal(c.diceMode, "api");
+});
+
+// A stand-in for the Apps Script web app: one tab, dedupes by link like Code.gs.
+const SHEET = `
+import http from "node:http";
+import { config } from "./src/config.js";
+import { writeJobsSheet } from "./src/sheet-append.js";
+let rows = [{ link: "mine" }]; const actions = [];
+const srv = http.createServer((q, r) => { let b = ""; q.on("data", (c) => (b += c)); q.on("end", () => {
+  const d = JSON.parse(b); actions.push(d.action); let out = { ok: true };
+  if (d.action === "replaceWarehouse") rows = [];
+  else if (d.jobLink === globalThis.failLink) out = { ok: false, error: "boom" };
+  else if (rows.some((x) => x.link === d.jobLink)) out.duplicate = true;
+  else rows.push({ link: d.jobLink });
+  r.end(JSON.stringify(out)); }); });
+await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
+config.jobsSheetWebappUrl = "http://127.0.0.1:" + srv.address().port;
+const job = (n) => ({ id: "j" + n, title: "T" + n, organization: "C", url: "u" + n });
+const links = () => rows.map((x) => x.link).join(",");
+globalThis.failLink = "u2";
+const a = await writeJobsSheet([job(1), job(2)], null);
+const first = links();
+globalThis.failLink = "";
+rows = rows.filter((x) => x.link !== "u1");            // the user deletes a row
+const b = await writeJobsSheet([job(1), job(2), job(3)], a.ledger);
+const second = links();
+config.jobsSheetName = "Other";
+const c = await writeJobsSheet([job(1)], b.ledger);     // another tab starts fresh
+srv.close(); srv.closeAllConnections?.();
+console.log(JSON.stringify({ mode: config.sheetMode, first, second, failed: a.failed, other: c.total, actions }));`;
+const SHEET_SET = { syncJobsSheet: true, jobsSheetUrl: "https://docs.google.com/spreadsheets/d/T/edit" };
+
+test("append (default) keeps existing rows, retries failures, never re-adds a deleted row", () => {
+  const r = run("sf", SHEET, SHEET_SET);
+  assert.equal(r.mode, "append");
+  assert.equal(r.first, "mine,u1");
+  assert.equal(r.failed, 1);
+  assert.equal(r.second, "mine,u2,u3");
+  assert.equal(r.other, 1);
+  assert.ok(!r.actions.includes("replaceWarehouse"));
+});
+
+test("replace clears the tab and refills it every run", () => {
+  const r = run("sf", SHEET, { ...SHEET_SET, sheetMode: "replace" });
+  assert.equal(r.first, "u1");
+  assert.equal(r.second, "u1,u2,u3");
+});
+
+test("CSV only never contacts the sheet", () => {
+  const r = run("sf", SHEET, { ...SHEET_SET, syncJobsSheet: false });
+  assert.deepEqual(r.actions, []);
+  assert.equal(r.second, "mine");
 });

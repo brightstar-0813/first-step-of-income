@@ -15,8 +15,8 @@ agent.toml::
     # cmd = ["node", "src\\capture.js"], csv = 'download\\jobs_latest.csv'
 
 Track settings live in ``<home>/settings.json`` on this device only (never on the hub): sources,
-queries, titles, Dice mode, schedule and the Google Sheet output, which is OFF until the user turns
-it on. Sheet addresses are only ever reported as set / not set. Log tails are masked (emails,
+queries, titles, Dice mode, schedule and the output: CSV only (default), or CSV plus a Google Sheet tab
+(``syncJobsSheet``) that is appended to or replaced (``sheetMode``). Sheet addresses are only ever reported as set / not set. Log tails are masked (emails,
 tokens, long digit runs) before they leave the device.
 """
 from __future__ import annotations
@@ -44,7 +44,8 @@ MASKS = [(re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "<email>"),
 
 # settings.json keys the dashboard may write; anything else is refused.
 URL_KEYS = ("jobsSheetUrl", "jobsSheetWebappUrl", "bidTrackingSheetUrl")
-STR_KEYS = ("jobsSheetName", "diceMode")
+STR_KEYS = ("jobsSheetName", "diceMode", "sheetMode")
+SHEET_MODES = ("append", "replace")
 BOOL_KEYS = ("syncJobsSheet", "excludeBidTrackingSheet")
 LIST_KEYS = ("searchQueries", "roleTitles")
 NUM_KEYS = {"recentDays": (1, 60), "maxPages": (1, 50)}
@@ -150,7 +151,8 @@ class CaptureProject:
 
     def summary(self) -> dict:
         s = self.read_settings()
-        return {"sheet": bool(s.get("syncJobsSheet")), "schedule": self.times()}
+        return {"sheet": bool(s.get("syncJobsSheet")), "sheet_mode": s.get("sheetMode") or "append",
+                "schedule": self.times()}
 
 
 def clean_settings(current: dict, patch: dict) -> dict:
@@ -171,6 +173,8 @@ def clean_settings(current: dict, patch: dict) -> dict:
             v = str(v or "").strip()[:120]
             if k == "diceMode" and v not in ("browser", "api"):
                 raise ValueError("diceMode must be browser or api")
+            if k == "sheetMode" and v not in SHEET_MODES:
+                raise ValueError("sheetMode must be append or replace")
             if v:
                 out[k] = v
             else:
@@ -199,6 +203,8 @@ def clean_settings(current: dict, patch: dict) -> dict:
             raise ValueError(f"unknown setting {k!r}")
     if out.get("syncJobsSheet") and not out.get("jobsSheetWebappUrl"):
         raise ValueError("set the Apps Script web-app URL before turning sheet writing on")
+    if out.get("syncJobsSheet") and not re.search(r"/spreadsheets/d/[\w-]+", out.get("jobsSheetUrl") or ""):
+        raise ValueError("set the Google Sheet URL (…/spreadsheets/d/…) before turning sheet writing on")
     return out
 
 

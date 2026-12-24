@@ -25,6 +25,7 @@ console.log(
     maxPages: config.maxPages,
     diceMode: config.diceMode,
     syncJobsSheet: config.syncJobsSheet,
+    sheetMode: config.sheetMode,
     jobsSheetName: config.jobsSheetName,
     excludeBidTrackingSheet: config.excludeBidTrackingSheet,
     jobsSheetWebappUrlSet: Boolean(config.jobsSheetWebappUrl),
