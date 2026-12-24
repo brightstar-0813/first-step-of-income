@@ -14,7 +14,8 @@ async (row) => {
     catch (e) { /* tab gone */ }
   }
   return { person: document.querySelector('#profileSelect')?.value || null,
-    aiProvider: d.ai_provider || 'codex', submit: !!d.allowSubmitOnAssist, mode: d.batch_run_mode || 'generate',
+    aiProvider: d.ai_provider || 'codex', submit: !!d.allowSubmitOnAssist, modeSet: !!d.batch_run_mode,
+    mode: d.batch_run_mode || (document.querySelector('#batchModeApply')?.getAttribute('aria-pressed') === 'true' ? 'apply' : 'generate'),
     batch: typeof d.batch_state === 'object' ? d.batch_state?.state : (d.batch_state || 'idle'),
     status, statusRow: m ? Number(m[1]) : null, heldTabs: tabs,
     row: j && { csvRow: j.csvRow, company: j.company || '', title: String(j.title || '').slice(0, 120),

@@ -32,8 +32,10 @@
   aside { background: var(--panel); border-right: 1px solid var(--line); padding: 18px 12px; position: sticky; top: 0; height: 100vh;
           display: flex; flex-direction: column; gap: 4px; }
   .brand { display: flex; align-items: center; gap: 10px; padding: 4px 10px 18px; }
-  .logo { width: 32px; height: 32px; border-radius: 9px; object-fit: cover; flex: none;
-          box-shadow: 0 0 0 1px rgba(255,255,255,.08), 0 2px 10px rgba(250,204,21,.18); }
+  .logo { width: 36px; height: 36px; object-fit: contain; flex: none; }
+  .side-art { flex: 0 1 auto; min-height: 0; margin-top: auto; padding: 12px 10px 0; display: flex; justify-content: center; }
+  .side-art img { display: block; width: 100%; max-height: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 14px;
+                  box-shadow: 0 6px 24px rgba(250,204,21,.14); }
   .panel-h.login-h { flex-direction: column; align-items: center; text-align: center; gap: 10px; }
   .hero { width: 132px; height: auto; border-radius: 16px; box-shadow: 0 6px 28px rgba(250,204,21,.18); }
   .brand b { display: block; font-size: 14px; } .brand span { font-size: 11px; color: var(--muted); }
@@ -43,7 +45,7 @@
   .nav.on { background: var(--chip); color: var(--text); font-weight: 600; }
   .nav svg { width: 17px; height: 17px; flex: none; }
   .nav .count { margin-left: auto; background: var(--err); color: #fff; border-radius: 999px; font-size: 11px; padding: 0 7px; font-weight: 600; }
-  .side-foot { margin-top: auto; padding: 10px; font-size: 12px; color: var(--muted); display: grid; gap: 8px; }
+  .side-foot { flex: none; padding: 10px; font-size: 12px; color: var(--muted); display: grid; gap: 8px; }
   main { padding: 22px 28px 40px; min-width: 0; }
   header.top { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
   header.top h1 { font-size: 20px; margin: 0; font-weight: 650; letter-spacing: -.01em; }
@@ -80,7 +82,8 @@
   .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--panel-2); }
   .seg button { border: 0; background: none; padding: 5px 11px; cursor: pointer; font-size: 12.5px; font-weight: 550; color: var(--muted); }
   .seg button + button { border-left: 1px solid var(--line); }
-  .seg button.on { background: var(--accent); color: #fff; }
+  .seg button.on { background: var(--accent); color: #fff; font-weight: 650; }
+  .seg button.on::before { content: "✓ "; }
   .seg button:disabled { cursor: not-allowed; opacity: .5; }
   .switch { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; border: 0; background: none; padding: 0; font-size: 13px; }
   .switch .track { width: 34px; height: 19px; border-radius: 999px; background: var(--line); position: relative; transition: .15s; }
@@ -148,10 +151,11 @@
   .login .panel { width: min(400px, 100%); }
   .login form { display: grid; gap: 12px; }
 
+  @media (max-height: 560px) { .side-art { visibility: hidden; } }
   @media (max-width: 860px) {
     .app { grid-template-columns: 1fr; }
     aside { position: static; height: auto; flex-direction: row; flex-wrap: wrap; padding: 10px; gap: 2px; }
-    .brand { padding: 4px 8px; width: 100%; } .side-foot { display: none; }
+    .brand { padding: 4px 8px; width: 100%; } .side-foot, .side-art { display: none; }
     .nav { width: auto; padding: 7px 10px; } .nav span.lbl { font-size: 13px; }
     main { padding: 16px; }
   }
@@ -247,8 +251,9 @@ function signOut(expired) { localStorage.removeItem(KEY_STORE); key = ""; try { 
 // ---------- shell ----------
 function shell() {
   document.getElementById("root").innerHTML = `<div class="app">
-    <aside aria-label="Sections"><div class="brand"><img class="logo" src="/brand/icon-64.png" alt=""><div><b>First Step of Income</b><span>Control hub</span></div></div>
+    <aside aria-label="Sections"><div class="brand"><img class="logo" src="/brand/star.gif" alt=""><div><b>First Step of Income</b><span>Control hub</span></div></div>
       ${TABS.map(([id, label]) => `<button class="nav" data-tab="${id}">${svg(id)}<span class="lbl">${label}</span><span id="n-${id}"></span></button>`).join("")}
+      <div class="side-art"><img src="/brand/logo.png" alt="BrightStar"></div>
       <div class="side-foot"><span class="live" id="live"><i></i><span>connecting…</span></span>
         <button class="btn ghost sm" data-signout="1">Sign out of this browser</button></div>
     </aside>
@@ -293,7 +298,7 @@ function botCard(d, b, orch) {
       <div class="fact"><div class="l">Status</div><div class="v">${esc(s.status || "—")}</div>${s.now ? `<div class="muted" style="font-size:12px">${esc(s.now)}</div>` : ""}</div>
       <div class="fact"><div class="l">Queue</div><div class="v">${by}</div></div>
       <div class="fact"><div class="l">Applied</div><div class="v">${esc(s.applied ?? "—")}</div></div>
-      <div class="fact"><div class="l">Batch mode</div><div class="v">${s.mode === "apply" ? "Generate + Apply" : s.mode === "generate" ? "Generate" : esc(s.mode || "—")}</div></div>
+      <div class="fact"><div class="l">Batch mode</div><div class="v">${s.mode === "apply" ? "Generate + Apply" : s.mode === "generate" ? "Generate" : esc(s.mode || "—")}</div>${s.modeSet === false ? `<div class="muted" style="font-size:12px">bot default, not chosen yet</div>` : ""}</div>
       <div class="fact"><div class="l">Auto submit</div><div class="v">${s.submit ? "On" : "Off"}</div></div>
     </div>
     ${att.length ? `<div class="attn"><h4>Needs attention · ${att.length}</h4><ul>${att.map(a => `<li>${esc(a)}</li>`).join("")}</ul></div>` : ""}
@@ -303,12 +308,12 @@ function botCard(d, b, orch) {
         <button class="btn" ${A("bot.pause")} ${off || (idle ? "disabled" : "")}>Pause</button>
         <button class="btn danger" ${A("bot.stop")} data-c-title="Stop batch for ${esc(pretty(p))}?" data-c-text="The current row is left as it is." data-c-ok="Stop batch" data-c-danger="1" ${off || (idle ? "disabled" : "")}>Stop</button></div>
       <div class="group"><span class="gl">Mode</span><div class="seg" role="group" aria-label="Batch mode">
-        <button class="${s.mode === "generate" ? "on" : ""}" ${A("bot.set_mode", { mode: "generate" })} data-c-title="Switch ${esc(pretty(p))} to Generate?" data-c-text="Builds resumes and files only; nothing is submitted." ${off}>Generate</button>
-        <button class="${s.mode === "apply" ? "on" : ""}" ${A("bot.set_mode", { mode: "apply" })} data-c-title="Switch ${esc(pretty(p))} to Generate + Apply?" data-c-text="The bot builds files and then applies." ${off}>Generate + Apply</button></div></div>
+        <button class="${s.mode === "generate" ? "on" : ""}" aria-pressed="${s.mode === "generate"}" ${A("bot.set_mode", { mode: "generate" })} data-c-title="Switch ${esc(pretty(p))} to Generate?" data-c-text="Builds resumes and files only; nothing is submitted." ${off}>Generate</button>
+        <button class="${s.mode === "apply" ? "on" : ""}" aria-pressed="${s.mode === "apply"}" ${A("bot.set_mode", { mode: "apply" })} data-c-title="Switch ${esc(pretty(p))} to Generate + Apply?" data-c-text="The bot builds files and then applies." ${off}>Generate + Apply</button></div></div>
       <div class="group"><span class="gl">Auto submit</span>
         <button class="switch ${s.submit ? "on" : ""}" role="switch" aria-checked="${!!s.submit}" aria-label="Allow auto submit"
           ${A("bot.set_submit", { on: !s.submit })} ${s.submit ? "" : `data-c-title="Turn auto submit ON for ${esc(pretty(p))}?" data-c-text="The bot will submit applications on supported sites without asking."`} ${off}><span class="track"></span>${s.submit ? "On" : "Off"}</button></div>
-      ${b.source ? sourceGroup(d, p, b.source, A, off || (idle ? "" : "disabled")) : ""}
+      ${b.source ? sourceGroup(d, b, b.source, A, off || (idle ? "" : "disabled")) : ""}
       <div class="group"><span class="gl">Agent</span><div class="seg" role="group" aria-label="Agent mode">
         ${["off", "observe", "drive"].map(m => `<button class="${(o.mode || "observe") === m ? "on" : ""}" data-orch="${esc(p)}" data-mode="${m}" data-dev="${esc(d.id)}" ${off}>${m[0].toUpperCase() + m.slice(1)}</button>`).join("")}
       </div></div>
@@ -317,28 +322,48 @@ function botCard(d, b, orch) {
 
 // Job source of a bot: b.source = { source, jobsTab, jobsSheetSet, bidSheetSet, webAppSet, csvSet, csvFile } (addresses only as set / not set)
 let sheetEdit = null;
-function sourceGroup(d, p, src, A, off) {
-  const sheet = src.source === "sheet", ready = sheet ? src.jobsSheetSet && src.webAppSet : src.csvSet;
-  const from = sheet ? (src.jobsSheetSet ? `tab ${src.jobsTab || "from the link"}` : "no jobs sheet set") : src.csvFile || (src.csvSet ? "CSV source set" : "no CSV pinned in the bot");
+const capPick = {};                                  // "device|person" -> capture name, or "@pin" = the CSV pinned in the bot
+function csvChoices(d, src) {
+  const caps = (d.state?.captures || []).filter(c => c.rows > 0 && !c.running)
+    .map(c => ({ v: c.name, track: c.track, label: `${TRACK_LABEL[c.track] || c.name} · ${c.rows} jobs · ${when(c.csv_mtime)}` }));
+  return src.csvSet ? [...caps, { v: "@pin", label: `Pinned in the bot · ${src.csvFile || "CSV source"}` }] : caps;
+}
+function csvChosen(d, b) {
+  const all = csvChoices(d, b.source);
+  return all.find(c => c.v === capPick[`${d.id}|${b.person}`]) || all.find(c => c.track && c.track === b.track) || all[0];
+}
+function sourceGroup(d, b, src, A, off) {
+  const p = b.person;
+  const sheet = src.source === "sheet", pick = sheet ? null : csvChosen(d, b), ready = sheet ? src.jobsSheetSet && src.webAppSet : !!pick;
+  const from = sheet ? (src.jobsSheetSet ? `tab ${src.jobsTab || "from the link"}` : "no jobs sheet set") : pick ? "" : "no captured jobs yet: run a capture first";
+  const off_ = pick?.track && b.track && pick.track !== b.track;
+  const text = sheet ? "The jobs in the sheet REPLACE the current queue." : pick?.v === "@pin" ? "The bot re-reads its pinned CSV and adds new jobs to the queue."
+    : `${off_ ? `These are ${TRACK_LABEL[pick.track]} jobs, but ${pretty(p)} is on the ${TRACK_LABEL[b.track] || b.track} track. ` : ""}The captured jobs REPLACE the current queue.`;
   return `<div class="group"><span class="gl">Job source</span><div class="seg" role="group" aria-label="Job source">
       <button class="${sheet ? "" : "on"}" ${A("bot.set_source", { source: "csv" })} ${off}>CSV</button>
       <button class="${sheet ? "on" : ""}" ${A("bot.set_source", { source: "sheet" })} ${off}>Google Sheet</button></div>
-    <button class="btn" ${A("bot.load_jobs", { source: src.source })} data-c-title="Load jobs for ${esc(pretty(p))}?" data-c-ok="Load jobs"
-      data-c-text="${sheet ? "The jobs in the sheet REPLACE the current queue." : "The bot re-reads its CSV and adds new jobs to the queue."} The batch is not started." ${off || (ready ? "" : "disabled")}>Load jobs</button>
-    <button class="btn" data-sheetedit="${esc(p)}" data-dev="${esc(d.id)}" ${off}>Sheets</button>
-    <span class="muted" style="font-size:12px">${esc(from)}</span></div>`;
+    ${sheet || !pick ? "" : `<select class="input" data-cappick="${esc(d.id)}|${esc(p)}" aria-label="Captured jobs to load" ${off}>${csvChoices(d, src).map(c =>
+      `<option value="${esc(c.v)}" ${c.v === pick.v ? "selected" : ""}>${esc(c.label)}</option>`).join("")}</select>`}
+    <button class="btn" ${A("bot.load_jobs", sheet ? { source: "sheet" } : pick?.v === "@pin" ? { source: "csv" } : { source: "capture", capture: pick?.v })} ${off_ ? `data-c-danger="1"` : ""} data-c-title="Load jobs for ${esc(pretty(p))}?" data-c-ok="Load jobs"
+      data-c-text="${esc(text)} The batch is not started." ${off || (ready ? "" : "disabled")}>Load jobs</button>
+    <button class="btn" data-sheetedit="${esc(p)}" data-dev="${esc(d.id)}" ${off}>Sheet settings</button>
+    <span class="muted" style="font-size:12px">Bid sheet: ${src.bidSheetSet ? `tab <b>${esc(src.bidTab || "—")}</b>` : "not set"}</span>
+    ${off_ ? `<span class="chip warn"><i></i>${esc(TRACK_LABEL[pick.track])} jobs · ${esc(TRACK_LABEL[b.track] || b.track)} person</span>` : `<span class="muted" style="font-size:12px">${esc(from)}</span>`}</div>`;
 }
 function sheetForm(src) {
   const grid = `display:grid;gap:12px;align-items:start;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))`;
   const field = (id, label, isSet, help) => urlField(id, label, isSet, help, false);
   return `<div class="fact" style="display:grid;gap:12px;padding:12px 14px;margin-top:12px">
+    <div class="l">Bid-tracking sheet · where Ready / Applied rows are written</div><div style="${grid}">
+      ${field("bs-bidUrl", "Bid sheet URL", src.bidSheetSet, "Shared by every person in this bot.")}
+      <label style="display:grid;gap:4px"><span style="font-size:12px;font-weight:600">Bid tab name</span>
+        <input class="input" id="bs-bidTab" maxlength="100" value="${esc(src.bidTab)}" placeholder="Jordan-SF">
+        <span class="muted" style="font-size:12px">Only for this person. Also the folder under Downloads. A missing tab is created.</span></label>
+      ${field("bs-webappUrl", "Apps Script web-app URL", src.webAppSet, "Used for both sheets. Ends in /exec.")}</div>
     <div class="l">Jobs sheet · where the queue is loaded from</div><div style="${grid}">
       ${field("bs-jobsUrl", "Jobs sheet URL", src.jobsSheetSet, "Open the tab in Google Sheets and copy its link (with gid=).")}
       <label style="display:grid;gap:4px"><span style="font-size:12px;font-weight:600">Tab name</span>
         <input class="input" id="bs-jobsTab" maxlength="100" value="${esc(src.jobsTab)}" placeholder="US-SF-Jobs"></label></div>
-    <div class="l">Bid sheet · where Ready / Applied rows are written, shared by every person in this bot</div><div style="${grid}">
-      ${field("bs-bidUrl", "Bid sheet URL", src.bidSheetSet, "")}
-      ${field("bs-webappUrl", "Apps Script web-app URL", src.webAppSet, "Used for both sheets. Ends in /exec.")}</div>
     <div class="toolbar"><button class="btn primary" data-sheetsave="1">Save sheets</button><button class="btn" data-sheetclose="1">Close</button>
       <span class="muted" style="font-size:12px">Saved in the bot on the device; the hub only sees whether they are set.</span></div></div>`;
 }
@@ -727,9 +752,10 @@ document.addEventListener("click", async e => {
   }
   if (ds.sheetclose) { sheetEdit = null; return render(true); }
   if (ds.sheetsave) {
-    const args = { person: sheetEdit.person }, tabEl = document.getElementById("bs-jobsTab");
+    const args = { person: sheetEdit.person };
     for (const k of ["jobsUrl", "bidUrl", "webappUrl"]) { const v = document.getElementById(`bs-${k}`).value.trim(); if (v) args[k] = v; }
-    if (tabEl.value.trim() && tabEl.value.trim() !== tabEl.defaultValue) args.jobsTab = tabEl.value.trim();
+    for (const k of ["jobsTab", "bidTab"]) { const el = document.getElementById(`bs-${k}`), v = el.value.trim(); if (v && v !== el.defaultValue) args[k] = v; }
+    if (/[:\\/?*[\]]/.test(args.bidTab || "")) return toast("A tab name can't contain : \\ / ? * [ ]", true);
     if (Object.keys(args).length === 1) return toast("Nothing to save", true);
     if (args.bidUrl && !(await ask("Change the bid sheet?", "Every person in this bot writes Ready / Applied rows to it from now on.", { ok: "Change" }))) return;
     b.disabled = true;
@@ -761,6 +787,7 @@ document.addEventListener("click", async e => {
 });
 
 document.addEventListener("change", e => {
+  if (e.target.dataset.cappick) { capPick[e.target.dataset.cappick] = e.target.value; e.target.blur(); return render(true); }
   if (e.target.name === "cs-out") document.getElementById("cs-sheet-fields").style.display = e.target.value === "csv" ? "none" : "grid";
 });
 

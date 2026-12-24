@@ -28,8 +28,10 @@ JOBS_FIELDS = {
 BID_FIELDS = {
     "bidUrl": ("#spreadsheetUrl", "spreadsheet_url", _SHEET_URL),
     "webappUrl": ("#sheetsWebAppUrl", "sheets_web_app_url", _WEBAPP_URL),
+    "bidTab": ("#sheetTabName", "bid_tab", re.compile(r"[^:\\/?*\[\]\r\n]{1,100}")),   # this person's tab
 }
-_BUSY = re.compile(r"^(Loading jobs from sheet|Refreshing CSV)")
+_BUSY = re.compile(r"^(Loading jobs from sheet|Refreshing CSV|Parsing CSV|Checking Google Sheet|"
+                   r"Google Sheet not configured|Sheet duplicate check failed)")
 _LOADED = re.compile(r"^(Loaded \d|Sheet \(.*rows|Refreshed|Pinned CSV unchanged|CSV unchanged|No CSV changes|Refresh done)")
 _URL = re.compile(r"https?://\S+")
 
@@ -98,7 +100,7 @@ class BotControl:
         if mode not in ("generate", "apply"):
             raise ValueError("mode must be generate or apply")
         ex = await self.extra(person)
-        if ex["mode"] != mode:
+        if ex["mode"] != mode or not ex.get("modeSet", True):   # also store a choice that equals the default
             await self._click(person, "#batchModeApply" if mode == "apply" else "#batchModeGenerate")
             await asyncio.sleep(1)
             ex = await self.extra(person)
@@ -167,24 +169,42 @@ class BotControl:
         async with Page(self.cdp, await self.bot_target(person), check_url=False) as p:
             return {"source": (await self._pick(p, source))["source"]}
 
-    async def load_jobs(self, person: str, source: str) -> dict:
-        """The bot's own Refresh CSV / Load from sheet. It fills the queue and never starts the batch."""
-        if source not in ("csv", "sheet"):
-            raise ValueError("source must be csv or sheet")
+    async def load_jobs(self, person: str, source: str, path: str | None = None) -> dict:
+        """The bot's own Refresh CSV / Load from sheet, or its Upload jobs CSV with a capture's file (``path``,
+        chosen by the agent, never by the hub). It fills the queue and never starts the batch."""
+        if source not in ("csv", "sheet", "capture"):
+            raise ValueError("source must be csv, sheet or capture")
+        if (source == "capture") != bool(path):
+            raise ValueError("a capture needs its file")
         self.policy.require(person)
         await self._require_idle(person)
         self._lock(person)
         async with Page(self.cdp, await self.bot_target(person), check_url=False) as p:
-            got = await self._pick(p, source)
+            got = await self._pick(p, "sheet" if source == "sheet" else "csv")
             if source == "csv" and not got["csvSet"]:
                 raise RuntimeError("no CSV is pinned: click Pin local CSV once in the bot window")
             if source == "sheet" and not (got["jobsSheetSet"] and got["webAppSet"]):
                 raise RuntimeError("set the jobs sheet URL and the Apps Script web-app URL first (Sheets)")
-            await self._press(p, "#loadSheetJobsBtn" if source == "sheet" else "#csvRefresh", "the load button")
-            status = ""
+            if path:
+                await p.choose_file("#csvFile", path)
+            else:
+                await self._press(p, "#loadSheetJobsBtn" if source == "sheet" else "#csvRefresh", "the load button")
+            status, last, same = "", None, 0
             for _ in range(max(1, int(self.load_wait / max(self.poll, 0.01)))):
                 status = _URL.sub("<url>", (await p.run("bot-extra", None))["status"]).strip()
-                if status and not _BUSY.match(status):
+                if path:                           # the bot stamps each upload; its "Loaded" text is soon replaced
+                    now = await p.run("bot-source", None)
+                    if now["lastIngest"] != got["lastIngest"]:
+                        return {"source": source, "jobs": now["jobs"], "queued": now["queued"],
+                                "status": f"Loaded {now['jobs']} US jobs, {now['queued']} in the queue"
+                                          + (f" (source filter: {now['filter']})" if now["filter"] else "")}
+                done = not path and bool(_LOADED.match(status))
+                same = same + 1 if status == last else 0
+                last = status
+                # Failed: an upload says so; elsewhere any other message that stays.
+                failed = (status.startswith("CSV parse failed") if path else
+                          same >= 4 and status and not _BUSY.match(status) and not _LOADED.match(status))
+                if done or failed:
                     break
                 await asyncio.sleep(self.poll)
             else:
@@ -194,7 +214,8 @@ class BotControl:
         return {"source": source, "status": status[:200]}
 
     async def set_sheets(self, person: str, values: dict) -> dict:
-        """Jobs sheet (this queue's source) and bid sheet + web app (shared by every profile of this bot)."""
+        """Jobs sheet (this queue's source), bid sheet + web app (shared by every profile of this bot) and this
+        person's bid tab (the bot also uses it as the Downloads folder)."""
         self.policy.require(person)
         fields = {**JOBS_FIELDS, **BID_FIELDS}
         clean = {k: str(values[k]).strip() for k in fields if str(values.get(k) or "").strip()}
@@ -202,7 +223,7 @@ class BotControl:
             if not fields[k][2].fullmatch(v):
                 raise ValueError(f"{k}: " + ("use a docs.google.com/spreadsheets link" if fields[k][2] is _SHEET_URL
                                              else "use the script.google.com web-app link that ends in /exec"
-                                             if fields[k][2] is _WEBAPP_URL else "bad tab name"))
+                                             if fields[k][2] is _WEBAPP_URL else "a tab name can't contain : \\ / ? * [ ]"))
         if not clean:
             raise ValueError("nothing to save")
         await self._require_idle(person)
@@ -225,7 +246,7 @@ class BotControl:
                 if before != "sheet":              # saving the URL switches the bot to the sheet
                     await self._pick(p, before)
             got = await p.run("bot-source", None)
-        return {k: got[k] for k in ("source", "jobsTab", "jobsSheetSet", "bidSheetSet", "webAppSet")}
+        return {k: got[k] for k in ("source", "jobsTab", "bidTab", "jobsSheetSet", "bidSheetSet", "webAppSet")}
 
     async def mark_applied(self, person: str, row: int, *, confirmed: bool) -> dict:
         """Rule 3: only after a real confirmation page (``confirmed``). One click, then verify."""

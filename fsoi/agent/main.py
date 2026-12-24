@@ -253,7 +253,9 @@ class Agent:
         if action == "bot.set_source":
             return await bot.set_source(person, str(a["source"]))
         if action == "bot.load_jobs":
-            return await bot.load_jobs(person, str(a["source"]))
+            source = str(a["source"])
+            path = self.captures.csv_for_bot(str(a.get("capture") or "")) if source == "capture" else None
+            return await bot.load_jobs(person, source, path)
         if action == "bot.sheets.set":
             return await bot.set_sheets(person, a)
         if action == "bot.mark_applied":

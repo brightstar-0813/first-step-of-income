@@ -34,8 +34,9 @@ READ_ACTIONS = {"refresh", "ping", "tasks.list", "capture.list", "screen.start",
 CONTROL_ACTIONS = {
     "bot.start", "bot.pause", "bot.stop", "bot.set_mode", "bot.set_submit", "bot.mark_applied",
     "bot.set_source",            # {person, source: csv | sheet}  where the queue is loaded from
-    "bot.load_jobs",             # {person, source}  Refresh CSV / Load from sheet; never starts the batch
-    "bot.sheets.set",            # {person, jobsUrl?, jobsTab?, bidUrl?, webappUrl?}  omitted / "" = keep
+    "bot.load_jobs",             # {person, source: csv | sheet | capture, capture?}  capture = a capture's CSV by name;
+                                 # never starts the batch
+    "bot.sheets.set",            # {person, jobsUrl?, jobsTab?, bidUrl?, bidTab?, webappUrl?}  omitted / "" = keep
     "orchestrator.set",          # {person, mode: off | observe | drive}
     "task.answer",               # {task_id, answer}
     "screen.input",              # {target, kind: click | key | text, ...}  the user solving a CAPTCHA

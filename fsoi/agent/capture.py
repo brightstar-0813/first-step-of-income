@@ -86,6 +86,7 @@ class CaptureProject:
             self.dir = self.dir or str(ENGINE_DIR)
             self.home = self.home or str(default_home(self.track))
             self.cmd = ["node", "src/capture.js", "--track", self.track]
+            self.last = self.last or self.engine_last()
 
     @property
     def builtin(self) -> bool:
@@ -149,6 +150,19 @@ class CaptureProject:
         return [{"source": str(h.get("source", "")), "jobs": int(h.get("jobs") or 0),
                  "status": str(h.get("status", "")), "note": mask(str(h.get("note") or ""))[:160]}
                 for h in meta.get("sources", []) if isinstance(h, dict)]
+
+    def engine_last(self) -> dict:
+        """The last run as the engine recorded it (the agent's own memory is empty after a restart)."""
+        try:
+            run = json.loads((Path(self.home) / "download" / "store.json").read_text(encoding="utf-8"))["runs"][-1]
+            ts = [datetime.fromisoformat(run[k].replace("Z", "+00:00")).timestamp() if run.get(k) else None
+                  for k in ("started_at", "finished_at")]
+        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+            return {}
+        if ts[0] is None:
+            return {}
+        out = {"started": round(ts[0], 1), "exit": "interrupted" if ts[1] is None else 1 if run.get("error") else 0}
+        return {**out, "ended": round(ts[1], 1)} if ts[1] else out
 
     def summary(self) -> dict:
         s = self.read_settings()
@@ -230,6 +244,15 @@ class CaptureManager:
                         **{k: v for k, v in p.last.items() if k != "tail"}, "health": p.health(),
                         "tail": p.last.get("tail", "")})
         return out
+
+    def csv_for_bot(self, name: str) -> str:
+        """The jobs CSV of a capture, for the bot to load. By name only: the hub never sends a path."""
+        p = self._get(name)
+        if self.is_running(name):
+            raise PermissionError(f"capture {name} is running: load its jobs when it is done")
+        if not p.rows()["rows"]:
+            raise FileNotFoundError(f"capture {name} has no jobs yet: run it first")
+        return str(p.csv_path.resolve())
 
     def is_running(self, name: str) -> bool:
         t = self.running.get(name)

@@ -243,7 +243,8 @@ These are the platform hard rules:
 
 - Act only for enabled people (`enabled_persons`).
 - Bot page and service-worker evaluation is read-only: no `chrome.storage` writes, no clicks, no value writes,
-  no `fetch`, never touch passwords. Acting = input events at located positions only.
+  no `fetch`, never touch passwords. Acting = input events at located positions, plus choosing
+  a capture's CSV in the bot's own Upload jobs CSV field.
 - Never LinkedIn (targets, rows, Mark applied).
 - Start only on the user's go; Submit and Batch mode only from the user.
 - Mark applied only after a confirmation page.

@@ -6,6 +6,7 @@ element's on-screen position, found by the read-only ``js/locate.js`` / ``js/for
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 
@@ -114,6 +115,17 @@ class Page:
         await self.click_at(hit["x"], hit["y"])
         await asyncio.sleep(settle)
         return {**hit, "clicked": True}
+
+    async def choose_file(self, css: str, path: str) -> None:
+        """Choose a local file in the page's own file input (what the file dialog does)."""
+        res = await self.cdp.send("Runtime.evaluate", {"expression": f"document.querySelector({json.dumps(css)})"},
+                                  session_id=self.sid)
+        oid = res.get("result", {}).get("objectId")
+        if not oid:
+            raise CDPError(f"no file input {css}")
+        for files in ([], [path]):                  # clear first: the same path again fires no change event
+            await self.cdp.send("DOM.setFileInputFiles", {"files": files, "objectId": oid}, session_id=self.sid)
+            await asyncio.sleep(0.1)
 
     async def fields(self) -> dict:
         return await self.run("form-fields", None) or {"fields": []}

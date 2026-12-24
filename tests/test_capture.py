@@ -127,3 +127,28 @@ def test_slack_webhook_setting(tmp_path):
         with pytest.raises(ValueError):
             clean_settings({}, {"slackWebhookUrl": bad})
     assert "hooks.slack" not in json_brief({"settings": {"slackWebhookUrl": hook}})
+
+
+def test_last_run_survives_an_agent_restart_and_csv_for_bot(tmp_path):
+    def cm():
+        return CaptureManager([{"name": "ai", "track": "ai", "home": str(tmp_path)}])
+    with pytest.raises(FileNotFoundError):
+        cm().csv_for_bot("ai")                                          # never captured
+    with pytest.raises(KeyError):
+        cm().csv_for_bot("..\\..\\secret.csv")                          # a name, never a path
+    d = tmp_path / "download"
+    d.mkdir()
+    run = {"started_at": "2026-12-24T17:48:28.889Z", "finished_at": "2026-12-24T18:03:22.318Z", "error": None}
+    for patch, code in (({}, 0), ({"error": "x"}, 1), ({"finished_at": None}, "interrupted")):
+        (d / "store.json").write_text(json.dumps({"runs": [{**run, **patch}]}), encoding="utf-8")
+        row = cm().list()[0]
+        assert row["exit"] == code and row["started"] == 1798134508.9
+    (d / "jobs_latest.csv").write_text("id,title\n", encoding="utf-8")
+    with pytest.raises(FileNotFoundError):
+        cm().csv_for_bot("ai")                                          # header only
+    (d / "jobs_latest.csv").write_text("id,title\n1,x\n", encoding="utf-8")
+    m = cm()
+    assert Path(m.csv_for_bot("ai")) == (d / "jobs_latest.csv").resolve()
+    m.is_running = lambda name: True
+    with pytest.raises(PermissionError):
+        m.csv_for_bot("ai")
