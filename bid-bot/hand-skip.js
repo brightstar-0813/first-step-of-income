@@ -13,7 +13,7 @@
  * A cover letter is not required (resume-only apply, 2026-11-29).
  */
 export function builtRowHasApplyAttemptsLeft(j = {}, maxAttempts = 3, { ignoreAttempts = false } = {}) {
-  if (!j || j.status !== "done" || j.applied) return false;
+  if (!j || j.status !== "done" || j.applied || j.setAside) return false; // set aside = the user's (set-aside.js)
   if (!(j.jobDir || j.hasFiles)) return false;
   if (!String(j.jdLink || "").trim()) return false;
   if (ignoreAttempts) return true;
@@ -49,6 +49,7 @@ export function handSkipPatch(j, statusText, maxAttempts = 3, { sheetError = "" 
     applyAttempted: true,
     applyAttempts: maxAttempts,
     skippedByHand: true,
+    ...(j?.setAside ? { setAside: false } : {}),
     handSkipPrevStatus: status,
     error: sheetError ? `${statusText} (sheet failed: ${sheetError})` : statusText
   };

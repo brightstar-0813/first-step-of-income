@@ -1,0 +1,14 @@
+() => {
+  // Read-only (apply tab). The dropdown that has the focus: is its menu open, where is the control (a second click
+  // closes it on Greenhouse, where Escape does not), and its options with their centres on screen.
+  const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const a = document.activeElement, id = a?.getAttribute?.('aria-controls') || a?.getAttribute?.('aria-owns');
+  const own = id && document.getElementById(id), said = a?.getAttribute?.('aria-expanded');
+  const all = [...(own || document).querySelectorAll('[role=option]')].filter(shown), c = a?.getBoundingClientRect?.();
+  return { open: said ? said === 'true' : all.length > 0, x: c ? c.x + c.width / 2 : 0, y: c ? c.y + c.height / 2 : 0,
+    options: all.slice(0, 80).map(e => {
+      const r = e.getBoundingClientRect(), box = e.closest('[role=listbox]')?.getBoundingClientRect();
+      return { text: (e.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 160), x: r.x + r.width / 2, y: r.y + r.height / 2,
+        inView: r.y >= 0 && r.bottom <= innerHeight && (!box || (r.y >= box.y - 1 && r.bottom <= box.bottom + 1)) };
+    }) };
+}

@@ -2,6 +2,7 @@ import { PROMPT as coverLetterPrompt } from "./prompts/cover-letter.js";
 import { getEnv } from "./env.js";
 import LOCAL_PEOPLE from "./people/index.js";
 import { personHash } from "./person-export.js";
+import { DATA_CONSENT_KEY, RELOCATE_KEY, withStandingAnswers } from "./set-aside.js";
 import { PROMPT as genericSeniorPrompt } from "./prompts/generic-senior.js";
 import {
   getRoleTrack,
@@ -1694,13 +1695,23 @@ export function personToApplicantInfo(person = {}) {
   return info;
 }
 
+/** Applicant info plus the person's one-time answers (relocation, required data-consent boxes). */
+export async function applicantInfoWithStandingAnswers(person) {
+  const stored = await chrome.storage.local.get([RELOCATE_KEY, DATA_CONSENT_KEY]).catch(() => ({}));
+  return withStandingAnswers(personToApplicantInfo(person), {
+    relocateMap: stored?.[RELOCATE_KEY],
+    dataConsent: stored?.[DATA_CONSENT_KEY],
+    personId: person?.id
+  });
+}
+
 export async function getApplicantInfoForAutofill() {
   const person = await getActivePerson();
   const extras =
     person.autofillExtras && typeof person.autofillExtras === "object" ? person.autofillExtras : {};
   return {
     person,
-    applicantInfo: personToApplicantInfo(person),
+    applicantInfo: await applicantInfoWithStandingAnswers(person),
     credentials: personToAtsCredentials(person),
     extras: { ...extras, ...(person.citizenship ? { citizenship: person.citizenship } : {}) }
   };

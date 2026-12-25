@@ -4,8 +4,8 @@ Steps on the row's apply tab:
  1. CAPTCHA visible → ``captcha`` task, stop (the user solves it on the hub's CAPTCHA screen; the
     orchestrator re-runs the playbook after the task is answered).
  2. The bot's own in-page panel: **Autofill**, then **Custom Q&A** (the bot's AI engine).
- 3. Required fields still empty → ``answers`` (facts → standard answers → LLM for open questions);
-    anything unknown → one ``question`` task listing the labels, stop.
+ 3. Required fields still empty → ``answers`` (the user's saved answers → facts → standard answers → LLM for
+    open questions); anything unknown → one ``question`` task with every such field and its options, stop.
  4. Next / Continue through the wizard (max ``max_steps``).
  5. Submit only if the person's *Allow auto submit* is on — otherwise a ``handoff`` task "ready to submit".
  6. Real confirmation page → **Mark applied** → close the apply tab → **Start** (resume the batch).
@@ -19,13 +19,39 @@ from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 from .actuator import Page
-from .answers import Answer, Answerer, Ask
+from .answers import DECLINE_RE, PLACEHOLDER_RE, Answer, Answerer, Ask, classify, clear_choice, norm
 from .guards import GuardViolation, is_linkedin
 
 log = logging.getLogger("fsoi.playbook")
 
 NEXT_RE = r"^(next|continue|save (and|&) continue|save (and|&) next|next step|proceed|review( application)?|continue to next step)$"
 SUBMIT_RE = r"^(submit( application| my application)?|send application|apply|apply now|finish|complete application)$"
+
+# What the user can do with a row's card. Every row has at most one open card (key ``row_key``).
+ROW_OPTIONS = ["Submitted", "Retry row", "Skip row"]
+
+
+def row_key(person: str, row: int) -> str:
+    return f"{person}:{row}:form"
+
+
+def missing(fields: list[dict]) -> list[dict]:
+    return [f for f in fields if f.get("required") and f.get("empty")]
+
+
+def card_fields(fields: list[dict]) -> list[dict]:
+    """The empty questions as the hub shows them: label, kind, options (no placeholder, no Decline choice
+    except for sexual orientation). Uploads are not answerable there."""
+    out, seen = [], set()
+    for f in fields:
+        label = f.get("label") or ""
+        if f.get("kind") == "file" or not norm(label) or label in seen:
+            continue
+        seen.add(label)
+        decline_ok = classify(label) == "orientation"
+        opts = [o for o in f.get("options") or [] if not PLACEHOLDER_RE.match(o) and (decline_ok or not DECLINE_RE.search(o))]
+        out.append({"label": label, "kind": f.get("kind"), "options": opts[:40]})
+    return out
 
 
 @dataclass
@@ -41,22 +67,24 @@ class Outcome:
 
 class Playbook:
     def __init__(self, cdp, *, scripts, tasks, bot, answerer: Answerer, person: str, row: int, job: dict,
-                 target_id: str, submit_allowed: bool, max_steps: int = 12, panel_timeout: float = 180,
+                 target_id: str, submit_allowed: bool, max_steps: int = 12, panel_timeout: float = 180, panel: bool = True,
                  sleep=asyncio.sleep):
         self.cdp, self.scripts, self.tasks, self.bot = cdp, scripts, tasks, bot
         self.answerer, self.person, self.row, self.job = answerer, person, row, job
         self.target_id, self.submit_allowed = target_id, submit_allowed
         self.max_steps, self.panel_timeout, self.sleep = max_steps, panel_timeout, sleep
+        self.panel = panel                       # False = the bot had its turn; only type the saved answers
         self.steps: list[str] = []
 
     def _label(self) -> str:
         return f"Row {self.row} · {self.job.get('company', '')} · {str(self.job.get('title', ''))[:60]}"
 
-    def _task(self, kind: str, title: str, detail: str = "", options=None, url: str = "") -> str:
+    def _task(self, kind: str, title: str, detail: str = "", options=None, url: str = "",
+              fields: list[dict] | None = None) -> str:
         host = urlparse(url).hostname or ""
         t = self.tasks.add(person=self.person, kind=kind, title=f"{self._label()}: {title}",
-                           detail=(detail + (f"\nTab: {host}" if host else "")).strip(), options=options,
-                           target=self.target_id, row=self.row, key=f"{self.person}:{self.row}:{kind}")
+                           detail=(detail + (f"\nTab: {host}" if host else "")).strip(), options=options or ROW_OPTIONS,
+                           target=self.target_id, row=self.row, key=row_key(self.person, self.row), fields=fields)
         return t["id"]
 
     async def run(self) -> Outcome:
@@ -76,7 +104,7 @@ class Playbook:
             await p.front()
             if (await self._confirmed(p)):
                 return await self._finish(p, "already on a confirmation page")
-            panel_done = False
+            panel_done = not self.panel
             for step in range(self.max_steps):
                 summ = await p.run("form-summary") or {}
                 url = summ.get("url", "")
@@ -133,7 +161,7 @@ class Playbook:
 
     async def _fill_rest(self, p: Page, url: str) -> Outcome | None:
         info = await p.fields()
-        empty = [f for f in info.get("fields", []) if f.get("required") and f.get("empty")]
+        empty = missing(info.get("fields", []))
         if not empty:
             return None
         jd = ""
@@ -142,30 +170,42 @@ class Playbook:
         except Exception:  # noqa: BLE001
             pass
         asks: list[str] = []
+        open_fields: list[dict] = []
         for f in empty:
+            f = await self._find(p, f)
+            if f is None:                            # gone, or answered by another field
+                continue
+            if f["kind"] == "combobox" and not f.get("options"):
+                f = {**f, "options": await self._menu(p, f)}           # what the dropdown really offers
             ans = await asyncio.to_thread(self.answerer.decide, f, jd_text=jd, company=self.job.get("company", ""),
                                           title=self.job.get("title", ""))
             if isinstance(ans, Ask):
                 asks.append(f"{f['label'][:90]} — {ans.reason}" + (f" (options: {', '.join(f.get('options') or [])[:150]})"
                                                                   if f.get("options") else ""))
+                open_fields.append(f)
                 continue
             ok = await self._apply(p, f, ans)
             self.steps.append(f"{'filled' if ok else 'FAILED'} {f['label'][:50]} ({ans.source})")
             if not ok:
-                asks.append(f"{f['label'][:90]} — could not set {ans.value[:40]!r}")
+                asks.append(f"{f['label'][:90]} — could not set the answer")
+                open_fields.append(f)
         if asks:
-            tid = self._task("question", f"{len(asks)} field(s) need an answer", "\n".join(asks), url=url)
+            tid = self._task("question", f"{len(asks)} field(s) need an answer", "\n".join(asks), url=url,
+                             fields=card_fields(open_fields))
             return Outcome("question", "; ".join(asks)[:300], self.steps, tid)
         # verify
         again = await p.fields()
-        still = [f["label"] for f in again.get("fields", []) if f.get("required") and f.get("empty")]
+        left = missing(again.get("fields", []))
+        still = [f["label"] for f in left]
         if still:
-            tid = self._task("handoff", "required fields still empty", "\n".join(s[:90] for s in still), url=url)
+            tid = self._task("handoff", "required fields still empty", "\n".join(s[:90] for s in still), url=url,
+                             fields=card_fields(left))
             return Outcome("handoff", "fields still empty", self.steps, tid)
         return None
 
     async def _apply(self, p: Page, f: dict, ans: Answer) -> bool:
         i, kind = f["i"], f["kind"]
+        await self._close_menu(p)
         if kind in ("radio", "checkbox"):
             if ans.option is None:
                 return False
@@ -177,17 +217,66 @@ class Playbook:
             await p.type_keys(ans.value[:30])
             await p.key("Enter")
         elif kind == "combobox":
-            await p.type_text(ans.value[:80])
-            await self.sleep(1.0)
-            await p.key("Enter")
+            if not await self._pick(p, ans.value):
+                return False
         else:
             await p.select_all()
-            await p.type_text(ans.value)
-            await p.key("Tab")
+            await p.type_text(ans.value)             # no Tab: it opens the next dropdown on Greenhouse
         await self.sleep(0.4)
         cur = (await p.fields()).get("fields", [])
-        now = next((x for x in cur if x["i"] == i and x["label"] == f["label"]), None)
+        now = next((x for x in cur if x["kind"] == kind and x["label"] == f["label"]), None)
         return bool(now) and not now.get("empty")
+
+    @staticmethod
+    async def _find(p: Page, f: dict) -> dict | None:
+        """The same, still empty field as the page lists it now: an answer can add or remove questions above it."""
+        return next((x for x in (await p.fields()).get("fields", []) if x["label"] == f["label"] and x["kind"] == f["kind"]
+                     and x.get("empty")), None)
+
+    async def _close_menu(self, p: Page) -> None:
+        """No menu may stay open: the next click would land on one of its options."""
+        for how in ("click", "Escape", "click"):
+            m = await p.run("menu-options") or {}
+            if not m.get("open"):
+                return
+            if how == "click":
+                await p.click_at(m["x"], m["y"])
+            else:
+                await p.key(how)
+            await self.sleep(0.4)
+        if (await p.run("menu-options") or {}).get("open"):
+            raise RuntimeError("a dropdown menu does not close")
+
+    async def _menu(self, p: Page, f: dict) -> list[str]:
+        """Options of one dropdown: open it, read them, close it. Empty for a search box."""
+        await self._close_menu(p)
+        before = [x["label"] for x in missing((await p.fields()).get("fields", []))]
+        if not await p.click_field(f["i"]):
+            return []
+        await self.sleep(0.6)
+        opts = [o["text"] for o in (await p.run("menu-options") or {}).get("options") or [] if o["text"]]
+        await self._close_menu(p)
+        if [x["label"] for x in missing((await p.fields()).get("fields", []))] != before:
+            raise RuntimeError(f"the form changed while reading the choices of {f['label'][:60]!r}: check it before sending")
+        return opts
+
+    async def _pick(self, p: Page, value: str) -> bool:
+        """Click the one option of the open menu that means ``value``; type to narrow a long or search menu."""
+        for typed in ("", value[:60]):
+            if typed:
+                await p.type_text(typed)
+                await self.sleep(1.2)
+            opts = (await p.run("menu-options") or {}).get("options") or []
+            texts = [o["text"] for o in opts]
+            same = [i for i, t in enumerate(texts) if norm(t) == norm(value)]
+            idx = same[0] if same else clear_choice(texts, value)
+            if idx is not None and opts[idx]["inView"]:
+                await p.click_at(opts[idx]["x"], opts[idx]["y"])
+                await self.sleep(0.4)
+                await self._close_menu(p)
+                return True
+        await self._close_menu(p)
+        return False
 
     async def _advance(self, p: Page) -> bool:
         hit = await p.click(text=NEXT_RE, exact=False, css="button,[role=button],input[type=submit],input[type=button],a")
@@ -196,7 +285,7 @@ class Playbook:
     async def _submit(self, p: Page, url: str) -> Outcome:
         if not self.submit_allowed:
             tid = self._task("handoff", "form complete — ready to submit (Allow auto submit is off)",
-                             "Review and submit, then answer Submitted.", ["Submitted", "Skip row"], url)
+                             "Open the screen, review and submit; it is marked applied when the confirmation page shows.", None, url)
             return Outcome("ready", "submit is off", self.steps, tid)
         hit = await p.click(text=SUBMIT_RE, css="button,[role=button],input[type=submit],input[type=button]")
         if not hit.get("clicked"):
@@ -211,8 +300,7 @@ class Playbook:
             return Outcome("captcha", "after submit", self.steps, tid)
         if await self._confirmed(p):
             return await self._finish(p, "submitted")
-        tid = self._task("handoff", "submitted but no confirmation page seen", "Check the tab; answer Submitted if it went through.",
-                         ["Submitted", "Skip row"], url)
+        tid = self._task("handoff", "submitted but no confirmation page seen", "Open the screen and check it.", None, url)
         return Outcome("handoff", "no confirmation", self.steps, tid)
 
     async def _confirmed(self, p: Page) -> bool:

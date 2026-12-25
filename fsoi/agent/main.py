@@ -17,6 +17,7 @@ import websockets
 
 from .. import protocol as P
 from . import config as config_mod
+from .answers import Facts
 from .botreader import BotReader, ScriptLibrary
 from .cdp import CDPClient, CDPError
 from .chrome import read_active_port
@@ -213,7 +214,17 @@ class Agent:
             await self.push_state()
             return res
         if action == "task.answer":
-            t = self.tasks.answer(str(a["task_id"]), str(a.get("answer", "")))
+            given = {str(k): str(v) for k, v in dict(a.get("fields") or {}).items() if str(v).strip()}
+            t = self.tasks.get(str(a["task_id"]))
+            if t is None:
+                raise KeyError(a["task_id"])
+            if t["status"] != "open":
+                return {"task": t}                             # answered already (a second click or window)
+            if given:
+                self.policy.require(t["person"])
+                known = {f["label"] for f in t.get("fields") or []}
+                Facts.save_answers(self.cfg.home, t["person"], {q: v for q, v in given.items() if q in known})
+            t = self.tasks.answer(t["id"], str(a.get("answer", "")))
             if self.screen and self.screen.target == t.get("target"):
                 await self.screen.stop()
             await self.orch.on_answer(t)

@@ -8,6 +8,8 @@ async () => {
     batch: d.batch_state?.state ?? d.batch_state, mode: document.querySelector('#batchModeApply')?.getAttribute('aria-pressed') === 'true' ? 'apply' : 'generate',
     modeSet: !!d.batch_run_mode, submit: d.allowSubmitOnAssist,
     filter: d.job_channel_filter, by, applied: q.filter(j=>j.applied).length,
+    aside: q.filter(j => j.setAside && !j.applied && !j.skippedByHand).slice(0, 30)
+      .map(j => ({ row: j.csvRow, at: j.setAsideAt || 0 })),
     attention: q.filter(j => j.status==="error" || (j.status==="done" && !j.applied && j.error && !/^Skipped/.test(j.error)))
       .map(j => `${j.csvRow} ${j.company}: ${String(j.error).replace(/\s+/g, " ").trim().slice(0,600)}`) };
 }

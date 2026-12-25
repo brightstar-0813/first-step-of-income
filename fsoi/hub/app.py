@@ -128,7 +128,10 @@ def create_app(db: HubDB, admin_key: str = "", require_key: bool = False) -> Fas
         require_admin(request)
         require_user_intent(request)
         body = await request.json()
-        return await hub.command(device_id, "task.answer", {"task_id": task_id, "answer": str(body.get("answer", ""))[:2000]})
+        given = body.get("fields") if isinstance(body.get("fields"), dict) else {}      # typed answers: relayed, never stored
+        fields = {str(k)[:200]: str(v)[:2000] for k, v in list(given.items())[:40]}
+        return await hub.command(device_id, "task.answer", {"task_id": task_id, "answer": str(body.get("answer", ""))[:2000],
+                                                            **({"fields": fields} if fields else {})})
 
     @app.get("/api/devices/{device_id}/frame")
     def frame(device_id: str, request: Request):

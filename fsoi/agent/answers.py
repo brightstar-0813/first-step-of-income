@@ -12,9 +12,14 @@ Facts file: ``<agent home>/people/<person>.toml`` (local only, never in the repo
     clearance = "None"
     [years]  python = "8"  aws = "6"
     [[qa]]  q = "willing to relocate"  a = "Yes"
+
+Answers the user types on the hub are kept beside it in ``<person>.answers.json`` and reused for the same
+question, so nothing is asked twice.
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 import tomllib
 from dataclasses import dataclass, field
@@ -34,6 +39,7 @@ CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in
     ("sponsorship", r"sponsor|h-?1b|visa status|immigration (support|sponsorship)"),
     ("authorization", r"authori[sz]ed to work|legally (able|eligible|permitted) to work|work authori[sz]ation|"
                       r"right to work|eligible to work|work permit|citizen"),
+    ("relocate", r"\brelocat"),
     ("clearance", r"clearance|polygraph|public trust"),
     ("hispanic", r"hispanic|latin[oax]"),
     ("race", r"\brace\b|ethnicity|ethnic"),
@@ -57,7 +63,7 @@ CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in
     ("open", r"\bwhy\b|describe|tell us|explain|what (interests|excites|makes)|cover letter|summary|additional information|"
              r"anything else|motivat|share|elaborate"),
 ]]
-BACKBONE = {"sponsorship", "authorization", "clearance", "hispanic", "race", "gender", "veteran", "disability",
+BACKBONE = {"relocate", "sponsorship", "authorization", "clearance", "hispanic", "race", "gender", "veteran", "disability",
             "orientation", "years", "identity", "education", "history"}
 EEO = {"hispanic", "race", "gender", "veteran", "disability", "orientation"}
 
@@ -81,16 +87,32 @@ class Ask:
 @dataclass
 class Facts:
     data: dict = field(default_factory=dict)
+    saved: dict = field(default_factory=dict)       # normalized question -> the user's answer
 
     @classmethod
     def load(cls, home: Path, person: str) -> "Facts":
         p = Path(home) / "people" / f"{person}.toml"
-        if not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,80}", person or ""):
+        if not _PERSON.fullmatch(person or ""):
             return cls()
         try:
-            return cls(tomllib.loads(p.read_text(encoding="utf-8-sig")))
+            data = tomllib.loads(p.read_text(encoding="utf-8-sig"))
         except (FileNotFoundError, tomllib.TOMLDecodeError):
-            return cls()
+            data = {}
+        return cls(data, _read_saved(home, person))
+
+    @staticmethod
+    def save_answers(home: Path, person: str, answers: dict[str, str]) -> int:
+        """Keep the user's own answers for the same questions later. The facts file is never rewritten."""
+        if not _PERSON.fullmatch(person or ""):
+            raise ValueError(f"bad person id {person!r}")
+        new = {norm(q): str(a).strip() for q, a in answers.items() if norm(q) and str(a).strip()}
+        if new:
+            p = Path(home) / "people" / f"{person}.answers.json"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            tmp = p.with_suffix(f".{os.getpid()}.tmp")
+            tmp.write_text(json.dumps({**_read_saved(home, person), **new}, indent=1, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, p)
+        return len(new)
 
     def get(self, key: str) -> str | None:
         v = self.data.get(key)
@@ -113,6 +135,17 @@ class Facts:
 
 def norm(s: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9+#$ ]", " ", (s or "").lower())).strip()
+
+
+_PERSON = re.compile(r"[a-z0-9][a-z0-9._-]{0,80}")
+
+
+def _read_saved(home: Path, person: str) -> dict:
+    try:
+        d = json.loads((Path(home) / "people" / f"{person}.answers.json").read_text(encoding="utf-8"))
+        return {str(k): str(v) for k, v in d.items()} if isinstance(d, dict) else {}
+    except (FileNotFoundError, ValueError):
+        return {}
 
 
 def classify(label: str) -> str:
@@ -188,6 +221,28 @@ def pick_option(options: list[str], value: str, *, allow_any: bool = False) -> i
     return None
 
 
+def clear_choice(options: list[str], value: str) -> int | None:
+    """Like ``pick_option``, but a bare yes / no counts only on a real yes / no list: "Yes" must not become
+    "Yes, I live there" when "I would relocate" is offered too."""
+    idx = pick_option(options, value)
+    v = norm(value)
+    if idx is None or not (v in YES or v in NO) or norm(options[idx]) in YES | NO:
+        return idx
+    first = [norm(o).split(" ")[0] for o in options if norm(o) and not PLACEHOLDER_RE.match(o) and not DECLINE_RE.search(o)]
+    return idx if set(first) == {"yes", "no"} and first.count("yes" if v in YES else "no") == 1 else None
+
+
+def relocate_choice(options: list[str], value: str) -> int | None:
+    """The one option about moving that says the same as the person's yes / no; else a clear yes / no."""
+    v = norm(value)
+    if v in YES or v in NO:
+        said = [i for i, o in enumerate(options) if re.search(r"\brelocat|\bmove\b", o, re.I)
+                and bool(re.search(r"\b(no|not|unable|cannot|never)\b|n['’]t\b", o, re.I)) == (v in NO)]
+        if len(said) == 1:
+            return said[0]
+    return clear_choice(options, value)
+
+
 class Answerer:
     def __init__(self, facts: Facts, *, llm=None, profile_summary: str = ""):
         self.facts, self.llm, self.profile_summary = facts, llm, profile_summary
@@ -214,8 +269,14 @@ class Answerer:
         cat = classify(label)
         if kind == "file":
             return Ask("file upload the bot did not fill", "file")
-        value = self.facts.qa(label)
-        source = "facts"
+        value = self.facts.saved.get(norm(label))
+        source = "you" if value is not None else "facts"
+        if value is not None:                       # the user picked this very option for this very question
+            same = [i for i, o in enumerate(options) if norm(o) == norm(value)]
+            if same:
+                return Answer(options[same[0]], source, same[0])
+        else:
+            value = self.facts.qa(label)
         if value is None and cat in BACKBONE:
             value = self.facts.years(label) if cat == "years" else self.facts.get(cat)
             if cat == "authorization" and value is None:
@@ -227,7 +288,8 @@ class Answerer:
             return Ask(f"{what} answer not in the person's facts", cat)
         if value is not None:
             if options:
-                idx = pick_option(options, value, allow_any=(cat == "how_heard"))
+                idx = (relocate_choice(options, value) if cat == "relocate" else clear_choice(options, value) if source == "you"
+                       else pick_option(options, value, allow_any=(cat == "how_heard")))
                 if idx is None:
                     return Ask(f"no option fits {value!r}", cat)
                 return Answer(options[idx], source, idx)

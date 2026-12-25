@@ -127,6 +127,7 @@ import {
 } from "./qa-store.js";
 import { formatAutofillSummary } from "./autofill-summary.js";
 import { canUndoHandSkip, canMarkSkippedByHand } from "./hand-skip.js";
+import { DATA_CONSENT_KEY, RELOCATE_KEY, SET_ASIDE_KEY, isOnByDefault, normalizeRelocate, relocateForPerson } from "./set-aside.js";
 import { OPENAI_QA_ASSIST_KEY } from "./openai.js";
 import { mountThemeSwatches } from "./theme.js";
 import { confirmDialog, jobDetailsDialog } from "./ui-dialog.js";
@@ -414,6 +415,9 @@ const aiProviderOpenaiBtn = document.getElementById("aiProviderOpenai");
 const aiProviderCodexBtn = document.getElementById("aiProviderCodex");
 const aiChatToolsEl = document.getElementById("aiChatTools");
 const aiProviderStateEl = document.getElementById("aiProviderState");
+const setAsideToggleEl = document.getElementById("setAsideToggle");
+const dataConsentToggleEl = document.getElementById("dataConsentToggle");
+const relocateBtns = [...document.querySelectorAll("[data-relocate]")];
 const atsRewriteBtns = [...document.querySelectorAll("[data-ats-rewrites]")];
 let aiProviderCache = AI_PROVIDERS.CHATGPT;
 const humanizeOffBtn = document.getElementById("humanizeOff");
@@ -539,6 +543,7 @@ function setStatus(message) {
 }
 
 function syncActivePersonChip() {
+  renderRelocate();
   const chip = document.getElementById("activePersonChip");
   if (!chip) return;
   const selected = profilesCache.find((p) => p.id === profileSelectEl.value);
@@ -1150,6 +1155,32 @@ function renderAtsRewriteMax(value) {
   }
 }
 
+let relocateMap = {};
+/** Relocation is a fact about the shown person: unset stays unset until the user picks an answer. */
+function renderRelocate() {
+  const now = relocateForPerson(relocateMap, profileSelectEl.value) || "ask";
+  for (const btn of relocateBtns) {
+    btn.classList.toggle("is-active", btn.dataset.relocate === now);
+    btn.setAttribute("aria-pressed", btn.dataset.relocate === now ? "true" : "false");
+  }
+}
+
+async function setRelocate(value) {
+  const id = profileSelectEl.value;
+  if (!id) return;
+  relocateMap = { ...relocateMap, [id]: normalizeRelocate(value) };
+  await chrome.storage.local.set({ [RELOCATE_KEY]: relocateMap });
+  renderRelocate();
+  setStatus(`Open to relocating: ${normalizeRelocate(value) || "ask me"}.`);
+}
+
+function renderFormHandling(data = {}) {
+  if (setAsideToggleEl) setAsideToggleEl.checked = isOnByDefault(data[SET_ASIDE_KEY]);
+  if (dataConsentToggleEl) dataConsentToggleEl.checked = isOnByDefault(data[DATA_CONSENT_KEY]);
+  relocateMap = data[RELOCATE_KEY] && typeof data[RELOCATE_KEY] === "object" ? data[RELOCATE_KEY] : {};
+  renderRelocate();
+}
+
 async function setAtsRewriteMax(value) {
   const max = normalizeAtsRewriteMax(value);
   await chrome.storage.local.set({ [ATS_REWRITE_MAX_KEY]: max });
@@ -1227,6 +1258,9 @@ async function loadSettings() {
     CHATGPT_PACING_KEY,
     AI_PROVIDER_KEY,
     ATS_REWRITE_MAX_KEY,
+    SET_ASIDE_KEY,
+    DATA_CONSENT_KEY,
+    RELOCATE_KEY,
     STRONG_HUMANIZE_MODE_KEY,
     MANUAL_PANEL_OPEN_KEY,
     PROFILE_EDITOR_PANEL_OPEN_KEY,
@@ -1309,6 +1343,7 @@ async function loadSettings() {
   renderAiProvider(storedAiProvider(data[AI_PROVIDER_KEY]));
   renderHumanizeMode(data[STRONG_HUMANIZE_MODE_KEY]);
   renderAtsRewriteMax(data[ATS_REWRITE_MAX_KEY]);
+  renderFormHandling(data);
   const allowBatch = resolveAllowBatch(data);
   renderAllowBatch(allowBatch, { expandManual: false });
   renderMainTab(data[MAIN_TAB_KEY], { persist: false });
@@ -1505,6 +1540,9 @@ function mergeStatusFromQueue(jobs, previousQueue, profileId = "") {
       applied: Boolean(prev.applied || j.applied),
       appliedDate: prev.appliedDate || j.appliedDate || "",
       applyAttempted: Boolean(prev.applyAttempted || j.applyAttempted),
+      setAside: Boolean(prev.setAside),
+      setAsideAt: prev.setAsideAt || 0,
+      setAsideLabels: prev.setAsideLabels || [],
       applyAttempts: Number(prev.applyAttempts || j.applyAttempts || 0),
       inactive: Boolean(prev.inactive || j.inactive),
       profileId: prev.profileId || j.profileId || pid || "",
@@ -2451,6 +2489,12 @@ function renderQueue() {
       inactiveBadge.textContent = "Inactive";
       inactiveBadge.title = "Inactive";
       badges.appendChild(inactiveBadge);
+    } else if (job.setAside && !job.skippedByHand) {
+      const waitBadge = document.createElement("span");
+      waitBadge.className = "badge badge-now";
+      waitBadge.textContent = "Needs you";
+      waitBadge.title = "The form is open in its tab. Finish it, then Mark applied or Mark skipped.";
+      badges.appendChild(waitBadge);
     }
     meta.appendChild(title);
     meta.appendChild(sub);
@@ -2496,7 +2540,7 @@ function renderQueue() {
       markBtn.type = "button";
       markBtn.className = "secondary";
       setIconButton(markBtn, "check", "Mark applied");
-      markBtn.disabled = batchState === "running";
+      markBtn.disabled = batchState === "running" && !job.setAside;
       markBtn.addEventListener("click", () => markJobApplied(job));
       actions.appendChild(markBtn);
     }
@@ -2508,7 +2552,7 @@ function renderQueue() {
       skipMarkBtn.type = "button";
       skipMarkBtn.className = "secondary";
       setIconButton(skipMarkBtn, "skip", "Mark skipped");
-      skipMarkBtn.disabled = batchState === "running";
+      skipMarkBtn.disabled = batchState === "running" && !job.setAside;
       skipMarkBtn.addEventListener("click", () => markJobSkipped(job));
       actions.appendChild(skipMarkBtn);
     }
@@ -5024,6 +5068,21 @@ autofillEnabledToggleEl?.addEventListener("change", () => {
   chrome.storage.local.set({ [AUTOFILL_ENABLED_KEY]: enabled }).catch(() => {});
   setStatus(enabled ? "Autofill on." : "Autofill off.");
 });
+for (const btn of relocateBtns) {
+  btn.addEventListener("click", () => {
+    setRelocate(btn.dataset.relocate).catch((e) => setStatus(String(e.message || e)));
+  });
+}
+setAsideToggleEl?.addEventListener("change", () => {
+  const on = Boolean(setAsideToggleEl.checked);
+  chrome.storage.local.set({ [SET_ASIDE_KEY]: on }).catch(() => {});
+  setStatus(on ? "Unfinished forms are set aside; the batch continues." : "The batch pauses at a form it can't finish.");
+});
+dataConsentToggleEl?.addEventListener("change", () => {
+  const on = Boolean(dataConsentToggleEl.checked);
+  chrome.storage.local.set({ [DATA_CONSENT_KEY]: on }).catch(() => {});
+  setStatus(on ? "Required data-consent boxes: ticked." : "Required data-consent boxes: left for you.");
+});
 for (const btn of atsRewriteBtns) {
   btn.addEventListener("click", () => {
     setAtsRewriteMax(btn.dataset.atsRewrites).catch((e) => setStatus(String(e.message || e)));
@@ -5411,6 +5470,10 @@ chrome.storage.onChanged.addListener((changes, area) => {
   }
   if (changes[INDEED_GRAB_STATUS_KEY]) {
     renderIndeedGrabState(changes[INDEED_GRAB_STATUS_KEY].newValue);
+  }
+  if (changes[RELOCATE_KEY]) {
+    relocateMap = changes[RELOCATE_KEY].newValue || {};
+    renderRelocate();
   }
   if (changes[ATS_REWRITE_MAX_KEY]) renderAtsRewriteMax(changes[ATS_REWRITE_MAX_KEY].newValue);
   if (changes[AI_PROVIDER_KEY] && changes[AI_PROVIDER_KEY].newValue !== undefined) {

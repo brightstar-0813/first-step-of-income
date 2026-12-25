@@ -1,10 +1,10 @@
 {
   "repo": "https://github.com/brightstar-0813/brightstar-bid-bot.git",
   "ref": "develop",
-  "commit": "7c55e000df3223e71345d42f9b1da897ce895841",
-  "commit_date": "2026-12-24T12:08:55-08:00",
-  "subject": "Greenhouse dropdowns: long questions, own option lists, prior-employment option, country is not a state",
+  "commit": "4f342e3683360cbc0d4654e9fd77f9f728257fb9",
+  "commit_date": "2026-12-25T08:33:34-08:00",
+  "subject": "Set unfinished forms aside and keep the batch going",
   "version": "1.9.7",
-  "files": 314,
-  "synced": "2026-12-24T20:09:08+00:00"
+  "files": 316,
+  "synced": "2026-12-25T16:33:52+00:00"
 }

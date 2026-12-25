@@ -63,7 +63,7 @@ import {
   getAutofillContact,
   getPersonSheetConfig,
   getProfileById,
-  personToApplicantInfo,
+  applicantInfoWithStandingAnswers,
   resolveExperienceRulesForPerson,
   resolveRoleTrackForPerson,
   getPersonTemplateChoice,
@@ -310,6 +310,15 @@ import {
   HAND_SKIP_UNDONE_SHEET_STATUS,
   dropRequeuedSheetLinks
 } from "./hand-skip.js";
+import {
+  CLEAR_SET_ASIDE,
+  MAX_SET_ASIDE_TABS,
+  SET_ASIDE_KEY,
+  isOnByDefault,
+  openSetAsideCount,
+  releaseLostSetAside,
+  setAsidePatch
+} from "./set-aside.js";
 import {
   holdApplyTab,
   isTabHeld,
@@ -2944,11 +2953,11 @@ function sameJobVerdictForJob(job, history = null) {
 }
 
 /** Candidate facts the rules need: home state + relocation answer (blank = not permitted). */
-function precheckCandidateContext(person) {
+async function precheckCandidateContext(person) {
   if (!person) return { candidateState: "", willingToRelocate: null };
   let info = {};
   try {
-    info = personToApplicantInfo(person) || {};
+    info = (await applicantInfoWithStandingAnswers(person)) || {};
   } catch {
     info = {};
   }
@@ -2978,7 +2987,7 @@ async function precheckHoldsClearance(person) {
 /** Candidate facts plus the clearance fact (async: reads the Q&A bank). */
 async function precheckContextForPerson(person) {
   return {
-    ...precheckCandidateContext(person),
+    ...(await precheckCandidateContext(person)),
     holdsClearance: await precheckHoldsClearance(person)
   };
 }
@@ -3584,6 +3593,25 @@ function formatUnanswerableSlackMessage(applyResult = {}) {
     parts.push(`Unanswered: ${labels.slice(0, 6).join(" · ")}`);
   }
   return parts.join(" — ").slice(0, 500);
+}
+
+/**
+ * The form could not be finished: keep its tab for the user and let the batch go on (set-aside.js).
+ * False = pause instead: switched off, no tab was kept, or too many forms are waiting already.
+ */
+async function setAsideFailedApply(applyResult, csvRow) {
+  const stored = await chrome.storage.local.get(SET_ASIDE_KEY).catch(() => ({}));
+  if (!isOnByDefault(stored?.[SET_ASIDE_KEY])) return false;
+  const holds = await readHeldTabs();
+  if (!Object.values(holds).some((h) => Number(h?.csvRow) === Number(csvRow))) return false;
+  const waiting = openSetAsideCount(await getQueue(), holds);
+  if (waiting >= MAX_SET_ASIDE_TABS) {
+    applyResult.detail = `${waiting} unfinished forms are already waiting for you. ${applyResult.detail || ""}`.trim();
+    return false;
+  }
+  await updateQueueJob(csvRow, setAsidePatch(applyResult.unansweredLabels));
+  await setStatus(`Row ${csvRow}: set aside for you (${applyResult.detail || "needs review"}). Continuing…`);
+  return true;
 }
 
 async function pauseAfterFailedHostedApply(applyResult, jobLabel = "") {
@@ -10204,7 +10232,15 @@ async function setBatchState(state) {
   await chrome.storage.local.set({ [BATCH_STATE_KEY]: state });
 }
 
-async function updateQueueJob(csvRow, patch) {
+/** One queue write at a time: the user can close a set-aside row while the batch updates another. */
+let queueJobWrite = Promise.resolve();
+function updateQueueJob(csvRow, patch) {
+  const run = queueJobWrite.then(() => writeQueueJob(csvRow, patch));
+  queueJobWrite = run.catch(() => {});
+  return run;
+}
+
+async function writeQueueJob(csvRow, patch) {
   const queue = await getQueue();
   const now = Date.now();
   const next = queue.map((j) =>
@@ -11757,7 +11793,7 @@ async function runBatchLoop(outputDir, { resumed = false } = {}) {
           applyAttempts: hostedApplyAttemptCount(backlog)
         }, backlogBoard);
         if (batchControl.stop) break;
-        if (applyRes?.needsPause) {
+        if (applyRes?.needsPause && !(await setAsideFailedApply(applyRes, backlog.csvRow))) {
           await pauseAfterFailedHostedApply(applyRes, backlog.csvRow);
           return;
         }
@@ -11789,6 +11825,8 @@ async function runBatchLoop(outputDir, { resumed = false } = {}) {
         let statusMsg = failed
           ? `Batch complete — ${done} saved, ${failed} failed (use Start to retry failed rows).`
           : "Batch complete — no pending US jobs left.";
+        const waitingForms = openSetAsideCount(queue, await readHeldTabs());
+        if (waitingForms) statusMsg = `${statusMsg} ${waitingForms} unfinished form${waitingForms === 1 ? "" : "s"} waiting for you.`;
 
         try {
           const cfg = await chrome.storage.local.get(["slack_webhook_url"]);
@@ -12044,7 +12082,7 @@ async function runBatchLoop(outputDir, { resumed = false } = {}) {
             profileId: activePerson?.id || next.profileId || "",
             applyAttempts: hostedApplyAttemptCount(next)
           }, hostedApplyBoard);
-          if (applyRes?.needsPause) {
+          if (applyRes?.needsPause && !(await setAsideFailedApply(applyRes, next.csvRow))) {
             await pauseAfterFailedHostedApply(applyRes, next.csvRow);
             return;
           }
@@ -12271,7 +12309,7 @@ async function runBatchLoop(outputDir, { resumed = false } = {}) {
                   },
                   hostedApplyBoard
                 );
-                if (applyRes?.needsPause) {
+                if (applyRes?.needsPause && !(await setAsideFailedApply(applyRes, next.csvRow))) {
                   await pauseAfterFailedHostedApply(applyRes, next.csvRow);
                   return;
                 }
@@ -15413,6 +15451,7 @@ const RUNTIME_MESSAGE_HANDLERS = {
         }
         await updateQueueJob(csvRow, {
           status: "pending",
+          ...CLEAR_SET_ASIDE,
           attempts: 0,
           error: "",
           jobDir: job.jobDir || "",
@@ -15503,6 +15542,10 @@ const RUNTIME_MESSAGE_HANDLERS = {
       // Clear leftover "running" rows from a killed service worker, and give
       // rows that hit the attempt ceiling a fresh set of attempts.
       await recoverInterruptedBatch("Starting batch…", { retryFailed: true }).catch(() => {});
+      const openHolds = await readHeldTabs();
+      const startQueue = await getQueue();
+      const released = releaseLostSetAside(startQueue, Object.values(openHolds).map((h) => h?.csvRow));
+      if (released.some((j, i) => j !== startQueue[i])) await setQueue(released);
       // Start = the user's go for rows the batch retries; hand-skipped ("On hold") and other
       // held rows keep their tabs.
       await releaseHeldTabsForStart(await getQueue(), MAX_HOSTED_APPLY_ATTEMPTS).catch(() => {});

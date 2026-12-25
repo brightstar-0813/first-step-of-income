@@ -49,15 +49,29 @@ class TaskStore:
                 pass
 
     def add(self, *, person: str, kind: str, title: str, detail: str = "", options: list[str] | None = None,
-            target: str | None = None, key: str | None = None, row: int | None = None) -> dict:
-        """New open task. ``key`` dedupes: an open task with the same key is returned instead."""
+            target: str | None = None, key: str | None = None, row: int | None = None,
+            fields: list[dict] | None = None) -> dict:
+        """New open task. ``key`` dedupes: an open task with the same key is updated and returned instead.
+        ``fields`` = the form questions still empty ({label, kind, options}); never a typed value."""
         if kind not in KINDS:
             raise ValueError(f"bad task kind {kind!r}")
         with self._lock:
             if key:
                 for t in self._data["tasks"]:
                     if t.get("key") == key and t["status"] == OPEN:
-                        return dict(t)
+                        new = {"kind": kind, "title": title[:200], "detail": detail[:2000], "options": list(options or [])[:12],
+                               "target": target or t.get("target"), "fields": list(fields or t.get("fields") or [])[:40]}
+                        if all(t.get(k) == v for k, v in new.items()):
+                            return dict(t)
+                        t.update(new)
+                        self._write()
+                        changed = dict(t)
+                        break
+                else:
+                    changed = None
+                if changed:
+                    self._emit(changed)
+                    return changed
             if kind == "mail":
                 tid = f"M{self._data['next_mail']}"
                 self._data["next_mail"] += 1
@@ -66,6 +80,7 @@ class TaskStore:
                 self._data["next"] += 1
             t = {"id": tid, "person": person, "kind": kind, "title": title[:200], "detail": detail[:2000],
                  "options": list(options or [])[:12], "target": target, "row": row, "key": key,
+                 "fields": list(fields or [])[:40],
                  "status": OPEN, "answer": None, "created": round(self.clock(), 3), "closed": None}
             self._data["tasks"].append(t)
             self._data["tasks"] = self._data["tasks"][-500:]
@@ -105,4 +120,4 @@ class TaskStore:
             return [dict(t) for t in self._data["tasks"][-limit:]][::-1]
 
     def has_open_target(self, target: str) -> bool:
-        return any(t.get("target") == target and t["kind"] in ("captcha", "handoff") for t in self.open())
+        return any(t.get("target") == target and t["kind"] in ("captcha", "handoff", "question") for t in self.open())

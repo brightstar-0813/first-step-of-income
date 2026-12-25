@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 from .actuator import Page
 from .botreader import PERSON_JS, bot_pages
-from .cdp import CDPClient
+from .cdp import CDPClient, CDPError
 from .guards import GuardViolation, PersonPolicy, is_linkedin
 from .lock import OperatorLocks
 
@@ -44,6 +44,9 @@ BOT_SETTINGS = {
     "skipSameCompany": ("jobs", "toggle", "#skipSameCompanyToggle", bool),
     "skipHybrid": ("jobs", "toggle", "#skipHybridOnsiteToggle", bool),
     "autofill": ("jobs", "toggle", "#autofillEnabledToggle", bool),
+    "setAside": ("jobs", "toggle", "#setAsideToggle", bool),
+    "dataConsent": ("jobs", "toggle", "#dataConsentToggle", bool),
+    "relocate": ("settings", "press", '[data-relocate="{v}"]', ("ask", "yes", "no")),      # this person
 }
 # The bot re-reads the engine in the middle of a job, and the source filter rebuilds the queue.
 _IDLE_ONLY = ("engine", "filter")
@@ -61,7 +64,7 @@ class BotControl:
     locks: OperatorLocks
     extension_id: str
     owner: str = OWNER
-    mark_wait: float = 7.0
+    mark_wait: float = 10.0
     load_wait: float = 120.0
     poll: float = 1.0
 
@@ -87,10 +90,13 @@ class BotControl:
         async with Page(self.cdp, await self.bot_target(person), check_url=False) as p:
             return await p.run("bot-extra", row)
 
-    async def _click(self, person: str, css: str) -> dict:
-        """Click a control of the bot's Bid tab, opening that tab first (the user may have left it on Settings)."""
+    async def _click(self, person: str, css: str, *, front: bool = False) -> dict:
+        """Click a control of the bot's Bid tab, opening that tab first (the user may have left it on Settings).
+        ``front`` for a row's buttons: in a hidden window a click arrives seconds late, after the list has moved."""
         self._lock(person)
         async with Page(self.cdp, await self.bot_target(person), check_url=False) as p:
+            if front:
+                await p.front()
             if not (await p.locate(css=css)).get("found"):
                 await self._press(p, "#mainTabBid", "the bid tab")
             return await p.click(css=css)
@@ -358,10 +364,11 @@ class BotControl:
             finally:
                 if (await p.locate(css="#mainTabBid")).get("found"):
                     await p.click(css="#mainTabBid")
-        return {"changed": done, "settings": {k: now[k] for k in BOT_SETTINGS}}
+        return {"changed": done, "settings": {k: now.get(k) for k in BOT_SETTINGS}}
 
     async def mark_applied(self, person: str, row: int, *, confirmed: bool) -> dict:
-        """Rule 3: only after a real confirmation page (``confirmed``). One click, then verify."""
+        """Rule 3: only after a real confirmation page (``confirmed``). One click, then verify; a second one only
+        if the row is still not applied after ``mark_wait`` (an applied row has no such button)."""
         if not confirmed:
             raise GuardViolation("Mark applied only after a real confirmation page")
         ex = await self.extra(person, row)
@@ -372,9 +379,54 @@ class BotControl:
             raise GuardViolation("LinkedIn rows are never marked applied (rule 11)")
         if job.get("applied"):
             return {"row": row, "applied": True, "already": True}
-        hit = await self._click(person, f'.queue-item[data-csv-row="{int(row)}"] [aria-label="Mark applied"]')
+        error = "the bot did not mark it"
+        for _ in range(2):
+            hit = await self._click(person, f'.queue-item[data-csv-row="{int(row)}"] [aria-label="Mark applied"]', front=True)
+            if not hit.get("clicked"):
+                error = hit.get("reason") or "Mark applied button not found"
+            end = asyncio.get_running_loop().time() + (self.mark_wait if hit.get("clicked") else 0)
+            while True:                                 # marks take up to ~6 s to land
+                if ((await self.extra(person, row)).get("row") or {}).get("applied"):
+                    return {"row": row, "applied": True}
+                if asyncio.get_running_loop().time() >= end:
+                    break
+                await asyncio.sleep(0.5)
+            if not hit.get("clicked"):
+                break
+        return {"row": row, "applied": False, "error": error}
+
+    async def mark_skipped(self, person: str, row: int, reason: str = "skipped by hand") -> dict:
+        """The row's own Mark skipped button (the user chose Skip row); the bot asks for a reason in a prompt."""
+        job = (await self.extra(person, row)).get("row")
+        if not job:
+            raise RuntimeError(f"row {row} not in the queue")
+        if job.get("applied"):
+            raise RuntimeError(f"row {row} is already applied")
+        if job.get("hand"):
+            return {"row": row, "skipped": True, "already": True}
+        css = f'.queue-item[data-csv-row="{int(row)}"] [aria-label="Mark skipped"]'
+        self._lock(person)
+        async with Page(self.cdp, await self.bot_target(person), check_url=False) as p:
+            if not (await p.locate(css=css)).get("found"):
+                await self._press(p, "#mainTabBid", "the bid tab")
+            await p.front()                                         # Chrome holds back a hidden tab's prompt
+            await self.cdp.send("Page.enable", session_id=p.sid)
+            click = asyncio.create_task(p.click(css=css))           # returns only once the prompt is answered
+            for _ in range(20):
+                await asyncio.sleep(0.25)
+                if click.done():
+                    break
+                try:
+                    await self.cdp.send("Page.handleJavaScriptDialog", {"accept": True, "promptText": reason[:80]},
+                                        session_id=p.sid)
+                    break
+                except CDPError:                                    # not open yet
+                    continue
+            hit = await click
         if not hit.get("clicked"):
-            return {"row": row, "applied": False, "error": hit.get("reason") or "Mark applied button not found"}
-        await asyncio.sleep(self.mark_wait)             # marks take ~6 s to land; never click twice
-        job = (await self.extra(person, row)).get("row") or {}
-        return {"row": row, "applied": bool(job.get("applied"))}
+            raise RuntimeError(f"Mark skipped is {hit.get('reason') or 'not visible'} in the bot window")
+        for _ in range(10):
+            await asyncio.sleep(1)
+            if ((await self.extra(person, row)).get("row") or {}).get("hand"):
+                return {"row": row, "skipped": True}
+        raise RuntimeError(f"the bot did not mark row {row} skipped")

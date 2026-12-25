@@ -350,6 +350,8 @@ function settingsForm(s, live, src, dev, person) {
       ${num("jobGap", 15, 180, "Seconds between jobs", "15 to 180. Used from the next Start. Too short can trigger rate limits.")}
       ${num("hardPause", 2, 10, "Pause after rate limits", "2 to 10 hits in one batch. Used from the next Start.")}</div>
     <div style="${grid}">${chk("skipSameCompany", "Skip companies already applied to")}${chk("skipHybrid", "Skip hybrid / on-site jobs")}${chk("autofill", "Autofill application forms")}${chk("deleteChats", "Delete the AI chat after each job")}</div>
+    ${s.setAside == null ? "" : `<div class="l">Forms it can't finish</div><div style="${grid}">${chk("setAside", "Set the form aside and continue with the next job")}${chk("dataConsent", "Tick required data-consent boxes")}
+      ${sel("relocate", [["ask", "Not set (ask me)"], ["yes", "Yes"], ["no", "No"]], `Is ${esc(pretty(person))} open to relocating?`, "Used for every relocation question. Only for this person.")}</div>`}
     ${src ? `<div class="toolbar"><span class="l">Bid-tracking sheet</span><span style="font-size:12px">${src.bidSheetSet ? `tab <b>${esc(src.bidTab || "—")}</b>` : "not set"}</span>
       <button class="btn sm" data-sheetedit="${esc(person)}" data-dev="${esc(dev)}" ${live ? "disabled" : ""}>Change bid sheet</button>
       <span class="muted" style="font-size:12px">${live ? "Stop the batch to change this." : "Where Ready / Applied rows are written."}</span></div>` : ""}
@@ -443,16 +445,35 @@ function viewDevices() {
 
 // ---------- Tasks ----------
 const KIND = { captcha: "err", handoff: "warn", question: "info", mail: "info" };
+const SCREEN_KINDS = ["captcha", "handoff", "question"];
+const ROW_LABEL = { "Submitted": "Submitted: mark applied and continue", "Retry row": "Retry this row", "Skip row": "Skip this row" };
+const drafts = {};      // answers being typed, kept while the page redraws; only in this window
+function answerField(t, f, i) {
+  const id = `${t.device_id}/${t.id}/${i}`, v = drafts[id] ?? "", at = `data-draft="${esc(id)}" data-q="${esc(f.label)}"`;
+  if (f.kind === "checkbox" && (f.options || []).length <= 1) {
+    const yes = f.options?.[0] || f.label;
+    return `<label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" ${at} value="${esc(yes)}" ${v ? "checked" : ""}><span>${esc(yes)}</span></label>`;
+  }
+  const input = (f.options || []).length
+    ? `<select class="input" ${at}><option value="">Choose…</option>${f.options.map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`
+    : f.kind === "textarea" ? `<textarea class="input" rows="3" ${at}>${esc(v)}</textarea>`
+    : `<input class="input" ${at} value="${esc(v)}" placeholder="${f.kind === "combobox" ? "The choice, as the list shows it (Yes, No…)" : ""}">`;
+  return `<label style="display:grid;gap:4px"><span style="font-size:13px;font-weight:600">${esc(f.label)}</span>${input}</label>`;
+}
 function taskItem(t, withScreen) {
   const open = t.status === "open";
-  const opts = (t.options || []).map(o => `<button class="btn sm" data-answer="${esc(o)}" data-tid="${esc(t.id)}" data-dev="${esc(t.device_id)}">${esc(o)}</button>`).join("");
-  const screenBtn = withScreen && t.target && ["captcha", "handoff"].includes(t.kind)
+  const opts = (t.options || []).map(o => `<button class="btn sm" data-answer="${esc(o)}" data-tid="${esc(t.id)}" data-dev="${esc(t.device_id)}">${esc(ROW_LABEL[o] || o)}</button>`).join("");
+  const row = SCREEN_KINDS.includes(t.kind) && (t.options || []).includes("Skip row"), fields = open && t.fields || [];
+  const screenBtn = withScreen && t.target && SCREEN_KINDS.includes(t.kind)
     ? `<button class="btn sm primary" data-screen="${esc(t.target)}" data-dev="${esc(t.device_id)}">Open screen</button>` : "";
   return `<div class="task">
     <div class="toolbar"><span class="chip ${KIND[t.kind] || ""}"><i></i>${esc(t.kind)}</span><b class="mono">${esc(t.id)}</b>
       <span class="muted">${esc(pretty(t.person))}${t.row ? ` · row ${esc(t.row)}` : ""} · ${esc(t.device_id)} · ${when(t.created)}</span></div>
     <div class="t">${esc(t.title)}</div>${t.detail ? `<div class="detail">${esc(t.detail)}</div>` : ""}
-    ${open ? `<div class="answer">${screenBtn}${opts}
+    ${fields.length ? `<div style="display:grid;gap:10px;max-width:720px" data-fields="${esc(t.id)}">${fields.map((f, i) => answerField(t, f, i)).join("")}
+        <div class="toolbar"><button class="btn sm primary" data-answers="${esc(t.id)}" data-dev="${esc(t.device_id)}">Save answers and finish the form</button>
+          <span class="muted" style="font-size:12px">Saved on the device for ${esc(pretty(t.person))} and reused when the same question comes up.</span></div></div>` : ""}
+    ${open && row ? `<div class="answer">${screenBtn}${opts}</div>` : open ? `<div class="answer">${screenBtn}${opts}
         <input class="input" data-free="${esc(t.id)}" placeholder="Type an answer…" style="flex:1;min-width:180px">
         <button class="btn primary sm" data-answer-free="${esc(t.id)}" data-dev="${esc(t.device_id)}">Send</button></div>`
       : `<div class="muted">${esc(t.status)}${t.answer ? `: ${esc(t.answer)}` : ""}</div>`}</div>`;
@@ -468,19 +489,19 @@ function viewTasks(kinds) {
 
 // ---------- CAPTCHA screen ----------
 function viewScreen() {
-  const open = tasks.filter(t => t.status === "open" && t.target && ["captcha", "handoff"].includes(t.kind));
+  const open = tasks.filter(t => t.status === "open" && t.target && SCREEN_KINDS.includes(t.kind));
   const pick = open.map(t => `<button class="btn sm ${t.kind === "captcha" ? "primary" : ""}" data-screen="${esc(t.target)}" data-dev="${esc(t.device_id)}">${esc(t.id)} · ${esc(pretty(t.person))}${t.row ? ` · row ${esc(t.row)}` : ""}</button>`).join("");
   return `<section class="panel"><div class="panel-h"><h2>Live screen</h2>
       <span class="meta" id="sinfo">${frame ? "" : "Not streaming"}</span><div class="spacer"></div>
       ${screenDev ? `<button class="btn sm danger" data-screen-stop="1">Stop stream</button>` : ""}</div>
     <div class="panel-b" style="display:grid;gap:12px">
-      <div class="toolbar">${pick || `<span class="muted">The screen opens only for an open CAPTCHA or hand-off task.</span>`}</div>
+      <div class="toolbar">${pick || `<span class="muted">The screen opens only for a form or CAPTCHA that waits for you.</span>`}</div>
       <div class="toolbar"><input class="input" id="stext" placeholder="Text to type into the tab" style="flex:1;min-width:200px">
         <button class="btn sm primary" data-skey="text">Send text</button>
         ${["Enter", "Tab", "Backspace", "Escape", "ArrowUp", "ArrowDown", "Space"].map(k => `<button class="btn sm" data-skey="${k}">${k.replace("Arrow", "")}</button>`).join("")}
         <button class="btn sm" data-sscroll="-300">Scroll ↑</button><button class="btn sm" data-sscroll="300">Scroll ↓</button></div>
       <canvas id="scanvas" width="800" height="500" aria-label="Remote tab; click to click there"></canvas>
-      <div class="muted" style="font-size:12.5px">Click the picture to click in the tab. When done, answer the task (Solved / Skip row); the stream stops then, or after 15 minutes.</div>
+      <div class="muted" style="font-size:12.5px">Click the picture to click in the tab. Submit the form here: when its confirmation page shows, the row is marked applied by itself. The stream stops after 15 minutes.</div>
     </div></section>`;
 }
 
@@ -718,6 +739,7 @@ document.addEventListener("submit", async e => {
 });
 
 document.addEventListener("input", e => {
+  if (e.target.dataset.draft) drafts[e.target.dataset.draft] = e.target.type === "checkbox" ? (e.target.checked ? e.target.value : "") : e.target.value;
   if (e.target.id === "evq") { evFilter.q = e.target.value; const pos = e.target.selectionStart; render(true);
     const el = document.getElementById("evq"); el.focus(); el.setSelectionRange(pos, pos); }
 });
@@ -737,7 +759,7 @@ document.addEventListener("click", async e => {
   if (ds.evlevel !== undefined) { evFilter.level = ds.evlevel; return render(true); }
   if (ds.orch) {
     if (ds.mode === "drive" && !(await ask(`Let the agent drive ${pretty(ds.orch)}?`,
-        "It fills and advances paused forms, submits only if Allow auto submit is on, and asks you on anything unclear.", { ok: "Enable drive" }))) return;
+        "It works on every form the bot couldn't finish, submits only if Allow auto submit is on, and asks you only what it can't know. Your answers are saved and reused.", { ok: "Enable drive" }))) return;
     await cmd(ds.dev, "orchestrator.set", { person: ds.orch, mode: ds.mode }, null, false);
     return cmd(ds.dev, "refresh", {}, null, true);
   }
@@ -753,6 +775,22 @@ document.addEventListener("click", async e => {
     if (res && ds.cmd === "bot.load_jobs") toast(res.status);
     if (res && ds.cmd !== "refresh") cmd(ds.dev, "refresh", {}, null, true);
     return;
+  }
+  if (ds.answers) {
+    const fields = {};
+    for (const el of document.querySelectorAll(`[data-fields="${CSS.escape(ds.answers)}"] [data-draft]`)) {
+      const v = el.type === "checkbox" ? (el.checked ? el.value : "") : el.value.trim();
+      if (v) fields[el.dataset.q] = v;
+    }
+    const n = Object.keys(fields).length;
+    if (!n) return toast("Fill in at least one answer first", true);
+    b.disabled = true;
+    try { await api(`/api/devices/${encodeURIComponent(ds.dev)}/tasks/${encodeURIComponent(ds.answers)}/answer`, { answer: `Answers saved (${n})`, fields });
+      toast(`${ds.answers}: saved. Finishing the form…`); }
+    catch (err) { b.disabled = false; return toast(`${ds.answers}: ${err.message}`, true); }
+    for (const k in drafts) if (k.startsWith(`${ds.dev}/${ds.answers}/`)) delete drafts[k];
+    if (screenDev && frame && ds.dev === screenDev) { screenDev = null; frame = null; }
+    return load();
   }
   if (ds.answer !== undefined || ds.answerFree) {
     const tid = ds.tid || ds.answerFree;

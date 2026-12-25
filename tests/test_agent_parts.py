@@ -243,7 +243,8 @@ class SettingsBot(FakeBot):
         self.stuck, self.menu, self.pacing = stuck, False, False
         self.s = {"templates": [{"id": "ats-modern", "label": "2"}, {"id": "skills-first", "label": "6"}], "templateOwn": False,
                   "engine": "chatgpt", "template": "ats-modern", "rewrites": "2", "humanize": "auto", "filter": "all", "jobGap": 45,
-                  "hardPause": 3, "skipSameCompany": True, "skipHybrid": True, "autofill": True, "deleteChats": True}
+                  "hardPause": 3, "skipSameCompany": True, "skipHybrid": True, "autofill": True, "deleteChats": True,
+                  "setAside": True, "dataConsent": True, "relocate": "ask"}
 
     def visible(self, css):
         if css.startswith("#mainTab"):
@@ -252,7 +253,7 @@ class SettingsBot(FakeBot):
             return self.settings_tab and self.menu
         if css in ("#chatgptJobGapSec", "#chatgptHardPauseHits"):
             return self.settings_tab and self.pacing
-        jobs = ".channel-btn" in css or "skip" in css or "autofill" in css or css == "#batchSourceCsv"
+        jobs = ".channel-btn" in css or "skip" in css or "autofill" in css or css in ("label:has(#setAsideToggle)", "label:has(#dataConsentToggle)") or css == "#batchSourceCsv"
         return self.settings_tab != jobs
 
     async def call_function(self, sid, src, *args, timeout=None):
@@ -287,7 +288,8 @@ def test_settings_change_only_what_differs(tmp_path, _fast):
     cdp = SettingsBot()
     bot = _bot(tmp_path, cdp)
     want = {"engine": "codex", "template": "skills-first", "rewrites": "0", "humanize": "off", "filter": "dice", "jobGap": 20,
-            "hardPause": 4, "skipSameCompany": False, "skipHybrid": False, "autofill": False, "deleteChats": False}
+            "hardPause": 4, "skipSameCompany": False, "skipHybrid": False, "autofill": False, "deleteChats": False,
+            "setAside": False, "dataConsent": False, "relocate": "yes"}
     got = asyncio.run(bot.set_settings("person-a", want))
     assert got["settings"] == want and set(got["changed"]) == set(want) and not cdp.settings_tab and not cdp.pacing
     assert not {"#batchStart", "#batchStop", "#batchModeApply", "#batchModeGenerate"} & set(cdp.clicks)

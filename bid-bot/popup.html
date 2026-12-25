@@ -323,6 +323,24 @@
               title="Pre-check: skip a pending row whose posting clearly says hybrid or on-site (days in the office, on-site in a city, city list with no remote option). Remote and Remote (US) postings are kept. Off by default."
             />
           </label>
+          <label class="checkbox-field toggle-field">
+            <span>Set aside forms it can't finish and continue</span>
+            <input
+              type="checkbox"
+              id="setAsideToggle"
+              checked
+              title="The form stays open in its tab, marked Needs you. Off: the batch pauses there. Pauses anyway once 10 forms are waiting."
+            />
+          </label>
+          <label class="checkbox-field toggle-field">
+            <span>Tick required data-consent boxes</span>
+            <input
+              type="checkbox"
+              id="dataConsentToggle"
+              checked
+              title="Only a required box that lets the employer process or keep the application data. Never SMS or marketing."
+            />
+          </label>
           <div class="batch-toolbar" role="toolbar" aria-label="Batch and queue controls">
             <div class="batch-toolbar-cluster" role="group" aria-label="Run controls">
               <div class="btn-group">
@@ -1262,6 +1280,12 @@
             <button type="button" class="ai-provider-btn is-active" id="atsRewrite2" data-ats-rewrites="2" aria-pressed="true" title="Two rewrites when the ATS score is under 90 (slowest)">
               Up to 2
             </button>
+          </div>
+          <p class="ai-engine-label">Open to relocating (this person)</p>
+          <div class="ai-provider-toggle humanize-toggle" role="radiogroup" aria-label="Open to relocating">
+            <button type="button" class="ai-provider-btn is-active" data-relocate="ask" aria-pressed="true" title="Relocation questions wait for you">Not set</button>
+            <button type="button" class="ai-provider-btn" data-relocate="yes" aria-pressed="false">Yes</button>
+            <button type="button" class="ai-provider-btn" data-relocate="no" aria-pressed="false">No</button>
           </div>
           <div id="aiChatTools">
           <label class="checkbox-field toggle-field">

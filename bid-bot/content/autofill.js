@@ -6709,6 +6709,38 @@
     return [];
   }
 
+  // @pure-begin data-consent (tests/set-aside.test.js runs this block alone)
+  /**
+   * A box that lets the employer process or keep the application's data (Greenhouse
+   * "gdpr_demographic_data_consent_given_1"). Never SMS, marketing, screening or legal terms.
+   */
+  function isDataConsentText(text) {
+    const t = String(text || "").toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
+    if (/\b(sms|text messages?|marketing|newsletter|promotional|background|drug|arbitrat\w*|non ?compete|certify|at will)\b/.test(t)) return false;
+    if (/\bgdpr\b.*\bconsent\b/.test(t)) return true;
+    return (
+      /\b(consent|agree|authori[sz]e|allow)\b/.test(t) &&
+      /\b(demographic|personal|applicant|candidate|my|survey) (data|information|details)\b|\bdata (processing|protection|retention)\b/.test(t) &&
+      /\b(process\w*|stor(e|ing|age)|retain\w*|retention|collect\w*|us(e|ing)|keep\w*|handl\w*)\b/.test(t)
+    );
+  }
+  // @pure-end data-consent
+
+  /** Tick required, single, still empty data-consent boxes (the person's setting, on by default). */
+  function tickRequiredDataConsent(applicantInfo = {}) {
+    const filled = [];
+    if (applicantInfo.requiredDataConsent !== "yes") return filled;
+    for (const el of queryAllDeep('input[type="checkbox"]')) {
+      if (el.disabled || el.checked || !isControlRequired(el)) continue;
+      if (el.name && document.querySelectorAll(`input[type="checkbox"][name="${CSS.escape(el.name)}"]`).length > 1) continue;
+      const label = labelTextForControl(el) || "";
+      if (!isDataConsentText(`${el.id || ""} ${el.name || ""}`) && !isDataConsentText(label)) continue;
+      nativeClick(el);
+      if (el.checked) filled.push({ key: "requiredDataConsent", label });
+    }
+    return filled;
+  }
+
   /** Second pass: fill empty dropdowns/radios using profile defaults + rule-based keys. */
   async function fillRemainingChoiceControls(applicantInfo = {}) {
     const filled = [];
@@ -7970,6 +8002,7 @@
 
     const choicePass = await fillRemainingChoiceControls(applicantInfo);
     for (const row of choicePass.filled || []) filled.push(row);
+    for (const row of tickRequiredDataConsent(applicantInfo)) filled.push(row);
 
     for (const row of applyUkgFieldFixups(applicantInfo)) filled.push(row);
     for (const row of await fillGreenhousePhoneCountry(applicantInfo)) filled.push(row);

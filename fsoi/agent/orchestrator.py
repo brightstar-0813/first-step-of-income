@@ -2,10 +2,12 @@
 
 Modes per person (``orchestrator.set`` command, saved in ``<home>/orchestrator.json``):
   ``off``      do nothing
-  ``observe``  (default) paused row / rate limit / batch end → a task for the user, nothing clicked
-  ``drive``    paused row → playbook on its apply tab; after the row is closed (applied), Start resumes
-               the batch. Never Starts a fresh queue on its own (rule 4) and never changes Batch mode or
-               Allow auto submit (rule 3).
+  ``observe``  (default) a form the bot could not finish (set aside or paused) / rate limit / batch end → a card
+               for the user. The agent acts on a form only when the user answers its card.
+  ``drive``    such a form → playbook on its apply tab first; a card only for what is still unknown.
+
+Both: a row's confirmation page → Mark applied, close its tab, and Start again only if the batch was paused on
+that row. Never Starts a fresh queue on its own (rule 4) and never changes Batch mode or Allow auto submit (rule 3).
 """
 from __future__ import annotations
 
@@ -16,13 +18,19 @@ import re
 from pathlib import Path
 from urllib.parse import urlparse
 
+from .actuator import Page
 from .answers import Answerer, Facts
 from .guards import is_linkedin
 from .lock import LockHeld
-from .playbook import Playbook
+from .playbook import ROW_OPTIONS, Playbook, card_fields, missing, row_key
 
 log = logging.getLogger("fsoi.orchestrator")
 MODES = ("off", "observe", "drive")
+# Said on a page after sending, never in a posting (the check that runs without the user saying "Submitted").
+SENT_RE = re.compile(r"application (was |has been )?(successfully )?(received|submitted|sent)|"
+                     r"(thank you|thanks) for (applying|your application|submitting)|received your application|"
+                     r"successfully submitted|/wizard/success", re.I)
+WAITING_RE = re.compile(r"unfinished forms are already waiting", re.I)       # the bot's own limit (set-aside.js)
 RATE_RE = re.compile(r"rate limit|too many requests|429", re.I)
 EXCLUDED_HOSTS = ("chatgpt.com", "chat.openai.com", "claude.ai", "outlook.", "login.microsoftonline.com", "localhost",
                   "127.0.0.1", "slack.com", "mail.google.com")
@@ -42,7 +50,9 @@ def find_apply_target(targets: list[dict], extra: dict, extension_id: str) -> st
             if t.get("url") == held.get("url"):
                 return t["targetId"]
     link_host = host((extra.get("row") or {}).get("link", ""))
-    if link_host:
+    # A set-aside row lives only in the tab the bot holds for it: the batch may have the same site open for another.
+    if link_host and not (extra.get("row") or {}).get("aside"):
+        pages = [t for t in pages if t.get("url") not in (extra.get("otherHeld") or [])]
         base = ".".join(link_host.split(".")[-2:])
         same = [t for t in pages if host(t.get("url", "")).endswith(base)]
         if len(same) == 1:
@@ -58,7 +68,10 @@ class Orchestrator:
         self.seen: dict[str, str] = {}               # person -> last handled event key
         self.last_batch: dict[str, str] = {}
         self.running: dict[str, asyncio.Task] = {}
-        self.resume_ok: set[str] = set()             # people whose batch we may resume (we closed the row)
+        self.aside: dict[str, dict[int, float]] = {}  # person -> set-aside rows at the last look
+        self.handled: set[tuple] = set()             # (person, row, when) set-aside rows already looked at
+        self.turn: dict[str, asyncio.Lock] = {}      # one form at a time per person
+        self.urls: dict[str, str] = {}               # apply tab -> last seen address
 
     def _load(self) -> dict:
         try:
@@ -75,6 +88,10 @@ class Orchestrator:
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
         self.modes[person] = mode
+        self.seen.pop(person, None)                  # look at the waiting forms again, the new way
+        self.handled = {h for h in self.handled if h[0] != person}
+        for t in self._cards(person):
+            self.agent.tasks.close(t["id"], "looked at again")
         self.file.parent.mkdir(parents=True, exist_ok=True)
         self.file.write_text(json.dumps(self.modes, indent=1), encoding="utf-8")
         return {"person": person, "mode": mode}
@@ -93,6 +110,30 @@ class Orchestrator:
             except Exception:  # noqa: BLE001
                 log.exception("orchestrator %s", person)
 
+    def _cards(self, person: str, row: int | None = None) -> list[dict]:
+        return [t for t in self.agent.tasks.open(person) if t.get("row") is not None
+                and t.get("key") == row_key(person, t["row"]) and row in (None, t["row"])]
+
+    def _busy(self, person: str) -> bool:
+        return person in self.running and not self.running[person].done()
+
+    def _spawn(self, person: str, row: int, job) -> None:
+        """Run ``job()`` in the background, after any other form of this person."""
+        lock = self.turn.setdefault(person, asyncio.Lock())
+
+        async def go():
+            async with lock:
+                try:
+                    return await job()
+                except Exception as e:  # noqa: BLE001 — never lose a row silently
+                    log.exception("row %s", row)
+                    try:                             # its card is back, with the reason
+                        await self._card(person, row, f"{type(e).__name__}: {str(e)[:200]}")
+                    except Exception:  # noqa: BLE001 — Chrome or the bot window is gone
+                        self.agent.tasks.add(person=person, kind="notice", title=f"Row {row}: {str(e)[:150]}", row=row,
+                                             key=f"{person}:{row}:error")
+        self.running[person] = asyncio.create_task(go())
+
     async def _person(self, person: str, st: dict) -> None:
         mode = self.mode(person)
         batch, status = str(st.get("batch") or ""), str(st.get("status") or "")
@@ -104,6 +145,25 @@ class Orchestrator:
         if prev == "running" and batch == "idle":
             tasks.add(person=person, kind="notice", title=f"Batch finished — {st.get('applied', 0)} applied",
                       detail=json.dumps(st.get("by") or {}), key=f"{person}:end:{st.get('applied')}")
+        if self._busy(person):
+            return
+        if await self._sent_by_user(person):
+            return
+        aside = {int(a["row"]): a.get("at") or 0 for a in st.get("aside") or []}
+        gone = set(self.aside.get(person, {})) - set(aside)
+        self.aside[person] = aside
+        for t in self._cards(person):                # finished, skipped or retried in the bot window
+            if t["row"] in gone or (batch == "running" and t["row"] not in aside):
+                tasks.close(t["id"], "done in the bot")
+        for row, at in aside.items():
+            if (person, row, at) in self.handled:
+                continue
+            if mode == "drive" and not self._cards(person, row):
+                self.handled.add((person, row, at))
+                self._spawn(person, row, lambda row=row: self.drive_row(person, row))
+                return
+            await self._card(person, row)
+            self.handled.add((person, row, at))
         if batch != "paused":
             return
         key = f"{batch}:{status[:120]}"
@@ -118,21 +178,97 @@ class Orchestrator:
         if not m:
             return
         row = int(m.group(1))
-        if person in self.running and not self.running[person].done():
+        if row in aside:
+            return
+        if mode == "observe":
+            await self._card(person, row, status)
+            self.seen[person] = key
             return
         self.seen[person] = key
-        if mode == "observe":
-            tasks.add(person=person, kind="handoff", title=f"Row {row} paused", detail=status[:500], row=row,
-                      key=f"{person}:{row}:paused")
-            return
-        self.running[person] = asyncio.create_task(self.drive_row(person, row))
+        self._spawn(person, row, lambda: self.drive_row(person, row))
 
-    async def drive_row(self, person: str, row: int) -> dict:
+    async def _card(self, person: str, row: int, detail: str = "") -> None:
+        """One card for a waiting form: why it stopped, every required field still empty, and its tab. Read-only."""
+        ag = self.agent
+        extra = await ag.botcontrol().extra(person, row)
+        job = extra.get("row") or {}
+        if job.get("applied") or job.get("hand"):
+            return
+        target = find_apply_target(await ag.cdp.targets(), extra, ag.cfg.extension_id)
+        fields, kind, detail = [], "handoff", detail or job.get("error", "")
+        if target:
+            async with Page(ag.cdp, target, scripts=ag.scripts) as p:
+                left = missing((await p.fields()).get("fields", []))
+                summ = await p.run("form-summary") or {}
+            fields = card_fields(left)
+            if any(f["kind"] == "file" for f in left):
+                detail += "\nA required file is missing."
+            if summ.get("captcha") and not summ.get("captchaIdle"):
+                kind, detail = "captcha", detail + "\nA CAPTCHA is showing. Open the screen, solve it, then Retry row."
+            self.urls[target] = next((t["url"] for t in await ag.cdp.targets() if t["targetId"] == target), "")
+        else:
+            detail += "\nIts tab is closed. The next Start tries the row again."
+        name = " · ".join(x for x in (job.get("company", ""), str(job.get("title", ""))[:60]) if x)
+        title = f"{len(fields)} answer{'' if len(fields) == 1 else 's'} missing" if fields else "needs you"
+        ag.tasks.add(person=person, kind=kind, title=f"Row {row}{' · ' + name if name else ''}: {title}", detail=detail[:500].strip(),
+                     options=ROW_OPTIONS if target else ["Skip row"], target=target, row=row, key=row_key(person, row),
+                     fields=fields)
+
+    async def _page_sent(self, target: str, *, strict: bool) -> bool:
+        async with Page(self.agent.cdp, target, scripts=self.agent.scripts) as p:
+            res = await p.run("confirm-check") or {}
+            if not res.get("confirmed") or not strict:
+                return bool(res.get("confirmed"))
+            if not SENT_RE.search(f"{res.get('text') or ''} {res.get('url') or ''}"):
+                return False
+            return not missing((await p.fields()).get("fields", []))
+
+    async def _sent_by_user(self, person: str) -> bool:
+        """The user submitted a waiting form (hub screen or the browser itself): close the row without asking.
+        Looks at a tab only when its address changed or while the user has it on the screen."""
+        cards = [t for t in self._cards(person) if t.get("target")]
+        if not cards:
+            return False
+        now = {t["targetId"]: t.get("url", "") for t in await self.agent.cdp.targets()}
+        screen = getattr(self.agent, "screen", None)
+        for c in cards:
+            target, row = c["target"], c["row"]
+            if target not in now or is_linkedin(now[target]):
+                continue
+            if self.urls.setdefault(target, now[target]) == now[target] and not (screen and screen.target == target):
+                continue
+            self.urls[target] = now[target]
+            if await self._page_sent(target, strict=True):
+                self._spawn(person, row, lambda row=row: self._mark_sent(person, row, strict=True))
+                return True
+        return False
+
+    @staticmethod
+    def _paused_here(extra: dict, row: int) -> bool:
+        """The batch waits for this row (or for any waiting form to be finished), not because the user paused it."""
+        if extra.get("batch") != "paused":
+            return False
+        return bool(WAITING_RE.search(extra.get("status") or "")) or (
+            extra.get("statusRow") == row and not (extra.get("row") or {}).get("aside"))
+
+    async def _resume(self, person: str) -> None:
+        await asyncio.sleep(2)
+        try:
+            res = await self.agent.botcontrol().start(person, reviewed=True)   # the batch the user already started
+            self.agent.event("resume", f"{person}: {res.get('batch')}")
+        except RuntimeError as e:                                              # the row itself is done
+            self.agent.event("resume", f"{person}: {e}"[:300])
+
+    def _close_cards(self, person: str, row: int, note: str) -> None:
+        for t in self._cards(person, row):
+            self.agent.tasks.close(t["id"], note)
+
+    async def drive_row(self, person: str, row: int, *, panel: bool = True) -> dict:
         ag = self.agent
         try:
             ag.locks.acquire(person, "fsoi-agent", ttl=900)
         except LockHeld as e:
-            ag.tasks.add(person=person, kind="notice", title=f"Row {row}: not driven — {e}", key=f"{person}:{row}:lock")
+            await self._card(person, row, f"Not worked on: {e}")
             return {"status": "locked"}
         try:
             bot = ag.botcontrol()
@@ -146,56 +282,81 @@ class Orchestrator:
                 return {"status": "linkedin"}
             target = find_apply_target(await ag.cdp.targets(), extra, ag.cfg.extension_id)
             if not target:
-                ag.tasks.add(person=person, kind="handoff", title=f"Row {row} · {job.get('company', '')}: apply tab not found",
-                             detail=extra.get("status", "")[:300], row=row, key=f"{person}:{row}:notab")
+                await self._card(person, row)
                 return {"status": "no-tab"}
             facts = Facts.load(ag.cfg.home, person)
+            if extra.get("relocate"):                # the bot's one-time setting for this person
+                facts.data = {"relocate": extra["relocate"], **facts.data}
             llm = ag.llm_for(extra.get("aiProvider"))
             pb = Playbook(ag.cdp, scripts=ag.scripts, tasks=ag.tasks, bot=bot,
                           answerer=Answerer(facts, llm=llm, profile_summary=facts.get("summary") or ""),
-                          person=person, row=row, job=job, target_id=target, submit_allowed=bool(extra.get("submit")))
+                          person=person, row=row, job=job, target_id=target, submit_allowed=bool(extra.get("submit")),
+                          panel=panel)
             out = await pb.run()
             ag.event("playbook", f"{person} row {row}: {out.status} {out.detail[:120]}")
             if out.status == "applied":
-                self.resume_ok.add(person)
-                await asyncio.sleep(2)
-                try:
-                    res = await bot.start(person, reviewed=True)     # resume the batch the user already started
-                    ag.event("resume", f"{person}: {res.get('batch')}")
-                except RuntimeError as e:                            # the row itself is applied
-                    ag.event("resume", f"{person}: {e}"[:300])
-                self.resume_ok.discard(person)
+                self._close_cards(person, row, "applied")
+                if self._paused_here(extra, row):
+                    await self._resume(person)
             return out.as_dict()
         finally:
             ag.locks.release(person, "fsoi-agent")
 
     async def on_answer(self, task: dict) -> None:
-        """A captcha / handoff / question task was answered → retry the row (drive mode only)."""
-        person, row, ans = task.get("person"), task.get("row"), str(task.get("answer") or "")
-        if not person or row is None or self.mode(person) != "drive":
+        """The user answered a card. That is their go for this one form, in ``observe`` too."""
+        person, row, ans = task.get("person"), task.get("row"), str(task.get("answer") or "").lower()
+        if not person or self.mode(person) == "off":
             return
-        if task["kind"] in ("captcha", "question") or (task["kind"] == "handoff" and ans.lower().startswith("retry")):
-            self.seen.pop(person, None)
-            self.running[person] = asyncio.create_task(self.drive_row(person, int(row)))
-        elif task["kind"] == "handoff" and ans.lower().startswith("submitted"):
-            bot = self.agent.botcontrol()
-            self.running[person] = asyncio.create_task(self._mark_after_user(bot, person, int(row)))
+        if row is None:
+            if task["kind"] == "notice" and ans.startswith("resume"):
+                await self._resume(person)
+            return
+        row = int(row)
+        if task["kind"] not in ("captcha", "question", "handoff"):
+            return
+        if ans.startswith("skip"):
+            self._spawn(person, row, lambda: self._skip(person, row))
+        elif ans.startswith("submitted"):
+            self._spawn(person, row, lambda: self._mark_sent(person, row))
+        elif ans.startswith("answers"):                      # typed on the card, already saved
+            self._spawn(person, row, lambda: self.drive_row(person, row, panel=False))
+        elif ans.startswith(("retry", "solved")):
+            self._spawn(person, row, lambda: self.drive_row(person, row))
 
-    async def _mark_after_user(self, bot, person: str, row: int) -> None:
-        # The user says it was submitted; still require the confirmation page before marking.
+    async def _skip(self, person: str, row: int) -> None:
+        bot = self.agent.botcontrol()
         extra = await bot.extra(person, row)
         target = find_apply_target(await self.agent.cdp.targets(), extra, self.agent.cfg.extension_id)
-        if not target:
-            self.agent.tasks.add(person=person, kind="notice", title=f"Row {row}: tab gone — Mark applied in the bot yourself",
-                                 row=row, key=f"{person}:{row}:mark")
-            return
-        from .actuator import Page
-        async with Page(self.agent.cdp, target, scripts=self.agent.scripts) as p:
-            ok = bool((await p.run("confirm-check") or {}).get("confirmed"))
-            if not ok:
-                self.agent.tasks.add(person=person, kind="notice", title=f"Row {row}: no confirmation page — not marked",
-                                     row=row, key=f"{person}:{row}:noconf")
+        await bot.mark_skipped(person, row)
+        self.agent.event("skip", f"{person} row {row}: skipped by the user")
+        if target:
+            async with Page(self.agent.cdp, target, scripts=self.agent.scripts) as p:
+                await p.close()
+        if self._paused_here(extra, row):
+            await self._resume(person)
+
+    async def _mark_sent(self, person: str, row: int, *, strict: bool = False) -> None:
+        """The form was submitted by the user; still needs the confirmation page before Mark applied (rule 3)."""
+        ag, bot = self.agent, self.agent.botcontrol()
+        extra = await bot.extra(person, row)
+        if not (extra.get("row") or {}).get("applied"):
+            target = find_apply_target(await ag.cdp.targets(), extra, ag.cfg.extension_id)
+            if not target:
+                ag.tasks.add(person=person, kind="notice", title=f"Row {row}: tab gone — Mark applied in the bot yourself",
+                             row=row, key=f"{person}:{row}:mark")
+                return
+            if not await self._page_sent(target, strict=strict):
+                await self._card(person, row, "Not marked applied: its tab shows no confirmation page yet.")
                 return
             res = await bot.mark_applied(person, row, confirmed=True)
-            if res.get("applied"):
+            if not res.get("applied"):
+                await self._card(person, row, "The confirmation page is there, but the bot did not mark the row applied.")
+                return
+            if ag.screen and ag.screen.target == target:
+                await ag.screen.stop()
+            async with Page(ag.cdp, target, scripts=ag.scripts) as p:
                 await p.close()
+        self._close_cards(person, row, "applied")
+        ag.event("applied", f"{person} row {row}: confirmation page seen, marked applied")
+        if self._paused_here(extra, row):
+            await self._resume(person)

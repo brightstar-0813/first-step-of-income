@@ -38,9 +38,9 @@ CONTROL_ACTIONS = {
                                  # never starts the batch
     "bot.sheets.set",            # {person, jobsUrl?, jobsTab?, bidUrl?, bidTab?, webappUrl?}  omitted / "" = keep
     "bot.settings.set",          # {person, engine?, template?, rewrites?, humanize?, deleteChats?, jobGap?, hardPause?,
-                                 #  filter?, skipSameCompany?, skipHybrid?, autofill?}  omitted = keep
+                                 #  filter?, skipSameCompany?, skipHybrid?, autofill?, setAside?, dataConsent?, relocate?}  omitted = keep
     "orchestrator.set",          # {person, mode: off | observe | drive}
-    "task.answer",               # {task_id, answer}
+    "task.answer",               # {task_id, answer, fields?: {question: answer}}  fields are saved for this person and typed in
     "screen.input",              # {target, kind: click | key | text, ...}  the user solving a CAPTCHA
     "capture.run",               # {name}
     "capture.settings.set",      # {name, settings: {...}}  track settings.json (sheet output, sources, schedule)

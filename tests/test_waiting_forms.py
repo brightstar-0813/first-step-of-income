@@ -1,0 +1,277 @@
+"""Forms the bot could not finish: one card each, saved answers, and what the user's click does."""
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from fsoi.agent import orchestrator as orch_mod
+from fsoi.agent.answers import Answer, Answerer, Ask, Facts, clear_choice
+from fsoi.agent.guards import PersonPolicy
+from fsoi.agent.lock import OperatorLocks
+from fsoi.agent.orchestrator import Orchestrator, find_apply_target
+from fsoi.agent.playbook import ROW_OPTIONS, Playbook, card_fields
+from fsoi.agent.tasks import TaskStore
+
+P = "person-a"
+CITY = {"i": 0, "kind": "combobox", "label": "Open to relocate?", "required": True, "empty": True, "options": []}
+FIELDS = [CITY, {"i": 1, "kind": "file", "label": "Resume", "required": True, "empty": True},
+          {"i": 2, "kind": "text", "label": "Nickname", "required": False, "empty": True}]
+
+
+class World:
+    """The bot, one apply tab per row and the calls made on them."""
+    def __init__(self, tmp_path, mode="observe"):
+        self.calls, self.closed, self.sent = [], [], {}
+        self.rows = {5: {"csvRow": 5, "company": "Acme", "title": "Engineer", "link": "https://jobs.x.test/5", "aside": True,
+                         "error": "A required answer is missing"}}
+        self.batch, self.status = "running", "Generating"
+        self.urls = {"T5": "https://jobs.x.test/5"}
+        cfg = SimpleNamespace(home=tmp_path, orchestrator_default=mode, extension_id="ext")
+        self.agent = SimpleNamespace(cfg=cfg, tasks=TaskStore(tmp_path / "tasks.json"), policy=PersonPolicy([P]), cdp=self,
+                                     scripts=None, locks=OperatorLocks(tmp_path), screen=None, botcontrol=lambda: self,
+                                     event=lambda *a: None, llm_for=lambda x: None)
+        self.orch = Orchestrator(self.agent)
+
+    async def targets(self):
+        return [{"type": "page", "targetId": t, "url": u} for t, u in self.urls.items() if t not in self.closed]
+
+    async def extra(self, person, row=None):
+        held = [{"url": self.urls[f"T{row}"]}] if f"T{row}" in self.urls else []
+        return {"batch": self.batch, "status": self.status, "row": self.rows.get(row), "heldTabs": held, "submit": True,
+                "statusRow": int(self.status.split()[1][:-1]) if self.status.startswith("Row ") else None}
+
+    async def mark_applied(self, person, row, confirmed):
+        assert confirmed
+        self.calls.append(("applied", row))
+        self.rows[row]["applied"] = True
+        return {"applied": True}
+
+    async def mark_skipped(self, person, row):
+        self.calls.append(("skipped", row))
+
+    async def start(self, person, reviewed):
+        self.calls.append(("start",))
+        return {"batch": "running"}
+
+    async def tick(self):
+        aside = [{"row": r, "at": 1} for r, j in self.rows.items() if j.get("aside") and not j.get("applied")]
+        await self.orch.tick({"bots": [{"person": P, "enabled": True,
+                                        "state": {"batch": self.batch, "status": self.status, "aside": aside}}]})
+        if P in self.orch.running:
+            await self.orch.running[P]
+
+    async def answer(self, text):
+        t = self.agent.tasks.answer(self.agent.tasks.open()[0]["id"], text)
+        await self.orch.on_answer(t)
+        await self.orch.running[P]
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    w = World(tmp_path)
+
+    class FakePage:
+        def __init__(self, cdp, target, **kw):
+            self.t = target
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            pass
+
+        async def fields(self):
+            return {"fields": [] if w.sent.get(self.t) else FIELDS}
+
+        async def run(self, name, *a):
+            if name == "confirm-check":
+                return w.sent.get(self.t) or {}
+            return {}
+
+        async def close(self):
+            w.closed.append(self.t)
+
+    class FakePlaybook:
+        def __init__(self, *a, row, panel, answerer, **kw):
+            self.row, self.panel, self.answerer = row, panel, answerer
+
+        async def run(self):
+            w.calls.append(("drive", self.row, self.panel))
+            return SimpleNamespace(status="applied", detail="", as_dict=dict)
+
+    async def now(s):
+        pass
+    monkeypatch.setattr(orch_mod, "Page", FakePage)
+    monkeypatch.setattr(orch_mod, "Playbook", FakePlaybook)
+    monkeypatch.setattr(orch_mod, "asyncio", SimpleNamespace(Lock=asyncio.Lock, Task=asyncio.Task, create_task=asyncio.create_task, sleep=now))
+    return w
+
+
+def test_observe_shows_one_card_and_touches_nothing(world):
+    async def go():
+        await world.tick()
+        await world.tick()
+        (t,) = world.agent.tasks.open()
+        assert t["target"] == "T5" and t["options"] == ROW_OPTIONS and "1 answer missing" in t["title"]
+        assert [f["label"] for f in t["fields"]] == ["Open to relocate?"] and "required file" in t["detail"]
+        assert world.calls == [] and world.closed == []
+        await world.answer("Answers saved (1)")                       # the user's go, in observe too
+        assert world.calls == [("drive", 5, False)]                   # batch is running: nothing to resume
+    asyncio.run(go())
+
+
+def test_drive_works_on_the_form_before_asking(world):
+    async def go():
+        world.orch.set_mode(P, "drive")
+        await world.tick()
+        await world.tick()
+        assert world.calls == [("drive", 5, True)] and world.agent.tasks.open() == []
+    asyncio.run(go())
+
+
+def test_submitted_needs_the_confirmation_page_and_resumes_a_batch_paused_on_the_row(world):
+    async def go():
+        world.rows[5]["aside"] = False
+        world.batch, world.status = "paused", "Row 5: a required answer is missing. Batch paused"
+        await world.tick()
+        await world.answer("Submitted")
+        assert world.calls == [] and "no confirmation page" in world.agent.tasks.open()[0]["detail"]
+        world.sent["T5"] = {"confirmed": True, "text": "Thank you for applying"}
+        await world.answer("Submitted")
+        assert world.calls == [("applied", 5), ("start",)] and world.closed == ["T5"] and world.agent.tasks.open() == []
+    asyncio.run(go())
+
+
+def test_a_form_the_user_sent_is_closed_without_asking(world):
+    async def go():
+        await world.tick()
+        world.batch, world.status = "paused", "Paused by you"
+        world.sent["T5"] = {"confirmed": True, "text": "Thank you for your interest in Acme"}
+        world.urls["T5"] += "/info"
+        await world.tick()
+        assert world.calls == []                                      # said in many postings: not enough
+        world.sent["T5"] = {"confirmed": True, "text": "Thank you for applying"}
+        await world.tick()
+        assert world.calls == []                                      # same address: not looked at again
+        world.urls["T5"] += "/confirmation"
+        await world.tick()
+        assert world.calls == [("applied", 5)] and world.agent.tasks.open() == []      # the user's own pause stays
+    asyncio.run(go())
+
+
+def test_skip_closes_the_tab_and_a_full_waiting_list_resumes(world):
+    async def go():
+        await world.tick()
+        world.batch, world.status = "paused", "Row 9: 10 unfinished forms are already waiting for you. Batch paused"
+        await world.answer("Skip row")
+        assert world.calls == [("skipped", 5), ("start",)] and world.closed == ["T5"]
+    asyncio.run(go())
+
+
+def test_card_closes_when_the_row_is_done_in_the_bot(world):
+    async def go():
+        await world.tick()
+        world.rows[5]["applied"] = True
+        await world.tick()
+        assert world.agent.tasks.open() == [] and world.calls == []
+    asyncio.run(go())
+
+
+def test_set_aside_row_never_borrows_another_rows_tab():
+    tabs = [{"type": "page", "targetId": "G", "url": "https://jobs.x.test/other"}]
+    row = {"link": "https://jobs.x.test/5"}
+    assert find_apply_target(tabs, {"row": {**row, "aside": True}}, "ext") is None
+    assert find_apply_target(tabs, {"row": row, "otherHeld": ["https://jobs.x.test/other"]}, "ext") is None
+    assert find_apply_target(tabs, {"row": row}, "ext") == "G"
+
+
+def test_an_answer_is_saved_once_and_reused_for_that_question_only(tmp_path):
+    (tmp_path / "people").mkdir()
+    (tmp_path / "people" / f"{P}.toml").write_text('sms_consent = "No"  # mine\n', encoding="utf-8")
+    assert Facts.save_answers(tmp_path, P, {"Open to relocate?*": "Yes, for the right role", "x": " "}) == 1
+    Facts.save_answers(tmp_path, P, {"Gender": "Female"})
+    a = Answerer(Facts.load(tmp_path, P))
+    got = a.decide({"label": "Open to relocate?", "kind": "combobox", "options": ["Yes", "Yes, for the right role", "No"]})
+    assert isinstance(got, Answer) and got.option == 1 and got.source == "you"
+    assert isinstance(a.decide({"label": "Open to relocate to Mars?", "kind": "combobox", "options": ["Yes", "No"]}), Ask)
+    assert a.decide({"label": "Gender", "kind": "select", "options": ["Male", "Female"]}).option == 1
+    assert "# mine" in (tmp_path / "people" / f"{P}.toml").read_text(encoding="utf-8")
+    with pytest.raises(ValueError):
+        Facts.save_answers(tmp_path, "../x", {"a b": "c"})
+
+
+def test_card_fields_offer_no_placeholder_and_no_decline():
+    got = card_fields([{"label": "Gender", "kind": "select", "options": ["Select...", "Male", "Prefer not to say"]},
+                       {"label": "Sexual orientation", "kind": "select", "options": ["Gay", "Prefer not to say"]},
+                       {"label": "Resume", "kind": "file"}, {"label": " * ", "kind": "text"}])
+    assert [f["options"] for f in got] == [["Male"], ["Gay", "Prefer not to say"]]
+
+
+def test_relocation_is_answered_from_the_one_time_setting_and_never_claims_more():
+    f = {"label": "Are you based in the Bay Area? If not, would you relocate?", "kind": "combobox"}
+    based = ["Yes, I live there", "I would relocate", "I would not relocate"]
+    pick = lambda v, o: Answerer(Facts({"relocate": v})).decide({**f, "options": o})
+    assert pick("yes", based).option == 1 and pick("no", based).option == 2
+    assert pick("yes", ["Yes", "No"]).option == 0 and pick("no", ["Yes", "No"]).option == 1
+    assert isinstance(pick("yes", ["Yes, I live there", "Maybe later", "No"]), Ask)
+    assert isinstance(Answerer(Facts()).decide({**f, "options": based}), Ask)
+    assert clear_choice(["Yes, I am authorized", "No, I am not"], "yes") == 0
+    assert clear_choice(["Yes, I live there", "I would relocate", "No"], "Yes") is None
+
+
+def test_dropdown_option_is_read_and_clicked_never_guessed():
+    class Menu:
+        def __init__(self, opts):
+            self.opts, self.clicked = opts, None
+
+        async def run(self, name):
+            return {"open": False, "options": [{"text": t, "x": i, "y": 0, "inView": True} for i, t in enumerate(self.opts)]}
+
+        async def type_text(self, t):
+            pass
+
+        async def click_at(self, x, y):
+            self.clicked = self.opts[x]
+
+    async def now(s):
+        pass
+    pb = Playbook(None, scripts=None, tasks=None, bot=None, answerer=None, person=P, row=1, job={}, target_id="T",
+                  submit_allowed=False, sleep=now)
+    m = Menu(["Yes, I am", "No, I am not"])
+    assert asyncio.run(pb._pick(m, "No")) and m.clicked == "No, I am not"
+    m = Menu(["Within 25 miles", "Farther away"])
+    assert not asyncio.run(pb._pick(m, "Yes")) and m.clicked is None
+
+
+def test_reading_a_dropdown_stops_when_its_menu_stays_open_or_the_form_changes():
+    class Form:
+        def __init__(self, closes=True, changes=False):
+            self.open, self.closes, self.changes, self.empty, self.keys = False, closes, changes, True, []
+
+        async def fields(self):
+            return {"fields": [{"i": 0, "kind": "combobox", "label": "Gender", "required": True, "empty": self.empty}]}
+
+        async def click_field(self, i):
+            self.open = True
+            return True
+
+        async def run(self, name):
+            return {"open": self.open, "x": 1, "y": 1, "options": [{"text": "A"}, {"text": "B"}] if self.open else []}
+
+        async def click_at(self, x, y):
+            self.open, self.empty = not self.closes, not self.changes
+
+        async def key(self, k):
+            self.keys.append(k)
+
+    async def now(s):
+        pass
+    pb = Playbook(None, scripts=None, tasks=None, bot=None, answerer=None, person=P, row=1, job={}, target_id="T",
+                  submit_allowed=False, sleep=now)
+    f = {"i": 0, "kind": "combobox", "label": "Gender"}
+    ok = Form()
+    assert asyncio.run(pb._menu(ok, f)) == ["A", "B"] and ok.keys == []
+    with pytest.raises(RuntimeError, match="does not close"):
+        asyncio.run(pb._menu(Form(closes=False), f))
+    with pytest.raises(RuntimeError, match="form changed"):
+        asyncio.run(pb._menu(Form(changes=True), f))

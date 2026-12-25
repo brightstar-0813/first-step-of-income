@@ -31,7 +31,7 @@ Each feature can be used on its own or combined.
 | Capture only | The built-in capture engine (`[[capture]] track = …` in agent.toml), set up, scheduled and started from the hub's Captures tab. Output per track: CSV only (default), append to a Google Sheet, or replace a sheet tab. |
 | Remote view | The hub shows the bot state of every device (orchestrator `off` / `observe`). |
 | Remote control | Start / Pause / Stop, job source (CSV or Google Sheet) and Load jobs, the sheet addresses, Batch mode, Allow auto submit, Mark applied — from the hub, through the bot's own controls. |
-| Integrated auto | Orchestrator `drive`: a paused row is filled and advanced by the Python playbook; anything unclear → `Q<n>`, CAPTCHA → hub screen. |
+| Integrated auto | Orchestrator `drive`: every form the bot could not finish is filled and advanced by the Python playbook; only what it cannot know → `Q<n>`, CAPTCHA → hub screen. |
 | External controller | Any other controller (a person at the keyboard, another tool). The operator lock stops two controllers acting on one person. |
 
 ## What is built
@@ -46,13 +46,17 @@ Each feature can be used on its own or combined.
     locate scripts (`fsoi/agent/js/*.js`, guard-checked); never LinkedIn.
   - `botcontrol`: Start (only on the user's go), Pause, Stop, Batch mode and Allow auto submit (only from the user),
     Mark applied (only after confirm-check; one click, then verify).
-  - `orchestrator` (per person `off` / `observe` / `drive`): paused row → hand-off task (`observe`) or the
+  - Unfinished forms: the bot sets a form it can't finish aside (its tab stays open) and goes on with the next job;
+    it pauses only once 10 forms are waiting. Each one gets a single card on the hub: every required field still
+    empty (answers are saved per person and reused), **Open screen**, **Submitted**, **Retry this row**, **Skip this
+    row**. A form you submit yourself is marked applied when its confirmation page shows.
+  - `orchestrator` (per person `off` / `observe` / `drive`): such a form → a card (`observe`) or first the
     playbook (`drive`): panel Autofill → Custom Q&A → remaining fields → Next → Submit only if Allow auto submit is
     on → confirm-check → Mark applied → close the tab → resume the batch.
   - `answers`: facts file + standard answers; EEO / authorization / sponsorship / years only from facts, else `Q<n>`;
     never a Decline-type option.
   - `tasks`: `Q<n>` questions / CAPTCHA / hand-offs and `M<n>` mail cards (`tasks.json`).
-  - `screencast`: CAPTCHA virtual screen — streams only the tab of an open CAPTCHA / hand-off task; your clicks and
+  - `screencast`: virtual screen — streams only the tab of an open form card or CAPTCHA; your clicks and
     keys are relayed as input events. Stops when the task is answered or after 15 min.
   - `capture`: runs capture projects (`node src\capture.js`), one at a time per project, output masked.
   - `mail`: reads the Outlook tab, turns unread positive job mail into `M<n>` cards. It never sends anything.
@@ -195,6 +199,9 @@ python = 8
 q = "notice period"
 a = "Immediately"
 ```
+
+Answers typed on a hub card are kept beside it in `<person>.answers.json` and win over this file for that exact
+question. Relocation and required data-consent boxes are bot settings (hub: **Change settings**).
 
 Then run:
 

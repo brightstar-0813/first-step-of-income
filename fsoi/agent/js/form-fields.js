@@ -32,6 +32,7 @@
   const fields = [], seen = new Set();
   for (const r of roots) for (const e of r.querySelectorAll('input,select,textarea,[role=combobox]')) {
     if (seen.has(e) || !vis(e)) continue;
+    if (e.getAttribute('aria-hidden') === 'true' && e.tabIndex < 0) continue;    // react-select's own "required" helper
     const tag = e.tagName.toLowerCase(), type = (e.getAttribute('type') || '').toLowerCase();
     const required = e.required || e.getAttribute('aria-required') === 'true';
     let f = null;
