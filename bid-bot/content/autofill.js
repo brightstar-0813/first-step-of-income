@@ -8649,6 +8649,12 @@
     if (String(el.value || "").trim()) return false;
     const type = String(el.type || "text").toLowerCase();
     if (!["text", "search", "hidden", ""].includes(type)) return false;
+    // react-select (Greenhouse "Location (City)", 2026-12-25): the input itself is the combobox and
+    // the choice sits beside it, so closest() below would stop at the input and see nothing.
+    const control = el.closest?.("[class*='select__control']");
+    for (const node of control?.querySelectorAll?.("[class*='single-value'], [class*='multi-value__label']") || []) {
+      if (customSelectChoiceText(node.textContent || "")) return true;
+    }
     const wrapper =
       el.closest?.(
         "[role='combobox'], [aria-haspopup], [class*='select' i], [class*='dropdown' i], [class*='combobox' i]"

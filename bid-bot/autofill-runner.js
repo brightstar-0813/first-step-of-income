@@ -148,6 +148,7 @@ import {
 } from "./job-docs-db.js";
 import { csvRowFromFolderName, folderFitsJob, folderSegment } from "./job-folder.js";
 import { skippedCoverFields } from "./resume-only-apply.js";
+import { applyStallToSummary, limitPageFill, runFillStep } from "./fill-limit.js";
 
 const LAST_DOCS_KEY = "last_generated_docs";
 const JOB_DOCS_KEY = "job_generated_docs";
@@ -3345,6 +3346,10 @@ async function ensureRequiredFieldsBeforeSubmit(
  * Fill the current (or given) application tab from the active person.
  */
 export async function startAutofillOnTab(tabId = null, applyHint = {}) {
+  return runFillStep((checkTime) => fillApplicationTab(tabId, applyHint, checkTime));
+}
+
+async function fillApplicationTab(tabId, applyHint, checkTime) {
   const { person, applicantInfo, extras, credentials } = await getApplicantInfoForAutofill();
   const hasAnyValue = Object.values(applicantInfo).some((v) => String(v || "").trim());
   const tab = tabId
@@ -3415,7 +3420,7 @@ export async function startAutofillOnTab(tabId = null, applyHint = {}) {
 
   const atsCreds = credentials || personToAtsCredentials(person);
   await ensureAutofillScript(tab.id);
-  const frameResults = await sendMessageToAllFrames(tab.id, {
+  const frameResults = await limitPageFill(sendMessageToAllFrames(tab.id, {
     type: "autofill_application",
     applicantInfo,
     credentials: {
@@ -3429,7 +3434,8 @@ export async function startAutofillOnTab(tabId = null, applyHint = {}) {
       resume: docs?.resume || null,
       coverLetter: docs?.coverLetter || null
     }
-  });
+  }));
+  checkTime();
   const result = mergeAutofillFrameResults(frameResults);
   const site = hostnameFromUrl(tab.url || "");
   const leftover = await fillUnmatchedAnswers(
@@ -3442,7 +3448,9 @@ export async function startAutofillOnTab(tabId = null, applyHint = {}) {
   );
   const unmatchedAfterFirst =
     (result.unmatchedQuestions?.length || 0) + (result.unmatchedChoiceQuestions?.length || 0);
+  checkTime();
   const second = await runSecondFillPass(tab.id, extras, person.id || "", site, applicantInfo);
+  checkTime();
   const filledTotal = result.filledCount + leftover.extraFilled + second.extraFilled;
   const controlCount = Number(result.fillableCount || 0) || Math.max(filledTotal, 1);
 
@@ -4589,7 +4597,13 @@ export async function startMultiStepApplyOnTab(
       statusText: `Step ${step + 1}/${stepBudget} — filling…`
     });
     await setApplyStatus(`Apply: ${fillStepLabel} (${step + 1}/${stepBudget}) — filling form...`);
-    const fillRes = await startAutofillOnTab(currentTabId, applyHint);
+    let fillRes;
+    try {
+      fillRes = await startAutofillOnTab(currentTabId, applyHint);
+    } catch (err) {
+      if (!applyStallToSummary(summary, err, currentTabId)) throw err;
+      return summary;
+    }
     summary.filled += Number(fillRes?.filledCount || 0);
     summary.filledCount = summary.filled;
     summary.uploaded += Number(fillRes?.uploadedCount || 0);

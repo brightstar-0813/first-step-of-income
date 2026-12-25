@@ -1,10 +1,10 @@
 {
   "repo": "https://github.com/brightstar-0813/brightstar-bid-bot.git",
   "ref": "develop",
-  "commit": "4f342e3683360cbc0d4654e9fd77f9f728257fb9",
-  "commit_date": "2026-12-25T08:33:34-08:00",
-  "subject": "Set unfinished forms aside and keep the batch going",
+  "commit": "1beda89ba07af4d847b8e502836b1bba2fdbd915",
+  "commit_date": "2026-12-25T09:12:54-08:00",
+  "subject": "Fill time limit; a picked Greenhouse dropdown is not a missing answer",
   "version": "1.9.7",
-  "files": 316,
-  "synced": "2026-12-25T16:33:52+00:00"
+  "files": 319,
+  "synced": "2026-12-25T17:17:11+00:00"
 }

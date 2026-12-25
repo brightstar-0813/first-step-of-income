@@ -34,7 +34,7 @@ test("runner uploads on the selection page after each fill, not only before auto
   const src = readFileSync(new URL("../autofill-runner.js", import.meta.url), "utf8");
   assert.ok(src.includes("async function uploadRowResumeOnSmartApplySelection()"));
   assert.ok(/op: "upload", resume: doc/.test(src));
-  const fill = src.indexOf("const fillRes = await startAutofillOnTab(currentTabId, applyHint);");
+  const fill = src.indexOf("fillRes = await startAutofillOnTab(currentTabId, applyHint);");
   const call = src.indexOf("await uploadRowResumeOnSmartApplySelection()", fill);
   const probe = src.indexOf("probe = await getApplyActionFromTab(currentTabId)", fill);
   assert.ok(fill > 0 && call > fill && probe > call, "upload runs between fill and the action probe");
