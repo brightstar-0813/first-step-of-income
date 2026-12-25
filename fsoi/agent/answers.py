@@ -378,6 +378,11 @@ class Answerer:
                 return Answer(options[same[0]], source, same[0])
         else:
             value = self.facts.qa(label)
+        if value is None and re.search(r"\b(visa|immigration|citizenship) status\b", label, re.I) and not re.search(
+                r"sponsor|require|^\W*(do|will|are|is|have)\b", label, re.I):
+            value = self.facts.get("citizenship")    # "What is your current visa status?" wants a status, not a yes / no
+            if value is None:
+                return Ask("visa / citizenship status not in the person's facts", "authorization")
         if value is None and cat in BACKBONE:
             value = self.facts.years(label) if cat == "years" else self.facts.get(cat)
             if cat == "authorization" and value is None:

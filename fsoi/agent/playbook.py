@@ -1,7 +1,8 @@
 """Finish one paused application row (a hand-off), in Python.
 
 Steps on the row's apply tab:
- 1. CAPTCHA visible → ``captcha`` task, stop (the user solves it on the hub's CAPTCHA screen; the
+ 1. CAPTCHA wall or open puzzle → ``captcha`` task, stop. A CAPTCHA box inside the form waits until everything else is
+    filled in; the user solves it, then the agent sends. ``captcha`` task: stop (the user solves it on the hub's CAPTCHA screen; the
     orchestrator re-runs the playbook after the task is answered).
  2. The bot's own in-page **Autofill**, on a tab the bot holds for this row: there it fills once, with this row's resume,
     and never presses Next or Submit.
@@ -37,6 +38,10 @@ SENT_RE = re.compile(r"application (was |has been )?(successfully )?(received|su
 
 # What the user can do with a row's card. Every row has at most one open card (key ``row_key``).
 ROW_OPTIONS = ["Submitted", "Retry row", "Skip row"]
+
+
+ACCOUNT_HELP = ("Create the account or sign in on this tab, then open the application form again. "
+                "The agent never makes accounts or types passwords.")
 
 
 def row_key(person: str, row: int) -> str:
@@ -121,10 +126,12 @@ class Playbook:
             for step in range(self.max_steps):
                 summ = await p.run("form-summary") or {}
                 url = summ.get("url", "")
-                if summ.get("captcha") and not summ.get("captchaIdle"):
+                if summ.get("captcha") and not summ.get("captchaIdle") and not summ.get("captchaLater"):
                     tid = self._task("captcha", f"CAPTCHA ({summ.get('captchaKind') or 'challenge'})",
                                      "Solve it on the CAPTCHA screen, then answer Solved.", ["Solved", "Skip row"], url)
                     return Outcome("captcha", summ.get("captchaKind") or "", self.steps, tid)
+                if summ.get("captchaSolved") and not missing((await p.fields()).get("fields", [])):
+                    panel_done = True                # filled in before; the solved CAPTCHA is only good for two minutes
                 if not panel_done and not summ.get("account"):       # never fill a sign-up or login page
                     await self._panel(p)
                     panel_done = True
@@ -132,12 +139,17 @@ class Playbook:
                 if summ.get("account"):
                     site = urlparse(url).hostname or "the site"
                     tid = self._task("handoff", f"{site} needs an account",
-                                     "Create the account or sign in on this tab, then open the application form again. "
-                                     "The agent never makes accounts or types passwords.", url=url)
+                                     ACCOUNT_HELP, url=url)
                     return Outcome("handoff", "account needed", self.steps, tid)
                 left = await self._fill_rest(p, url)
                 if isinstance(left, Outcome):
                     return left
+                summ = await p.run("form-summary") or {}
+                if summ.get("captcha") and not summ.get("captchaIdle"):
+                    does = "The agent then sends it by itself." if self.submit_allowed else "Then review and submit it."
+                    tid = self._task("captcha", "filled in, only the CAPTCHA is left", f"Open the screen and solve it. {does}",
+                                     ["Solved", "Skip row"], url)
+                    return Outcome("captcha", "form filled", self.steps, tid)
                 if await self._advance(p):
                     self.steps.append(f"step {step + 1}: next")
                     await self.sleep(3)
@@ -410,7 +422,9 @@ class Playbook:
         A second click only when the first one provably never reached the button, so nothing is sent twice."""
         css = "button,[role=button],input[type=submit],input[type=button]"
         name = SUBMIT_RE
-        if not (await p.locate(text=SUBMIT_RE, css=css)).get("found"):
+        if not (await p.locate(text=SUBMIT_RE, css=css)).get("found") and (await p.locate(text=SUBMIT_RE, css="a")).get("found"):
+            css = "a"                                # JazzHR (applytojob.com): Submit Application is a link
+        elif not (await p.locate(text=SUBMIT_RE, css=css)).get("found"):
             if not (await p.fields()).get("fields"):         # "Apply" on a posting only leads to the form
                 return {"clicked": False, "reason": "no form"}, {}
             name = APPLY_RE

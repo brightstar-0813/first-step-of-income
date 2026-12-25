@@ -52,7 +52,7 @@ class TaskStore:
             target: str | None = None, key: str | None = None, row: int | None = None,
             fields: list[dict] | None = None) -> dict:
         """New open task. ``key`` dedupes: an open task with the same key is updated and returned instead.
-        ``fields`` = the form questions still empty ({label, kind, options}); never a typed value."""
+        ``fields`` = the form questions still empty ({label, kind, options}); never a typed value. None = as before."""
         if kind not in KINDS:
             raise ValueError(f"bad task kind {kind!r}")
         with self._lock:
@@ -60,7 +60,7 @@ class TaskStore:
                 for t in self._data["tasks"]:
                     if t.get("key") == key and t["status"] == OPEN:
                         new = {"kind": kind, "title": title[:200], "detail": detail[:2000], "options": list(options or [])[:12],
-                               "target": target or t.get("target"), "fields": list(fields or t.get("fields") or [])[:40]}
+                               "target": target or t.get("target"), "fields": list((t.get("fields") if fields is None else fields) or [])[:40]}
                         if all(t.get(k) == v for k, v in new.items()):
                             return dict(t)
                         t.update(new)

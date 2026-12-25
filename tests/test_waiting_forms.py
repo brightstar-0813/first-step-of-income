@@ -375,6 +375,15 @@ def test_long_agreements_follow_the_users_decision():
     assert isinstance(a.decide(sign), Ask)
 
 
+def test_a_visa_status_question_gets_the_status():
+    a = Answerer(Facts({"sponsorship": "No", "citizenship": "US Citizen"}))
+    ask = lambda label, **kw: a.decide({"label": label, "kind": "text", **kw})
+    assert ask("What is your current work visa status?*").value == "US Citizen"
+    assert ask("Do you require visa sponsorship?", options=["Yes", "No"]).option == 1
+    assert ask("Will you need sponsorship for visa status?").value == "No"
+    assert isinstance(Answerer(Facts({"sponsorship": "No"})).decide({"label": "Visa status", "kind": "text"}), Ask)
+
+
 def test_a_degree_is_matched_by_its_kind():
     opts = ["Associate's Degree", "Doctor of Medicine (M.D.)", "Doctor of Philosophy (Ph.D.)", "Master of Business Administration (M.B.A.)",
             "Master's Degree"]
@@ -383,3 +392,30 @@ def test_a_degree_is_matched_by_its_kind():
     a = Answerer(Facts({"profile": {"degree": "PhD, Physics", "major": "Physics"}}))
     assert a.decide({"label": "Degree*", "kind": "combobox", "options": opts}).option == 2
     assert a.decide({"label": "Discipline*", "kind": "combobox", "options": ["Art", "Physics"]}).option == 1
+
+
+def test_a_rebuilt_card_keeps_what_was_known(world, monkeypatch):
+    page, account = {}, {"account": True, "url": "https://ats.test/sign-up"}
+
+    async def run(self, name, *a):
+        return page if name == "form-summary" else {}
+    monkeypatch.setattr(orch_mod.Page, "run", run)
+
+    def card():
+        (t,) = world.agent.tasks.open()
+        return t
+
+    async def go():
+        await world.tick()
+        t = card()
+        world.agent.tasks.add(person=P, kind="question", title="x", key=t["key"], row=5, target="T5",
+                              fields=[{**t["fields"][0], "options": ["Yes", "No"]}])
+        await world.orch._card(P, 5)
+        assert card()["fields"][0]["options"] == ["Yes", "No"]        # a closed dropdown shows none
+        page.update(account)
+        await world.orch._card(P, 5)                                  # the sign-up page's own fields are no questions
+        assert card()["title"].endswith("ats.test needs an account") and card()["fields"] == [] and "sign in" in card()["detail"]
+        page.clear()
+        await world.orch._card(P, 5)
+        assert "1 answer missing" in card()["title"]
+    asyncio.run(go())

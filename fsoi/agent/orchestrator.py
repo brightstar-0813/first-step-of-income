@@ -24,7 +24,7 @@ from .answers import Answerer, Facts
 from .autopilot import Autopilot
 from .guards import is_linkedin
 from .lock import LockHeld
-from .playbook import ROW_OPTIONS, SENT_RE, Playbook, card_fields, missing, row_key
+from .playbook import ACCOUNT_HELP, ROW_OPTIONS, SENT_RE, Playbook, card_fields, missing, row_key
 
 log = logging.getLogger("fsoi.orchestrator")
 MODES = ("off", "observe", "drive")
@@ -242,24 +242,30 @@ class Orchestrator:
         if job.get("applied") or job.get("hand"):
             return
         target = find_apply_target(await ag.cdp.targets(), extra, ag.cfg.extension_id)
-        fields, kind, detail = [], "handoff", detail or job.get("error", "")
+        fields, kind, detail, account = [], "handoff", detail or job.get("error", ""), ""
         if target:
             async with Page(ag.cdp, target, scripts=ag.scripts) as p:
                 left = missing((await p.fields()).get("fields", []))
                 summ = await p.run("form-summary") or {}
-            fields = card_fields(left)
+            if summ.get("account"):                  # its fields belong to the sign-up page, not to the application
+                account, left = host(summ.get("url", "")) or "the site", []
+                detail = f"{ACCOUNT_HELP}\nTab: {account}"
+            was = {f["label"]: f for c in self._cards(person, row) for f in c.get("fields") or []}
+            fields = [{**f, "options": f["options"] or (was.get(f["label"]) or {}).get("options") or []}
+                      for f in card_fields(left)]        # a closed dropdown shows no choices: keep those read before
             if any(f["kind"] == "file" for f in left):
                 detail += "\nA required file is missing."
             if summ.get("captcha") and not summ.get("captchaIdle"):
-                kind, detail = "captcha", detail + "\nA CAPTCHA is showing. Open the screen, solve it, then Retry row."
+                kind, detail = "captcha", detail + "\nA CAPTCHA is showing. Open the screen and solve it" + (
+                    "; the agent then goes on by itself." if self.mode(person) == "drive" else ", then Retry row.")
             self.urls[target] = next((t["url"] for t in await ag.cdp.targets() if t["targetId"] == target), "")
         else:
             detail += "\nIts tab is closed. The next Start tries the row again."
         name = " · ".join(x for x in (job.get("company", ""), str(job.get("title", ""))[:60]) if x)
-        title = f"{len(fields)} answer{'' if len(fields) == 1 else 's'} missing" if fields else "needs you"
+        title = f"{len(fields)} answer{'' if len(fields) == 1 else 's'} missing" if fields else f"{account} needs an account" if account else "needs you"
         ag.tasks.add(person=person, kind=kind, title=f"Row {row}{' · ' + name if name else ''}: {title}", detail=detail[:500].strip(),
                      options=ROW_OPTIONS if target else ["Skip row"], target=target, row=row, key=row_key(person, row),
-                     fields=fields)
+                     fields=fields if target else None)
 
     async def _page_sent(self, target: str, *, strict: bool) -> bool:
         async with Page(self.agent.cdp, target, scripts=self.agent.scripts) as p:

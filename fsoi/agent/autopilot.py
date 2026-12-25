@@ -1,17 +1,19 @@
 """What the agent does by itself in ``drive`` mode, so nobody has to press Retry row or Start.
 
 This module only decides; the orchestrator acts. Its notes survive a restart (``<home>/autopilot.json``):
-- a waiting form is tried again after an agent restart (new code may finish it) and later, ``MAX_TRIES`` times in all.
+- a waiting form is tried again after an agent restart and later, ``MAX_TRIES`` times per version of the agent's code.
   Never again once Submit may have gone through: a second application is worse than a card;
 - the batch is started while jobs are pending, unless the user pressed Pause or Stop (``hold``, until the next Start).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
 from pathlib import Path
 
+HERE = Path(__file__).parent
 MAX_TRIES = 3
 RETRY_AFTER = 30 * 60          # the same form again, within one agent run
 RESTART_AFTER = 60 * 60        # Start again although the last one changed nothing
@@ -25,10 +27,18 @@ BOT_CHECK_RE = re.compile(r"^CAPTCHA / bot protection: the site shows a bot-chec
 MAYBE_SENT_RE = re.compile(r"submit was clicked|submit pressed", re.I)
 
 
+def code_version() -> str:
+    h = hashlib.sha256()
+    for f in sorted([*HERE.glob("*.py"), *(HERE / "js").glob("*.js")]):
+        h.update(f.read_bytes())
+    return h.hexdigest()[:12]
+
+
 class Autopilot:
     def __init__(self, home: Path, clock=time.time):
         self.file, self.clock = Path(home) / "autopilot.json", clock
         self.run = f"{clock():.3f}"              # this agent process
+        self.ver = code_version()
         self.paused_at: dict[str, float] = {}
         self.batch: dict[str, str] = {}          # person -> batch state at the last look
         try:
@@ -53,7 +63,9 @@ class Autopilot:
     def retry_due(self, person: str, row: int, at: float, card: dict) -> bool:
         r = self._row(person, row, at)
         detail = str(card.get("detail") or "")
-        if r.get("final") or r.get("n", 0) >= MAX_TRIES or card.get("kind") == "captcha" or BOT_CHECK_RE.search(detail):
+        tries = r.get("n", 0) if r.get("ver") == self.ver else 0
+        unfilled = card.get("kind") == "captcha" and card.get("fields") and r.get("run") != self.run     # fill in what goes before it
+        if r.get("final") or tries >= MAX_TRIES or (card.get("kind") == "captcha" and not unfilled) or BOT_CHECK_RE.search(detail):
             return False
         if MAYBE_SENT_RE.search(detail) and not card.get("fields"):      # with a required field empty it was not sent
             return False
@@ -63,7 +75,8 @@ class Autopilot:
 
     def tried(self, person: str, row: int, at: float) -> None:
         r = self._row(person, row, at)
-        self._of(person)["rows"][str(row)] = {**r, "at": at, "n": r.get("n", 0) + 1, "run": self.run, "t": self.clock()}
+        n = r.get("n", 0) if r.get("ver") == self.ver else 0
+        self._of(person)["rows"][str(row)] = {**r, "at": at, "n": n + 1, "ver": self.ver, "run": self.run, "t": self.clock()}
         self._save()
 
     def final(self, person: str, row: int) -> None:

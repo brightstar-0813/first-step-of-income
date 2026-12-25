@@ -11,7 +11,8 @@ from fsoi.agent.autopilot import MAX_TRIES, PAUSE_WAIT, RESTART_AFTER, RETRY_AFT
 from fsoi.agent.cdp import CDPError
 from fsoi.agent.extension import ExtensionKeeper
 from fsoi.agent.orchestrator import Orchestrator
-from fsoi.agent.playbook import ROW_OPTIONS, Playbook, row_key
+from fsoi.agent import playbook as playbook_mod
+from fsoi.agent.playbook import ROW_OPTIONS, Outcome, Playbook, row_key
 from fsoi.agent.tasks import TaskStore
 from tests.test_extension import EXT, POPUP, FakeCDP, methods, page
 from tests.test_waiting_forms import P, world  # noqa: F401 — fixture
@@ -55,7 +56,56 @@ def test_a_form_that_may_have_been_sent_is_never_sent_again(tmp_path):
     assert a.retry_due(P, 5, 1, {**sent, "fields": [{"label": "Location"}]})   # a required field is empty: not sent
     a.final(P, 6)
     assert not a.retry_due(P, 6, 1, CARD) and not Autopilot(tmp_path).retry_due(P, 6, 1, CARD)
-    assert not a.retry_due(P, 7, 1, {**CARD, "kind": "captcha"})
+    captcha = {**CARD, "kind": "captcha"}
+    assert not a.retry_due(P, 7, 1, captcha)
+    assert a.retry_due(P, 7, 1, {**captcha, "fields": [{"label": "First Name"}]})      # to be filled in before the user solves it
+    a.tried(P, 7, 1)
+    assert not a.retry_due(P, 7, 1, {**captcha, "fields": [{"label": "First Name"}]})
+
+
+def test_new_agent_code_gets_new_tries_but_never_a_second_submit(tmp_path):
+    a = Autopilot(tmp_path, Clock())
+    for _ in range(MAX_TRIES):
+        a.tried(P, 5, 1)
+    a.run = "restarted"
+    assert not a.retry_due(P, 5, 1, CARD)
+    a.ver = "new code"
+    assert a.retry_due(P, 5, 1, CARD)
+    a.final(P, 5)
+    assert not a.retry_due(P, 5, 1, CARD)
+
+
+@pytest.mark.parametrize("captcha,want", [
+    ({"captcha": True, "captchaKind": "recaptcha", "captchaLater": True}, ["fill", "filled in, only the CAPTCHA is left"]),
+    ({"captcha": True, "captchaKind": "recaptcha"}, ["CAPTCHA (recaptcha)"]),
+    ({"captchaSolved": True}, ["fill", "submit"])])
+def test_a_form_is_filled_in_before_the_user_solves_its_captcha(tmp_path, monkeypatch, captcha, want):
+    did = []
+
+    class Tab:
+        def __init__(self, *a, **k): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): pass
+        async def front(self): pass
+        async def fields(self): return {"fields": []}
+        async def run(self, name, *a): return {"url": "https://x.test/1", **captcha} if name == "form-summary" else {}
+
+    async def fill(self, p, url):
+        did.append("fill")
+
+    async def submit(self, p, url):
+        did.append("submit")
+        return Outcome("applied")
+
+    async def no(self, p):
+        return False
+    monkeypatch.setattr(playbook_mod, "Page", Tab)
+    for name, fn in {"_fill_rest": fill, "_submit": submit, "_advance": no}.items():
+        monkeypatch.setattr(Playbook, name, fn)
+    store = TaskStore(tmp_path / "t.json")
+    pb = Playbook(None, scripts=None, tasks=store, bot=None, answerer=None, person=P, row=1, job={}, target_id="T", submit_allowed=True)
+    asyncio.run(pb.run())
+    assert did + [t["title"].split(": ", 1)[1] for t in store.open()] == want
 
 
 def test_start_after_a_reload_but_never_against_the_users_pause(tmp_path):

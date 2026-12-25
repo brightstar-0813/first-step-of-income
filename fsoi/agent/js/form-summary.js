@@ -38,7 +38,13 @@
     ['turnstile', 'iframe[src*="challenges.cloudflare.com"],#turnstile-container,.cf-turnstile'],
     ['datadome', 'iframe[src*="captcha-delivery.com"]']
   ].map(([kind, sel]) => [kind, all(sel)]).filter(([, els]) => els.length);
-  const kinds = found.filter(([, els]) => els.some(shown)).map(([kind]) => kind);
+  // Solved = the widget's answer field has something in it (only whether, never what). The ticked box stays on the page.
+  const resp = { recaptcha: 'g-recaptcha-response', hcaptcha: 'h-captcha-response', turnstile: 'cf-turnstile-response' };
+  const solved = found.map(([kind]) => kind).filter(kind => resp[kind] && all(`[name="${resp[kind]}"]`).some(e => e.value));
+  const kinds = found.filter(([kind, els]) => !solved.includes(kind) && els.some(shown)).map(([kind]) => kind);
+  // A small box inside the form can wait until the form is filled in; an open puzzle or a wall cannot.
+  const box = e => /api2\/anchor|enterprise\/anchor|frame=checkbox|challenges\.cloudflare\.com/.test(e.src || '') || /turnstile/.test(e.id + e.className);
+  const open = found.some(([kind, els]) => kinds.includes(kind) && els.some(e => shown(e) && !box(e)));
   // Loaded but no challenge on screen (invisible hCaptcha on iCIMS / Paycom fires on Next; an expired challenge hides again).
   const idle = found.filter(([kind, els]) => kind !== 'recaptcha' && !els.some(shown)).map(([kind]) => kind);
   // iCIMS login (+ same-origin content iframe): the hCaptcha challenge fires on email Next and hides again at
@@ -95,6 +101,7 @@
   return { url: location.href.slice(0, 150), inputs: inputs.length, account, board, follow, title: document.title.slice(0, 80),
     emptyRequired: [...new Set(empty.map(lab))].slice(0, 30),
     panel: document.querySelector('[data-brightstar-autofill-panel]')?.innerText.slice(0, 800),
-    captcha: kinds.length > 0, captchaKind: kinds.join('+') || undefined, captchaIdle: idle.join('+') || undefined, captchaLikely,
+    captcha: kinds.length > 0, captchaSolved: solved.length > 0 || undefined,
+    captchaLater: (kinds.length > 0 && !open && !kinds.includes('block-page') && inputs.length >= 2) || undefined, captchaKind: kinds.join('+') || undefined, captchaIdle: idle.join('+') || undefined, captchaLikely,
     deepRoots: roots.length > 1 ? roots.length - 1 : undefined,
     buttons: all('button,input[type=submit],a[role=button]').filter(vis).map(b => (b.innerText || b.value || b.getAttribute('aria-label') || b.getRootNode().host?.innerText || '').trim().slice(0, 40)).filter(Boolean).slice(0, 15) }; }
