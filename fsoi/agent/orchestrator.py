@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlparse
 
 from .actuator import Page
+from .accounts import Accounts
 from .answers import Answerer, Facts
 from .autopilot import Autopilot
 from .guards import is_linkedin
@@ -431,7 +432,8 @@ class Orchestrator:
             pb = Playbook(ag.cdp, scripts=ag.scripts, tasks=ag.tasks, bot=bot,
                           answerer=Answerer(facts, llm=llm, profile_summary=facts.get("summary") or ""),
                           person=person, row=row, job=job, target_id=target, submit_allowed=bool(extra.get("submit")),
-                          panel=panel, held=bool(extra.get("heldTabs")))
+                          panel=panel, held=bool(extra.get("heldTabs")),
+                          accounts=Accounts(ag.cfg.home, person) if facts.data.get("create_accounts") is True else None)
             out = await pb.run()
             ag.event("playbook", f"{person} row {row}: {out.status} {out.detail[:120]}")
             if out.detail in ("no confirmation", "after submit"):

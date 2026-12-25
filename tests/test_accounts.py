@@ -1,0 +1,126 @@
+"""Accounts on employers' Workday sites: only there, one saved random password each, and no endless sign-ins."""
+import asyncio
+
+from fsoi.agent.accounts import Accounts, new_password, site_of
+from fsoi.agent.answers import Answerer, Facts
+from fsoi.agent.playbook import Playbook
+from fsoi.agent.tasks import TaskStore
+
+SITE = "acme.wd5.myworkdayjobs.com"
+URL = f"https://{SITE}/Careers/job/Remote/Engineer_R1/apply/applyManually"
+
+
+class Vault(dict):
+    def write(self, name, user, secret):
+        self[name] = (user, secret)
+
+    def read(self, name):
+        return self.get(name)
+
+
+class Site:
+    """A sign-up page: what is typed where, and what the site does on its two buttons."""
+
+    def __init__(self, on_make="in", on_sign="in", said=""):
+        self.view, self.box, self.typed, self.pressed, self.said, self.on = "make", "", {}, [], said, {"make": on_make, "sign": on_sign}
+
+    def has(self, name):
+        return name in {"make": ("email", "password", "verifyPassword", "createAccountSubmitButton", "signInLink", "createAccountCheckbox"),
+                        "sign": ("email", "password", "signInSubmitButton", "createAccountLink"), "in": ()}[self.view]
+
+    async def locate(self, css):
+        return {"found": self.has(css.split('"')[1]), "checked": False}
+
+    async def click(self, css):
+        name = css.split('"')[1]
+        if not self.has(name):
+            return {"found": False}
+        self.box = name
+        if name in ("signInLink", "createAccountLink"):
+            self.view = "sign" if name == "signInLink" else "make"
+        if name.endswith("SubmitButton"):
+            self.pressed.append(name)
+            self.view, said = {"in": ("in", ""), "mail": ("sign", "An email has been sent to you. Please verify your account."),
+                               "sign": ("sign", ""), "no": (self.view, "Wrong email or password"), "exists": ("make", "This account already exists")}[self.on[self.view]]
+            self.said = said
+        return {"found": True, "clicked": True}
+
+    async def select_all(self):
+        pass
+
+    async def type_text(self, text):
+        self.typed[self.box] = text
+
+    async def url(self):
+        return URL
+
+    async def run(self, name, *a):
+        return {"text": self.said} if name == "page-text" else {"inputs": 5, "account": None if self.view == "in" else True}
+
+
+def book(tmp_path, vault):
+    async def now(s):
+        pass
+    acc = Accounts(tmp_path, "p", vault)
+    facts = Facts({"profile": {"email": "test@example.test"}})
+    return acc, Playbook(None, scripts=None, tasks=TaskStore(tmp_path / "t.json"), bot=None, answerer=Answerer(facts), person="p", row=1,
+                         job={}, target_id="T", submit_allowed=True, sleep=now, accounts=acc)
+
+
+def go(tmp_path, site, vault):
+    acc, pb = book(tmp_path, vault)
+    return acc, pb, asyncio.run(pb._account(site, URL))
+
+
+def test_only_workday_sites_and_strong_passwords():
+    assert site_of(URL) == SITE
+    for no in ("https://jobicy.com/register", "https://www.linkedin.com/signup", "https://myworkdayjobs.com.evil.test/x",
+               f"http://{SITE}/x", "https://evil.test/acme.wd5.myworkdayjobs.com"):
+        assert site_of(no) is None
+    a, b = new_password(), new_password()
+    assert a != b and len(a) == 20 and any(c.isdigit() for c in a) and any(c.isupper() for c in a) and any(not c.isalnum() for c in a)
+
+
+def test_makes_an_account_and_keeps_the_login_out_of_files(tmp_path):
+    site, vault = Site(), Vault()
+    acc, pb, out = go(tmp_path, site, vault)
+    email, pw = acc.login(SITE)
+    assert out is None and email == "test@example.test" and site.pressed == ["createAccountSubmitButton"]
+    assert site.typed["password"] == site.typed["verifyPassword"] == pw and site.typed["email"] == email
+    assert acc.info(SITE)["state"] == "signed in"
+    assert all(pw not in f.read_text(encoding="utf-8") for f in tmp_path.iterdir()) and pw not in str(pb.steps)
+
+
+def test_waits_for_the_mail_then_signs_in_with_the_same_login(tmp_path):
+    site, vault = Site(on_make="mail"), Vault()
+    acc, pb, out = go(tmp_path, site, vault)
+    assert out.detail == "waits for its e-mail" and "open that link" in pb.tasks.open()[0]["detail"].lower()
+    pw = acc.login(SITE)[1]
+    site.said = ""                                    # the user opened the link
+    _, _, out = go(tmp_path, site, vault)
+    assert out is None and site.pressed[-1] == "signInSubmitButton" and site.pressed.count("createAccountSubmitButton") == 1
+    assert acc.login(SITE)[1] == pw
+
+
+def test_sign_in_right_after_the_sign_up(tmp_path):
+    site = Site(on_make="sign")
+    _, _, out = go(tmp_path, site, Vault())
+    assert out is None and site.pressed == ["createAccountSubmitButton", "signInSubmitButton"]
+
+
+def test_stops_before_the_site_locks_the_account(tmp_path):
+    site, vault = Site(on_make="sign", on_sign="no"), Vault()
+    for _ in range(4):
+        acc, _, out = go(tmp_path, site, vault)
+        assert out.status == "handoff"
+    assert site.pressed.count("signInSubmitButton") == 2 and acc.info(SITE)["fails"] == 2
+
+
+def test_an_account_of_the_user_is_left_to_the_user(tmp_path):
+    _, _, out = go(tmp_path, Site(on_make="exists"), Vault())
+    assert out.detail == "has an account already"
+    waiting = Site(said="An email has been sent to you. Please verify your account.")
+    vault = Vault()
+    (tmp_path / "b").mkdir()
+    acc, _, out = go(tmp_path / "b", waiting, vault)
+    assert out.detail == "waits for its e-mail" and waiting.pressed == [] and not vault

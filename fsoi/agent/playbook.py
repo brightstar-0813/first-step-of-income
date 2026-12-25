@@ -20,8 +20,9 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
+from .accounts import MAX_FAILS, Accounts, site_of
 from .actuator import Page
 from .answers import DECLINE_RE, PLACEHOLDER_RE, Answer, Answerer, Ask, classify, clear_choice, location_choice, norm
 from .guards import GuardViolation, is_linkedin
@@ -43,6 +44,11 @@ ROW_OPTIONS = ["Submitted", "Retry row", "Skip row"]
 
 ACCOUNT_HELP = ("Create the account or sign in on this tab, then open the application form again. "
                 "The agent never makes accounts or types passwords.")
+
+
+VERIFY_RE = r"verify your (account|e-?mail)|e-?mail has been sent to you|verification e-?mail|confirm your e-?mail"
+VERIFY_HELP = "The site sent an e-mail with a link. Open that link, then answer Retry row: the agent signs in by itself."
+EXISTS_RE = r"already (exists|in use|registered|have an account with)|account (already )?exists"
 
 
 def row_key(person: str, row: int) -> str:
@@ -92,13 +98,14 @@ class Outcome:
 class Playbook:
     def __init__(self, cdp, *, scripts, tasks, bot, answerer: Answerer, person: str, row: int, job: dict,
                  target_id: str, submit_allowed: bool, max_steps: int = 12, panel_timeout: float = 180, panel: bool = True,
-                 held: bool = False,
+                 held: bool = False, accounts: Accounts | None = None,
                  sleep=asyncio.sleep):
         self.cdp, self.scripts, self.tasks, self.bot = cdp, scripts, tasks, bot
         self.answerer, self.person, self.row, self.job = answerer, person, row, job
         self.target_id, self.submit_allowed = target_id, submit_allowed
         self.form_url = ""                       # where the form was, before its confirmation page
         self.max_steps, self.panel_timeout, self.sleep = max_steps, panel_timeout, sleep
+        self.accounts = accounts                 # only when the person's facts allow it (create_accounts = true)
         self.held = held                         # the bot holds this tab for the row
         self.panel = panel                       # False = the bot had its turn; only type the saved answers
         self.steps: list[str] = []
@@ -148,6 +155,12 @@ class Playbook:
                     await self._panel(p)
                     panel_done = True
                     summ = await p.run("form-summary") or {}
+                if summ.get("account") and self.accounts and site_of(url):
+                    out = await self._account(p, url)
+                    if out is not None:
+                        return out
+                    panel_done = not self.panel      # signed in: a new page for the bot
+                    continue
                 if summ.get("account"):
                     site = urlparse(url).hostname or "the site"
                     tid = self._task("handoff", f"{site} needs an account",
@@ -172,6 +185,91 @@ class Playbook:
                 return await self._submit(p, url)
             tid = self._task("handoff", f"wizard did not end after {self.max_steps} steps", url=await p.url())
             return Outcome("handoff", "too many steps", self.steps, tid)
+
+    async def _account(self, p: Page, url: str) -> Outcome | None:
+        """Sign in to an employer's Workday site with the login the agent made there, or make one. None = signed in."""
+        acc, site = self.accounts, site_of(url)
+        box = lambda name: f'[data-automation-id="{name}"]'
+
+        def stop(title: str, detail: str) -> Outcome:
+            return Outcome("handoff", title, self.steps, self._task("handoff", f"{site}: {title}", detail, url=url))
+
+        async def text() -> str:
+            return str((await p.run("page-text", 6000) or {}).get("text") or "")
+
+        async def inside() -> bool:
+            for _ in range(8):
+                await self.sleep(2)
+                s = await p.run("form-summary") or {}
+                if s.get("captcha") or s.get("account") is None and (s.get("inputs") or s.get("follow")):
+                    return not s.get("captcha")
+                if re.search(VERIFY_RE, await text(), re.I) or (await p.locate(css=box("errorMessage"))).get("found"):
+                    break
+            return False
+
+        async def send(login: tuple[str, str], make: bool) -> bool:
+            pair = [("email", login[0]), ("password", login[1])] + ([("verifyPassword", login[1])] if make else [])
+            for name, value in pair:             # the site's trap box for robots is not among them: it stays empty
+                if not (await p.click(css=box(name))).get("found"):
+                    raise RuntimeError(f"the sign-in page has no {name} box")
+                await p.select_all()
+                await p.type_text(value)
+                await self.sleep(0.3)
+            if make:
+                tick = await p.locate(css=box("createAccountCheckbox"))
+                if tick.get("found") and tick.get("checked") in (False, "false"):
+                    await p.click(css=box("createAccountCheckbox"))
+            await p.click(css=box("createAccountSubmitButton" if make else "signInSubmitButton"))
+            return await inside()
+
+        self._accounted = getattr(self, "_accounted", 0) + 1
+        info, login = acc.info(site), acc.login(site)
+        if self._accounted > 2 or info.get("fails", 0) >= MAX_FAILS:
+            return stop("the sign-in does not work", "Sign in on this tab yourself, then answer Retry row. The agent stops here so that "
+                        "the site does not lock the account.")
+        if not login and re.search(VERIFY_RE, await text(), re.I):
+            return stop("waits for its e-mail", VERIFY_HELP + " This account was not made by the agent, so sign in on the tab as well.")
+        making = not login or info.get("state") == "started"
+        if making:
+            email = str((self.answerer.facts.data.get("profile") or {}).get("email") or "")
+            if "@" not in email:
+                return stop("no e-mail address in the profile", "Add it in the bot's profile, then answer Retry row.")
+            if not (await p.locate(css=box("verifyPassword"))).get("found"):
+                await p.click(css=box("createAccountLink"))
+                await self.sleep(2)
+            if not (await p.locate(css=box("verifyPassword"))).get("found"):
+                return stop("needs an account", ACCOUNT_HELP)
+            login = login or acc.new(site, email)
+            ok = await send(login, True)
+            said = await text()
+            if not ok and re.search(EXISTS_RE, said, re.I):
+                return stop("has an account already", "This e-mail address already has an account there. Sign in on this tab yourself "
+                            "(or use Forgot your password), then answer Retry row.")
+            if not ok and (await p.locate(css=box("verifyPassword"))).get("found"):
+                return stop("the account was not made", "The site did not take the sign-up form. Open the tab to see why.")
+            acc.note(site, state="made", fails=0)
+            self.steps.append(f"made an account on {site}")
+            if not ok and re.search(VERIFY_RE, said, re.I):
+                return stop("waits for its e-mail", VERIFY_HELP)
+        else:
+            ok = False
+        if not ok:                                   # some sites want a sign-in right after the sign-up
+            if (await p.locate(css=box("verifyPassword"))).get("found"):
+                await p.click(css=box("signInLink"))
+                await self.sleep(2)
+            ok = await send(login, False)
+            if not ok:
+                if re.search(VERIFY_RE, await text(), re.I):
+                    return stop("waits for its e-mail", VERIFY_HELP)
+                acc.note(site, fails=info.get("fails", 0) + 1)
+                return stop("the sign-in does not work", "Open the tab to see what the site says, then answer Retry row.")
+        acc.note(site, state="signed in", fails=0)
+        self.steps.append(f"signed in to {site}")
+        back = (parse_qs(urlparse(url).query).get("redirect") or [""])[0]
+        if back.startswith("/") and "/job/" in back and "/apply" not in urlparse(await p.url()).path:
+            await p.goto(f"https://{site}{back.split('?')[0].rstrip('/').removesuffix('/apply')}/apply/applyManually")
+            await self._loaded(p)
+        return None
 
     async def _open_form(self, p: Page) -> Outcome | None:
         """Get from a job page to the application form, in the same tab: a job board's apply link, an employer page's

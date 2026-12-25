@@ -272,6 +272,9 @@ These are the platform hard rules:
 - Mark applied only after a confirmation page.
 - Never invent EEO, authorization, sponsorship, years or salary beyond the standard rule → `Q<n>`; never "Decline".
 - CAPTCHA is solved by a human on the hub screen, never bypassed; the screen streams only that tab.
+- Accounts: only on employers' Workday sites and only for a person whose facts file says `create_accounts = true`. Random
+  password per site, kept in Windows Credential Manager, never logged or sent to the hub
+  (`python -m fsoi.agent.accounts <person>` lists them). Everywhere else the user signs up.
 - Mail: read-only scan; replies only through the mail-check flow.
 
 ## Linux VPS
