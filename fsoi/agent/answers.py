@@ -23,6 +23,7 @@ import os
 import re
 import tomllib
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 DECLINE_RE = re.compile(r"declin|prefer not|don.?t wish|do not wish|choose not|not to (say|disclose|answer)|"
@@ -40,6 +41,7 @@ CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in
     ("agreement", r"\barbitrat|\b(certify|attest|affirm|declare)\b.{0,220}\b(true|accurate|complete|correct|withheld|misrepresent\w*|"
                   r"falsif\w*|omission|omitted)\b|\brel(y|ies) on my answers\b|"
                   r"\bif any (answer|information|statement)s?\b.{0,40}\b(inaccurate|incomplete|false|untrue)\b"),
+    ("adult", r"^(?!.*\b(under|below|younger)\b).*(\b(over|at least|above|older than)\b.{0,20}\b18\b(?!.{0,12}(experience|months))|\b18 (years )?(of age|or older)|\bage of (18|majority)\b)"),
     ("sponsorship", r"sponsor|h-?1b|visa status|immigration (support|sponsorship)"),
     ("authorization", r"authori[sz]ed to work|legally (able|eligible|permitted) to work|work authori[sz]ation|"
                       r"right to work|eligible to work|work permit|citizen"),
@@ -70,7 +72,7 @@ CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in
     ("open", r"\bwhy\b|describe|tell us|explain|what (interests|excites|makes)|cover letter|summary|additional information|"
              r"anything else|motivat|share|elaborate"),
 ]]
-BACKBONE = {"agreement", "location", "pronouns", "relocate", "sponsorship", "authorization", "clearance", "hispanic", "race", "gender", "veteran", "disability",
+BACKBONE = {"agreement", "adult", "noncompete", "location", "pronouns", "relocate", "sponsorship", "authorization", "clearance", "hispanic", "race", "gender", "veteran", "disability",
             "orientation", "years", "identity", "education", "history"}
 AGREEMENT_RE = next(rx for c, rx in CATEGORIES if c == "agreement")
 # "I have not, and I will not, use AI tools during the application process": this form is filled with the help of AI, so
@@ -361,7 +363,7 @@ class Answerer:
             return "Immediately"
         if cat == "salary":
             return salary_text(label, jd_text, int(self.facts.get("salary_year") or DEFAULT_SALARY_YEAR))
-        if cat in ("applied_before", "relatives", "noncompete", "client"):
+        if cat in ("applied_before", "relatives", "client"):
             return "No"
         if cat == "sms":
             return self.facts.get("sms_consent") or "No"
@@ -424,6 +426,14 @@ class Answerer:
             value = self.facts.get("citizenship")    # "What is your current visa status?" wants a status, not a yes / no
             if value is None:
                 return Ask("visa / citizenship status not in the person's facts", "authorization")
+        if value is None and kind == "date":
+            if cat == "start_date" or re.fullmatch(r"\W*(today s |current |signature )?date\W*", norm(label)):
+                return Answer(datetime.now().strftime("%m/%d/%Y"), "standard")
+            return Ask("which date (MM/DD/YYYY)", "date")
+        if value is None and cat == "adult" and self.facts.get("adult") is None:      # follows from a long career
+            years = self.facts.qa("total years of experience") or str((self.facts.data.get("profile") or {}).get("years") or "")
+            if (n := re.search(r"\d+", years)) and int(n[0]) >= 8:
+                value = "Yes"
         if value is None and cat in BACKBONE:
             value = self.facts.years(label) if cat == "years" else self.facts.get(cat)
             if cat == "authorization" and value is None:

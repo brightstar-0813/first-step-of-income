@@ -464,7 +464,7 @@ function answerField(t, f, i) {
   const input = (f.options || []).length
     ? `<select class="input" ${at}><option value="">Choose…</option>${f.options.map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`
     : f.kind === "textarea" ? `<textarea class="input" rows="3" ${at}>${esc(v)}</textarea>`
-    : `<input class="input" ${at} value="${esc(v)}" placeholder="${f.kind === "combobox" ? "The choice, as the list shows it (Yes, No…)" : ""}">`;
+    : `<input class="input" ${at} value="${esc(v)}" placeholder="${f.kind === "combobox" ? "The choice, as the list shows it (Yes, No…)" : f.kind === "date" ? "MM/DD/YYYY" : ""}">`;
   return `<label style="display:grid;gap:4px"><span style="font-size:13px;font-weight:600">${esc(f.full || f.label)}</span>${input}</label>`;
 }
 function taskItem(t, withScreen) {

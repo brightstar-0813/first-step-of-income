@@ -19,6 +19,7 @@ import asyncio
 import logging
 import re
 from dataclasses import dataclass, field
+from datetime import datetime
 from urllib.parse import urlparse
 
 from .actuator import Page
@@ -50,6 +51,16 @@ def row_key(person: str, row: int) -> str:
 
 def missing(fields: list[dict]) -> list[dict]:
     return [f for f in fields if f.get("required") and f.get("empty")]
+
+
+def date_parts(value: str, parts: list[str]) -> list[str]:
+    """"01/05/2027" for the boxes Month / Day / Year, in their order; empty when it is no such date."""
+    try:
+        d = datetime.strptime(value.strip(), "%m/%d/%Y")
+    except ValueError:
+        return []
+    out = [{"month": f"{d.month:02d}", "day": f"{d.day:02d}", "year": f"{d.year}"}.get(p.lower(), "") for p in parts]
+    return out if out and all(out) else []
 
 
 def card_fields(fields: list[dict]) -> list[dict]:
@@ -321,9 +332,17 @@ class Playbook:
                     return False
                 await self.sleep(0.2)
             return True
+        if kind == "date" and not (when := date_parts(ans.value, f.get("parts") or [])):
+            return False
         if not await p.click_field(i):
             return False
-        if kind == "select":
+        if kind == "date":                           # one box after the other; a full box may already move on by itself
+            for n, part in enumerate(when):
+                if n and not await p.click_field(i, n):
+                    return False
+                await p.type_keys(part)
+                await self.sleep(0.2)
+        elif kind == "select":
             await p.key("Escape")
             await p.type_keys(ans.value[:30])
             await p.key("Enter")

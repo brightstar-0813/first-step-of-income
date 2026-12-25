@@ -22,12 +22,15 @@
   const title = e => entry(e)?.querySelector('.ashby-application-form-question-title,label[class*="_heading_"]');
   const lead = e => entry(e)?.querySelector('input:not([type=file]),select,textarea,button[class*="_option_"]');
   const marked = e => { const l = lead(e); return !!l && (l === e || (!!e.name && l.name === e.name)) && /(^|_|\s)required/i.test(title(e)?.className || ''); };
+  // Workday: the question is the legend or label of the field around the control ("Select One Required" is the button's own).
+  const wdQ = e => { const w = e.closest('[data-automation-id^="formField"]'); return clean(w?.querySelector('legend,label')?.innerText); };
   const labelOf = e => {
     const lb = e.getAttribute('aria-labelledby');
     const cands = [e.labels?.[0]?.innerText, lb && lb.split(/\s+/).map(id => byId(e, id)?.innerText || '').join(' '),
       e.getAttribute('aria-label'), e.closest('fieldset')?.querySelector('legend')?.innerText,
       e.closest('[role=group],[role=radiogroup]')?.getAttribute('aria-label'), title(e)?.innerText, e.placeholder, e.name, e.id];
-    return (cands.map(clean).find(t => t.replace(/[*\s]/g, '')) || '').slice(0, 1500);
+    const own = cands.map(clean).find(t => t.replace(/[*\s]/g, '')) || '';
+    return (/^(select one( required)?)?$/i.test(own) && wdQ(e) || own).slice(0, 1500);
   };
   const optLabel = e => clean(e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.value).slice(0, 100);
   const groupQ = e => clean(title(e) && lead(e)?.name === e.name && title(e).innerText || e.closest('fieldset')?.querySelector('legend')?.innerText ||
@@ -48,6 +51,13 @@
       required: required || /(^|_|\s)required/i.test(title(e)?.className || '') };
     else if (tag === 'select') f = { kind: 'select', options: [...e.options].map(o => clean(o.text)).filter(Boolean).slice(0, 60),
       empty: !e.value || e.selectedIndex <= 0 && /select|choose|--/i.test(e.options[0]?.text || ''), els: [e] };
+    else if (e.getAttribute('role') === 'spinbutton' && e.closest('[data-automation-id="dateInputWrapper"]')) {
+      // Workday date: Month / Day / Year boxes that are one answer.
+      const all = [...e.closest('[data-automation-id="dateInputWrapper"]').querySelectorAll('input[role=spinbutton]')];
+      all.forEach(x => seen.add(x));
+      f = { kind: 'date', question: wdQ(e) || labelOf(e), els: all, parts: all.map(x => clean(x.getAttribute('aria-label'))),
+        empty: all.some(x => !x.value && !/\d/.test(x.getAttribute('aria-valuetext') || '')), required: required || all.some(x => x.getAttribute('aria-required') === 'true') };
+    }
     else if (tag === 'textarea') f = { kind: 'textarea', empty: !e.value, els: [e] };
     else if (type === 'radio' || type === 'checkbox') {
       // Ashby: a "select up to 5" list gives every box its own name; the entry around them is the question.
@@ -89,5 +99,5 @@
   }
   return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
     fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, full: f.full, required: f.required, empty: f.empty,
-      options: f.options, inputType: f.inputType })).slice(0, 120) };
+      options: f.options, parts: f.parts, inputType: f.inputType })).slice(0, 120) };
 }

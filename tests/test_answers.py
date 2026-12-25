@@ -62,3 +62,22 @@ def test_facts_load_rejects_bad_person(tmp_path):
     (tmp_path / "people" / "person-a.toml").write_text('gender = "Female"\n', encoding="utf-8")
     assert Facts.load(tmp_path, "person-a").get("gender") == "Female"
     assert Facts.load(tmp_path, "../person-a").data == {}
+
+
+def test_workday_questions():
+    from datetime import datetime
+    from fsoi.agent.playbook import date_parts
+    a, yes_no = Answerer(Facts({"qa": [{"q": "total years of experience", "a": "25"}]})), ["Select One", "Yes", "No"]
+    age = {"label": "Are you over the age of 18?*", "kind": "combobox", "options": yes_no}
+    assert a.decide(age).value == "Yes" and isinstance(Answerer(Facts()).decide(age), Ask)
+    assert isinstance(a.decide({**age, "label": "Are you under the age of 18?"}), Ask)
+    assert classify("Do you have over 18 months of experience with Go?") != "adult"
+    # what the person signed with an employer is theirs to say, never a standard "No"
+    signed = {"label": "Have you previously signed or are you subject to any non compete, non solicitation?", "kind": "combobox", "options": yes_no}
+    assert isinstance(a.decide(signed), Ask)
+    assert Answerer(Facts({"noncompete": "No"})).decide(signed).value == "No"
+    when = a.decide({"label": "When are you available to start?*", "kind": "date"}).value
+    assert when == datetime.now().strftime("%m/%d/%Y")
+    assert isinstance(a.decide({"label": "When did you leave?", "kind": "date"}), Ask)
+    assert date_parts("01/05/2027", ["Month", "Day", "Year"]) == ["01", "05", "2027"]
+    assert date_parts("soon", ["Month", "Day", "Year"]) == [] == date_parts("01/05/2027", ["Hour"])
