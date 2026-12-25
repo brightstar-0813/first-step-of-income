@@ -17,7 +17,7 @@ import json
 import logging
 import re
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlparse
 
 from .actuator import Page
 from .answers import Answerer, Facts
@@ -36,6 +36,17 @@ EXCLUDED_HOSTS = ("chatgpt.com", "chat.openai.com", "claude.ai", "outlook.", "lo
 
 def host(url: str) -> str:
     return (urlparse(url or "").hostname or "").lower()
+
+
+def posting(url: str) -> tuple | None:
+    """What one job posting's page and its form have in common: site, path without "/apply...", job id in the query.
+    None = the address names no single job (no number or long id in it)."""
+    u = urlparse(url or "")
+    path = re.sub(r"/(apply|application)(/.*)?$", "", u.path.rstrip("/"), flags=re.I)
+    ids = tuple(sorted(v for k, v in parse_qsl(u.query) if re.search(r"job|token|req|^id$", k, re.I) and re.search(r"\d{4}", v)))
+    if u.scheme != "https" or not (ids or re.search(r"\d{4}|[0-9a-f]{8}-[0-9a-f]{4}|/j/\w{8}", path, re.I)):
+        return None
+    return host(url), path.lower(), ids
 
 
 def find_apply_target(targets: list[dict], extra: dict, extension_id: str) -> str | None:
@@ -327,6 +338,21 @@ class Orchestrator:
             ag.event("tab", f"{person} row {row}: applied, closed its tab")
         return True
 
+    async def _close_copies(self, person: str, row: int, form_url: str) -> None:
+        """The form was sent: other tabs that show this very posting or its form have no use any more."""
+        job = posting(form_url)
+        if not job:
+            return
+        try:
+            held = (await self.agent.botcontrol().extra(person, row)).get("otherHeld") or []
+            for t in await self.agent.cdp.targets():
+                if t.get("type") == "page" and posting(t.get("url", "")) == job and t["url"] not in held and not is_linkedin(t["url"]):
+                    async with Page(self.agent.cdp, t["targetId"], scripts=self.agent.scripts) as p:
+                        await p.close()
+                    self.agent.event("tab", f"{person} row {row}: applied, closed another tab of the same job")
+        except Exception as e:  # noqa: BLE001 — a tab left open must not stop the batch
+            log.info("copies of row %s not closed: %s", row, type(e).__name__)
+
     async def _captcha_passed(self, person: str) -> bool:
         """The user solved a form's CAPTCHA (screen or browser): go on without waiting for "Solved". Read-only look."""
         here = {t["targetId"] for t in await self.agent.cdp.targets()}
@@ -412,6 +438,7 @@ class Orchestrator:
                 self.auto.final(person, row)
             if out.status == "applied":
                 self._close_cards(person, row, "applied")
+                await self._close_copies(person, row, getattr(pb, "form_url", ""))
                 if self._paused_here(extra, row):
                     await self._resume(person)
             return out.as_dict()

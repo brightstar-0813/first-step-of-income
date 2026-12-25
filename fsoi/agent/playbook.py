@@ -97,6 +97,7 @@ class Playbook:
         self.cdp, self.scripts, self.tasks, self.bot = cdp, scripts, tasks, bot
         self.answerer, self.person, self.row, self.job = answerer, person, row, job
         self.target_id, self.submit_allowed = target_id, submit_allowed
+        self.form_url = ""                       # where the form was, before its confirmation page
         self.max_steps, self.panel_timeout, self.sleep = max_steps, panel_timeout, sleep
         self.held = held                         # the bot holds this tab for the row
         self.panel = panel                       # False = the bot had its turn; only type the saved answers
@@ -136,7 +137,7 @@ class Playbook:
             panel_done = not self.panel
             for step in range(self.max_steps):
                 summ = await p.run("form-summary") or {}
-                url = summ.get("url", "")
+                url = self.form_url = summ.get("url", "")
                 if summ.get("captcha") and not summ.get("captchaIdle") and not summ.get("captchaLater"):
                     tid = self._task("captcha", f"CAPTCHA ({summ.get('captchaKind') or 'challenge'})",
                                      "Solve it on the CAPTCHA screen, then answer Solved.", ["Solved", "Skip row"], url)

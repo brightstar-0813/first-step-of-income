@@ -8,7 +8,7 @@ from fsoi.agent import orchestrator as orch_mod
 from fsoi.agent.answers import Answer, Answerer, Ask, Facts, ai_use_statement, clear_choice, degree_choice, norm
 from fsoi.agent.guards import PersonPolicy
 from fsoi.agent.lock import OperatorLocks
-from fsoi.agent.orchestrator import Orchestrator, find_apply_target
+from fsoi.agent.orchestrator import Orchestrator, find_apply_target, posting
 from fsoi.agent.playbook import ROW_OPTIONS, Playbook, card_fields
 from fsoi.agent.tasks import TaskStore
 
@@ -486,4 +486,20 @@ def test_a_rebuilt_card_keeps_what_was_known(world, monkeypatch):
         page.clear()
         await world.orch._card(P, 5)
         assert "1 answer missing" in card()["title"]
+    asyncio.run(go())
+
+
+def test_other_tabs_of_a_sent_job_close_too(world):
+    wd = "https://acme.wd1.myworkdayjobs.com/Careers/job/Remote/Engineer_R0014963"
+    assert posting(wd) == posting(wd + "/apply/applyManually") != posting(wd.replace("963", "964") + "/apply")
+    ats = "https://jobs.x.test/Careers/ApplicationMethods?jobId="
+    assert posting(ats + "47642") == posting(ats + "47642&utm_source=board") != posting(ats + "47643")
+    assert posting("https://jobs.x.test/careers") is None and posting("https://jobicy.com/my-profile") is None
+
+    async def go():
+        world.urls.update(copy=wd, other=wd.replace("963", "964"), list="https://acme.wd1.myworkdayjobs.com/Careers")
+        await world.orch._close_copies(P, 5, wd + "/apply/applyManually")
+        assert world.closed == ["copy"]
+        await world.orch._close_copies(P, 5, "https://jobs.x.test/careers")
+        assert world.closed == ["copy"]
     asyncio.run(go())
