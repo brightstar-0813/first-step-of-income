@@ -9533,6 +9533,48 @@
   }
   // @pure-end form-opener
 
+  // @pure-begin listing-apply-link (tests/listing-apply-link.test.js runs this block alone)
+  const LISTING_APPLY_RE =
+    /^(?:apply(?:\s+(?:now|here|online))?|apply\s+(?:for|to)\s+(?:this\s+|the\s+)?(?:job|position|role)|apply\s+(?:on|at)\s+(?:the\s+)?(?:company|employer)(?:['\u2019]?s)?\s+(?:web)?site)$/i;
+  // Boards with their own flow in this file, and sites that never hold the employer's form.
+  const LISTING_OWN_FLOW_RE = /(^|\.)(indeed\.[a-z.]+|jobgether\.com|himalayas\.app|dice\.com|linkedin\.com)$/i;
+  const LISTING_NOT_EMPLOYER_RE =
+    /(^|\.)(linkedin\.com|indeed\.[a-z.]+|facebook\.com|twitter\.com|x\.com|google\.com|aiapply\.co)$/i;
+  const LISTING_ATS_RE =
+    /(^|\.)(greenhouse\.io|ashbyhq\.com|lever\.co|myworkdayjobs\.com|workable\.com|applytojob\.com|icims\.com|smartrecruiters\.com|bamboohr\.com|jobvite\.com)$/i;
+  /**
+   * A job board page whose Apply is a plain link to the employer's site (Remote Rocketship, Jobspresso):
+   * that address, else "". Rows stopped at "Reached Submit (Apply Now)" (2026-12-25). Two different
+   * targets are ambiguous unless exactly one is a known ATS.
+   * @param {string} pageHref
+   * @param {{text: string, href: string}[]} links visible links of this job (not of other jobs)
+   */
+  function pickListingApplyUrl(pageHref, links) {
+    const parse = (raw) => {
+      try {
+        const u = new URL(String(raw || ""));
+        return /^https?:$/i.test(u.protocol) ? u : null;
+      } catch {
+        return null;
+      }
+    };
+    const site = (host) => host.toLowerCase().split(".").slice(-2).join(".");
+    const page = parse(pageHref);
+    if (!page || LISTING_OWN_FLOW_RE.test(page.hostname) || LISTING_ATS_RE.test(page.hostname)) return "";
+    const found = new Map();
+    for (const link of links || []) {
+      const text = String(link?.text || "").replace(/[^\w\s'\u2019]/g, " ").replace(/\s+/g, " ").trim();
+      const u = LISTING_APPLY_RE.test(text) ? parse(link.href) : null;
+      if (!u || site(u.hostname) === site(page.hostname) || LISTING_NOT_EMPLOYER_RE.test(u.hostname)) continue;
+      found.set(u.origin + u.pathname, u);
+    }
+    const all = [...found.values()];
+    const ats = all.filter((u) => LISTING_ATS_RE.test(u.hostname));
+    const pick = all.length === 1 ? all[0] : ats.length === 1 ? ats[0] : null;
+    return pick ? pick.toString() : "";
+  }
+  // @pure-end listing-apply-link
+
   // @pure-begin indeed-apply-entry (tests/autofill-indeed-smartapply.test.js runs this block on a stubbed page)
   /** Visible "Apply with Indeed" smartapply anchor on an Indeed job page, else null. */
   function findIndeedSmartApplyAnchor() {
@@ -11396,6 +11438,15 @@
     );
   }
 
+  /** The employer's address behind this board page's Apply link, else "". */
+  function listingApplyUrl() {
+    if (window.top !== window) return "";
+    const links = queryAllDeep("a[href]")
+      .filter((el) => isElVisible(el) && !isOtherJobControl(el))
+      .map((el) => ({ text: elActionText(el), href: el.href || "" }));
+    return pickListingApplyUrl(location.href, links);
+  }
+
   async function openKnownApplicationForm() {
     const opener = knownFormOpener(location.href);
     if (!opener) return { ok: false, opened: false };
@@ -11469,6 +11520,11 @@
     if (knownFormOpener(location.href)?.kind === "indeed-preflight") {
       const preflight = await openKnownApplicationForm();
       if (preflight.clicked) return preflight;
+    }
+    // A board page that links to the employer's form: the runner opens that address in this tab.
+    const listingUrl = Number(probeApplicationForm().identityFields || 0) < 2 ? listingApplyUrl() : "";
+    if (listingUrl) {
+      return { ok: true, clicked: true, noClick: true, text: "Apply", followExternal: true, externalUrl: listingUrl };
     }
     if (isWorkdayPage()) {
       return clickWorkdayApplyEntry();
@@ -11598,6 +11654,12 @@
       probe.isApplicationForm = false;
       probe.fillableCount = 0;
       if (action && action.type !== "entry") action = { type: "entry", el: action.el, text: "Apply now" };
+    }
+    // Any other board page whose Apply is a link to the employer: an entry, never a form or a Submit.
+    if (Number(probe.identityFields || 0) < 2 && listingApplyUrl()) {
+      probe.isApplicationForm = false;
+      probe.fillableCount = 0;
+      action = { type: "entry", el: null, text: "Apply" };
     }
     // Indeed viewjob: the hosted "Apply with Indeed" anchor (smartapply) is the entry; the
     // page's search / alert inputs are not the application form.

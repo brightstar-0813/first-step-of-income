@@ -56,8 +56,8 @@ Each feature can be used on its own or combined.
     on → confirm-check → Mark applied → close the tab → resume the batch.
   - `autopilot` (`drive` only): tries waiting forms again (after an agent restart, then every 30 min, 3 times in all;
     never once Submit may have gone through), goes on when a CAPTCHA was solved, and presses Start while jobs are
-    pending: also after a reload, and 15 min after a rate limit. On a job board (Himalayas) it follows the apply link to the
-    employer's form. Pause or Stop holds it until the next Start. Left to
+    pending: also after a reload, and 15 min after a rate limit. On a job page without a form it follows the Apply link
+    to the employer's form. Pause or Stop holds it until the next Start. Left to
     you: creating accounts, solving bot checks, and facts it doesn't know.
   - `answers`: facts file + standard answers; EEO / authorization / sponsorship / years only from facts, else `Q<n>`;
     never a Decline-type option.

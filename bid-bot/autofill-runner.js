@@ -4420,7 +4420,7 @@ export async function startMultiStepApplyOnTab(
       // adapter then fill and pause for a hand-off as usual.
       let directFollowed = false;
       if (followExternal && followUrl && !isUrlOnApplySite(followUrl, "jobgether")) {
-        await setApplyStatus(`Apply: Jobgether → ${hostnameFromUrl(followUrl) || "employer site"}…`);
+        await setApplyStatus(`Apply: job board → ${hostnameFromUrl(followUrl) || "employer site"}…`);
         await chrome.tabs.update(currentTabId, { url: followUrl });
         await waitForTabComplete(currentTabId, 30000).catch(() => {});
         await sleep(1500);

@@ -57,7 +57,33 @@
   const board = /(^|\.)himalayas\.app$/i.test(location.hostname) ? {
     listing: /^\/companies\/[^/]+\/jobs\/[^/]+\/?$/i.test(location.pathname),
     link: all('a[href*="/apply/"]').map(a => a.href).find(h => /^https:\/\/himalayas\.app\/apply\/[^/]/i.test(h)) || '' } : undefined;
-  return { url: location.href.slice(0, 150), account, board, title: document.title.slice(0, 80),
+  // A job page without a form of its own: where its Apply leads. An embedded Greenhouse form has its own address;
+  // a board or careers page links to the employer's form. Two different targets = unclear, unless one is a known ATS.
+  const follow = (() => {
+    if (board || inputs.filter(e => /^(text|email|tel|file|textarea)$/.test(e.type)).length >= 2) return '';
+    const ats = /(^|\.)(greenhouse\.io|ashbyhq\.com|lever\.co|myworkdayjobs\.com|workable\.com|applytojob\.com|icims\.com|smartrecruiters\.com|bamboohr\.com|jobvite\.com)$/i;
+    const never = /(^|\.)(linkedin\.com|indeed\.[a-z.]+|facebook\.com|twitter\.com|x\.com|google\.com|aiapply\.co)$/i;
+    const site = h => h.toLowerCase().split('.').slice(-2).join('.');
+    const frame = [...document.querySelectorAll('iframe')].map(f => f.src || '')
+      .find(u => /^https:\/\/(job-)?boards(\.eu)?\.greenhouse\.io\/embed\/job_app\?/i.test(u) && /[?&]token=\d+/.test(u));
+    if (frame) {                       // without its validityToken, which expires
+      const f = new URL(frame);
+      return `${f.origin}${f.pathname}?for=${encodeURIComponent(f.searchParams.get('for') || '')}&token=${f.searchParams.get('token')}`;
+    }
+    const found = new Map();
+    for (const a of all('a[href]').filter(vis)) {
+      const t = (a.innerText || '').replace(/[^\w\s'\u2019]/g, ' ').replace(/\s+/g, ' ').trim();
+      if (!/^(apply( now| here| online)?|apply (for|to) (this |the )?(job|position|role)|apply (on|at) (the )?(company|employer)(['\u2019]?s)? (web)?site)$/i.test(t)) continue;
+      let u; try { u = new URL(a.href); } catch (e) { continue; }
+      if (u.protocol !== 'https:' || never.test(u.hostname)) continue;
+      if (/(^|\.)myworkdayjobs\.com$/i.test(location.hostname) && /\/apply\/?$/i.test(u.pathname)) return u.origin + u.pathname.replace(/\/$/, '') + '/applyManually';
+      if (site(u.hostname) !== site(location.hostname)) found.set(u.origin + u.pathname, u);
+    }
+    const list = [...found.values()], known = list.filter(u => ats.test(u.hostname));
+    const pick = list.length === 1 ? list[0] : known.length === 1 ? known[0] : null;
+    return pick ? pick.href : '';
+  })() || undefined;
+  return { url: location.href.slice(0, 150), account, board, follow, title: document.title.slice(0, 80),
     emptyRequired: [...new Set(empty.map(lab))].slice(0, 30),
     panel: document.querySelector('[data-brightstar-autofill-panel]')?.innerText.slice(0, 800),
     captcha: kinds.length > 0, captchaKind: kinds.join('+') || undefined, captchaIdle: idle.join('+') || undefined, captchaLikely,

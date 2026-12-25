@@ -1,10 +1,10 @@
 {
   "repo": "https://github.com/brightstar-0813/brightstar-bid-bot.git",
   "ref": "develop",
-  "commit": "50400e7dd412e4505fa32a75c3f623fd54992ad3",
-  "commit_date": "2026-12-25T12:01:58-08:00",
-  "subject": "Himalayas signed in: follow the apply link, ignore the Next.js tag",
+  "commit": "8cff08d29cf4106720b613a55060b70effbfbfd5",
+  "commit_date": "2026-12-25T12:17:46-08:00",
+  "subject": "Follow a job board's Apply link to the employer's form",
   "version": "1.9.7",
-  "files": 322,
-  "synced": "2026-12-25T20:04:58+00:00"
+  "files": 323,
+  "synced": "2026-12-25T20:18:36+00:00"
 }

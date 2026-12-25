@@ -147,7 +147,29 @@ class Playbook:
             return Outcome("handoff", "too many steps", self.steps, tid)
 
     async def _open_form(self, p: Page) -> Outcome | None:
-        """A job board's own page (Himalayas): follow its apply link to the employer's form, in the same tab."""
+        """Get from a job page to the application form, in the same tab: a job board's apply link, an employer page's
+        Apply link, or the address of an embedded Greenhouse form."""
+        out = await self._leave_board(p)
+        if out is not None:
+            return out
+        seen: set[str] = set()
+        for _ in range(3):                           # board -> careers page -> form
+            link = str((await p.run("form-summary") or {}).get("follow") or "")
+            if not link or link in seen:
+                return None
+            seen.add(link)
+            await p.goto(link)
+            await self.sleep(8)
+            self.steps.append(f"followed Apply to {urlparse(link).hostname}")
+            if is_linkedin(await p.url()):
+                return self._to_linkedin()
+        return None
+
+    def _to_linkedin(self) -> Outcome:
+        return Outcome("linkedin", "the apply link leads to LinkedIn", self.steps, self._task("handoff", "leads to LinkedIn: skip it"))
+
+    async def _leave_board(self, p: Page) -> Outcome | None:
+        """Himalayas: its "I'm ready to apply" link shows only after Apply now."""
         board = (await p.run("form-summary") or {}).get("board")
         if not board:
             return None
@@ -166,7 +188,7 @@ class Playbook:
             url = await p.url()
             self.steps.append("opened the employer's form")
             if is_linkedin(url):
-                return Outcome("linkedin", "the apply link leads to LinkedIn", self.steps, self._task("handoff", "leads to LinkedIn: skip it"))
+                return self._to_linkedin()
             if not (urlparse(url).hostname or "").endswith("himalayas.app"):
                 return None
         tid = self._task("handoff", "the job board did not open the employer's form", url=await p.url())

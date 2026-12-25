@@ -243,3 +243,32 @@ def test_a_running_batch_is_paused_for_new_bot_code_and_started_again(world):  #
         await world.orch.tick({"bots": [{"person": P, "enabled": True, "state": st("paused", paused)}]})      # now the user's own
         assert world.orch.auto.held(P) and world.calls == [("pause",), ("start",)]
     asyncio.run(go())
+
+
+@pytest.mark.parametrize("hops,went,result", [
+    ({"https://b.test/": "https://careers.test/1", "https://careers.test/1": "https://boards.greenhouse.io/embed/job_app?token=1"},
+     ["https://careers.test/1", "https://boards.greenhouse.io/embed/job_app?token=1"], None),
+    ({}, [], None),
+    ({"https://b.test/": "https://b.test/x", "https://b.test/x": "https://b.test/x"}, ["https://b.test/x"], None),      # no loop
+    ({"https://b.test/": "https://short.test/1"}, ["https://short.test/1"], "linkedin")])
+def test_apply_links_are_followed_to_the_form(tmp_path, hops, went, result):
+    class Site:
+        at, gone = "https://b.test/", []
+
+        async def run(self, name, *a):
+            return {"follow": hops.get(self.at)}
+
+        async def goto(self, url):
+            self.gone = [*self.gone, url]
+            self.at = "https://www.linkedin.com/jobs/1" if "short" in url else url
+
+        async def url(self):
+            return self.at
+
+    async def no_wait(_s):
+        return None
+    p = Site()
+    pb = Playbook(None, scripts=None, tasks=TaskStore(tmp_path / "t.json"), bot=None, answerer=None, person=P, row=1, job={},
+                  target_id="T", submit_allowed=True, sleep=no_wait)
+    out = asyncio.run(pb._open_form(p))
+    assert p.gone == went and (out and out.status) == result

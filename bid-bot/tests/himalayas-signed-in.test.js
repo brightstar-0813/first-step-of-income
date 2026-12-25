@@ -28,6 +28,7 @@ function snapshot(href, action) {
     isJobgetherPage: () => false,
     findIndeedSmartApplyAnchor: () => null,
     himalayasSignInApplyControl: () => null,
+    listingApplyUrl: () => "",
     isBoardSignInControl: () => false,
     elActionText: () => "",
     EASY_ENTRY_RE: /apply/i,
