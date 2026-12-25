@@ -70,7 +70,15 @@ class Page:
         if not url.startswith("https://"):
             raise GuardViolation("only https addresses are opened")
         assert_not_linkedin(url)
-        await self.cdp.send("Page.navigate", {"url": url}, session_id=self.sid)
+        await self.cdp.send("Page.enable", session_id=self.sid)
+        nav = asyncio.create_task(self.cdp.send("Page.navigate", {"url": url}, session_id=self.sid))
+        done, _ = await asyncio.wait({nav}, timeout=4)
+        if not done:                                 # "Leave site? Changes may not be saved" holds the page back
+            try:
+                await self.cdp.send("Page.handleJavaScriptDialog", {"accept": True}, session_id=self.sid)
+            except CDPError:                         # no dialog: only a slow site
+                pass
+        await nav
 
     async def click_at(self, x: float, y: float) -> None:
         if self.check_url:

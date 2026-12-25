@@ -366,6 +366,44 @@ def test_an_ai_statement_the_bot_ticked_is_not_sent(tmp_path, monkeypatch):
     assert left({norm(f["label"]): "No"}) is None and done == ["No"]          # the user's answer replaces the bot's
 
 
+def test_a_panel_from_before_a_bot_update_gets_a_fresh_tab():
+    class Tab:
+        said, went = "BrightStar was reloaded \u2014 reload this tab (F5), then click Autofill again.", []
+
+        async def panel(self):
+            return {"panelShell": {"hidden": False}, "autofillBtn": {"disabled": False}, "resultBanner": {"text": self.said}}
+
+        async def click_panel(self, name):
+            return True
+
+        async def run(self, name, *a):
+            return {"inputs": 3}
+
+        async def url(self):
+            return "https://jobs.x.test/1"
+
+        async def goto(self, url):
+            self.went, self.said = [*self.went, url], "9 filled"
+
+    async def no_wait(_s):
+        return None
+    p = Tab()
+    pb = Playbook(None, scripts=None, tasks=None, bot=None, answerer=None, person=P, row=1, job={}, target_id="T", submit_allowed=True,
+                  held=True, sleep=no_wait)
+    asyncio.run(pb._panel(p))
+    assert p.went == ["https://jobs.x.test/1"] and pb.steps[-1] == "panel Autofill: 9 filled"
+
+
+def test_contact_consent_phone_type_and_former_employer():
+    a = Answerer(Facts({"sms_consent": "No", "profile": {"phone": "1", "employer": "Google DeepMind"}}))
+    yn = {"kind": "radio", "options": ["Yes", "No"]}
+    assert a.decide({"label": "I agree that Acme may contact me via email, SMS or WhatsApp", **yn}).option == 1
+    assert a.decide({"label": "Phone Device Type*", "kind": "combobox", "options": ["Home", "Mobile"]}).option == 1
+    q = {"label": "Have you previously worked full time at Acme or been contracted by Acme?", **yn}
+    assert a.decide(q, company="Acme").option == 1
+    assert isinstance(a.decide(q, company="Google"), Ask)
+
+
 def test_a_true_story_is_never_made_up():
     llm = SimpleNamespace(open_answer=lambda **k: "Once upon a time")
     a = Answerer(Facts({}), llm=llm, profile_summary="Engineer")

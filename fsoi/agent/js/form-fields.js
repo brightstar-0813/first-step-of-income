@@ -35,8 +35,9 @@
     byId(e, e.closest('[role=radiogroup],[role=group]')?.getAttribute('aria-labelledby') || '')?.innerText ||
     e.closest('fieldset,[role=radiogroup],[role=group],.field,.form-group,li,div')?.querySelector('label,legend,p,span')?.innerText || e.name).slice(0, 1500);
   const fields = [], seen = new Set();
-  for (const r of roots) for (const e of r.querySelectorAll('input,select,textarea,[role=combobox]')) {
-    if (seen.has(e) || !vis(e)) continue;
+  for (const r of roots) for (const e of r.querySelectorAll('input,select,textarea,[role=combobox],[data-automation-id^="formField"] button[aria-haspopup=listbox]')) {
+    const choice = e.type === 'checkbox' && [...(entry(e)?.querySelectorAll('button[class*="_option_"]') || [])].some(vis);   // Ashby hides the box behind Yes / No
+    if (seen.has(e) || !(vis(e) || choice)) continue;
     if (e.getAttribute('aria-hidden') === 'true' && e.tabIndex < 0) continue;    // react-select's own "required" helper
     const tag = e.tagName.toLowerCase(), type = (e.getAttribute('type') || '').toLowerCase();
     const required = e.required || e.getAttribute('aria-required') === 'true' || (type !== 'file' && marked(e));
@@ -56,6 +57,10 @@
       f = { kind: type, question: groupQ(e), options: grp.map(optLabel), empty: !grp.some(g => g.checked), els: grp,
         required: required || grp.some(g => g.required) };
     } else if (type === 'file') f = { kind: 'file', empty: !(e.files && e.files.length), els: [e] };
+    else if (tag === 'button') f = { kind: 'combobox', empty: !clean(e.innerText) || /^select one$/i.test(clean(e.innerText)), els: [e],     // Workday
+      required: required || /\brequired$/i.test(e.getAttribute('aria-label') || '') };
+    else if (e.closest('[data-automation-id="multiSelectContainer"]')) f = { kind: 'combobox', els: [e], inputType: type || 'text',
+      empty: !/\b[1-9]\d* items? selected/i.test(e.closest('[data-automation-id="multiSelectContainer"]').textContent) };
     else if (e.getAttribute('role') === 'combobox' || tag === 'input' && TEXT.has(type)) {
       const isCombo = e.getAttribute('role') === 'combobox';
       const picked = isCombo && !!e.closest('[class*="__control"],[class*="-control"]')?.querySelector('[class*="single-value"],[class*="singleValue"],[class*="multi-value"],[class*="multiValue"]');

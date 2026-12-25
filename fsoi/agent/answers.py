@@ -35,7 +35,8 @@ DEFAULT_SALARY_MONTH = 12_500
 
 # (category, pattern) — first match wins; order matters (specific before generic).
 CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in [
-    ("sms", r"\b(sms|text message|texts?)\b.*\b(consent|opt|receive|agree)|\bopt.?in\b.*\btext"),
+    ("sms", r"\b(sms|text message|texts?)\b.*\b(consent|opt|receive|agree)|\bopt.?in\b.*\btext|"
+            r"\b(agree|consent|permission|may)\b.*\b(sms|whatsapp|text messages?)\b"),
     ("agreement", r"\barbitrat|\b(certify|attest|affirm|declare)\b.{0,220}\b(true|accurate|complete|correct|withheld|misrepresent\w*|"
                   r"falsif\w*|omission|omitted)\b|\brel(y|ies) on my answers\b|"
                   r"\bif any (answer|information|statement)s?\b.{0,40}\b(inaccurate|incomplete|false|untrue)\b"),
@@ -53,7 +54,7 @@ CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in
     ("veteran", r"veteran|military|armed forces|protected vet"),
     ("disability", r"disabilit"),
     ("orientation", r"sexual orientation|lgbt|transgender"),
-    ("applied_before", r"(previously|ever|before|past).{0,40}(appl|employ|work(ed)? (for|at|here))|"
+    ("applied_before", r"(previously|ever|before|past).{0,40}(appl|employ|contracted|work(ed)? ((full|part)[- ]?time )?(for|at|here|with))|"
                        r"(appl|employ|work(ed)?).{0,30}(before|previously|in the past)|former employee"),
     ("relatives", r"relative|family member|related to (any|an) (employee|someone)"),
     ("noncompete", r"non.?compete|non.?solicit|restrictive covenant"),
@@ -415,6 +416,9 @@ class Answerer:
                 return Answer(options[same[0]], source, same[0])
         else:
             value = self.facts.qa(label)
+        if value is None and re.search(r"\bphone (device )?type\b", label, re.I):
+            idx = pick_option(options, "Mobile")
+            return Answer(options[idx], "standard", idx) if idx is not None else Ask("which kind of phone", cat)
         if value is None and re.search(r"\b(visa|immigration|citizenship) status\b", label, re.I) and not re.search(
                 r"sponsor|require|^\W*(do|will|are|is|have)\b", label, re.I):
             value = self.facts.get("citizenship")    # "What is your current visa status?" wants a status, not a yes / no
@@ -438,6 +442,11 @@ class Answerer:
                 value = self.facts.profile(cat, label)
             if value == "N/A" and f.get("inputType") == "url":
                 value = None
+        if value is None and cat == "applied_before":
+            was = norm(str((self.facts.data.get("profile") or {}).get("employer") or ""))
+            here = next((w for w in norm(company).split() if len(w) > 3), "")
+            if here and re.search(rf"\b{re.escape(here)}\b", was):
+                return Ask("the person's profile names this employer", cat)
         if value is None and cat not in BACKBONE:
             value, source = self.standard(cat, label, jd_text), "standard"
         if value is None and cat in BACKBONE:

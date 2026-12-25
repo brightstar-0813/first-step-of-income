@@ -219,7 +219,7 @@ class Playbook:
         tid = self._task("handoff", "the job board did not open the employer's form", url=await p.url())
         return Outcome("handoff", "no employer form", self.steps, tid)
 
-    async def _panel(self, p: Page) -> None:
+    async def _panel(self, p: Page, again: bool = False) -> None:
         """The bot's own Autofill (contact, history, resume), pressed like the user would. Only on a tab the bot holds for
         this row: anywhere else it would go on to Next and Submit by itself."""
         if not self.held:
@@ -240,6 +240,11 @@ class Playbook:
             st = await p.panel()
             idle = 0 if (st.get("autofillBtn") or {}).get("disabled") else idle + 1
         said = (st.get("resultBanner") or {}).get("text") or (st.get("statusText") or {}).get("text") or ""
+        if "reload this tab" in said and not again:  # the bot was updated since this tab was opened
+            self.steps.append("reloaded the tab for the new bot")
+            await p.goto(await p.url())
+            await self._loaded(p)
+            return await self._panel(p, again=True)
         self.steps.append(f"panel Autofill: {said[:80]}" if idle else "panel Autofill: still busy")
         await p.click_panel("collapseBtn")           # it would cover the form's own buttons
         await self.sleep(0.5)
@@ -346,10 +351,10 @@ class Playbook:
             m = await p.run("menu-options") or {}
             if not m.get("open"):
                 return
-            if how == "click":
+            if how == "click" and not m.get("esc"):
                 await p.click_at(m["x"], m["y"])
             else:
-                await p.key(how)
+                await p.key("Escape")
             await self.sleep(0.4)
         if (await p.run("menu-options") or {}).get("open"):
             raise RuntimeError("a dropdown menu does not close")
@@ -379,10 +384,20 @@ class Playbook:
             if typed:
                 await p.type_text(typed)
                 await self.sleep(1.2)
-            opts = (await p.run("menu-options") or {}).get("options") or []
+            menu = await p.run("menu-options") or {}
+            if typed and not menu.get("options"):    # Workday's search box looks only after Enter
+                await p.key("Enter")
+                await self.sleep(2)
+                menu = await p.run("menu-options") or {}
+            opts = menu.get("options") or []
             texts = [o["text"] for o in opts]
             same = [i for i, t in enumerate(texts) if norm(t) == norm(value)]
             idx = same[0] if same else location_choice(texts, at) if at else clear_choice(texts, value)
+            if idx is not None and not opts[idx]["inView"] and menu.get("esc"):      # a plain list: scroll to it
+                hit = await p.click(css="[role=option]", text=f"^{re.escape(texts[idx])}$")
+                if hit.get("clicked"):
+                    await self._close_menu(p)
+                    return True
             if idx is not None and opts[idx]["inView"]:
                 await p.click_at(opts[idx]["x"], opts[idx]["y"])
                 await self.sleep(0.4)

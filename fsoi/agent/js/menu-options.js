@@ -4,8 +4,10 @@
   const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
   const a = document.activeElement, id = a?.getAttribute?.('aria-controls') || a?.getAttribute?.('aria-owns');
   const own = id && document.getElementById(id), said = a?.getAttribute?.('aria-expanded');
-  const all = [...(own || document).querySelectorAll('[role=option]')].filter(shown), c = a?.getBoundingClientRect?.();
-  return { open: said ? said === 'true' : all.length > 0, x: c ? c.x + c.width / 2 : 0, y: c ? c.y + c.height / 2 : 0,
+  const all = [...(own || document).querySelectorAll('[role=option]')].filter(e => shown(e) && !e.closest('[aria-label="items selected" i],[data-automation-id="selectedItemList"]')), c = a?.getBoundingClientRect?.();
+  // Workday: a button opens the list and Escape closes it (a second click could land on a choice).
+  const esc = !!a && (a.tagName === 'BUTTON' || /^(option|listbox)$/.test(a.getAttribute('role') || ''));
+  return { open: said ? said === 'true' : all.length > 0, x: c ? c.x + c.width / 2 : 0, y: c ? c.y + c.height / 2 : 0, esc,
     options: all.slice(0, 80).map(e => {
       const r = e.getBoundingClientRect(), box = e.closest('[role=listbox]')?.getBoundingClientRect();
       return { text: (e.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 160), x: r.x + r.width / 2, y: r.y + r.height / 2,
