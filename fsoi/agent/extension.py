@@ -1,4 +1,4 @@
-"""Keep the BrightStar Bid Bot loaded and its window open in the agent's Chrome.
+"""Keep the BrightStar Bid Bot loaded and its page open in the agent's Chrome.
 
 On some Chrome profiles the bot is loaded "unpacked" only for the browser session (CDP
 ``Extensions.loadUnpacked``), so every Chrome restart drops it. The bot's storage survives a
@@ -9,7 +9,9 @@ Rules kept here:
 - never reload a bot that is already loaded (that would kill a running batch);
 - act only when the browser shows exactly one profile (browser context), so the load can't
   land in a profile the user didn't name;
-- opening the bot window is the same thing the user does by clicking the toolbar icon.
+- opening the bot page is the same thing the user does by clicking the toolbar icon;
+- the page opens as a tab in a window that is already there. The bot puts its job tabs next to it,
+  so a window of its own would be left behind, full of job tabs, every time the bot is reloaded.
 """
 from __future__ import annotations
 
@@ -91,9 +93,10 @@ class ExtensionKeeper:
                         if t.get("type") == "page" and t.get("url", "").startswith(prefix):
                             await cdp.send("Target.closeTarget", {"targetId": t["targetId"]})
                 self._last_action = now
-                await cdp.send("Target.createTarget", {"url": self.popup_url, "newWindow": True})
+                others = any(t.get("type") == "page" and not t.get("url", "").startswith(prefix) for t in targets)
+                await cdp.send("Target.createTarget", {"url": self.popup_url, "newWindow": not others})
                 r.window_opened = True
-                log.info("opened the bot window")
+                log.info("opened the bot in %s", "an open window" if others else "a new window")
         except CDPError as e:
             r.error = str(e)[:300]
             log.error("extension keeper: %s", r.error)

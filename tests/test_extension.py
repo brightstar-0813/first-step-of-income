@@ -56,6 +56,14 @@ def test_loaded_without_window_opens_one():
     cdp = FakeCDP(loaded=True)
     r = run(ExtensionKeeper(EXT, "C:/bot"), cdp, [page("https://outlook.live.com/")])
     assert r.window_opened and methods(cdp)[-1] == "Target.createTarget"
+    assert cdp.calls[-1][1] == {"url": POPUP, "newWindow": False}      # next to the open tabs, not in a window of its own
+
+
+def test_no_other_page_opens_a_new_window():
+    for targets in ([], [page(POPUP, tid="old")]):                     # the old, blocked bot page is closed first
+        cdp = FakeCDP(loaded=False)
+        assert run(ExtensionKeeper(EXT, "C:/bot"), cdp, targets).window_opened
+        assert cdp.calls[-1] == ("Target.createTarget", {"url": POPUP, "newWindow": True})
 
 
 def test_several_profiles_open_skips():
