@@ -22,6 +22,7 @@ PAUSE_WAIT = 15 * 60           # after a rate limit or an error that paused the 
 USER_HOLD_RE = re.compile(r"^Batch (stopped|paused after current job|paused\. Click Start)", re.I)
 PASSING_RE = re.compile(r"^Batch paused: ", re.I)
 FULL_RE = re.compile(r"unfinished forms are already waiting", re.I)          # the bot's limit of waiting forms
+SENT_ROW_RE = re.compile(r"^Row \d+: marked Applied", re.I)
 FULL = 10
 BOT_CHECK_RE = re.compile(r"^CAPTCHA / bot protection: the site shows a bot-check page", re.I)    # released by Start
 MAYBE_SENT_RE = re.compile(r"submit was clicked|submit pressed", re.I)
@@ -129,11 +130,14 @@ class Autopilot:
         if me.get("hold") or not by.get("pending"):
             return False
         if batch == "paused":
-            if not PASSING_RE.search(status):    # paused on a row: that form is handled first
+            if SENT_ROW_RE.search(status):       # a waiting form was sent meanwhile: that text hides why it paused
+                if len(st.get("aside") or []) >= FULL:
+                    return False
+            elif not PASSING_RE.search(status):  # paused on a row: that form is handled first
                 return False
-            if FULL_RE.search(status):
+            elif FULL_RE.search(status):
                 return len(st.get("aside") or []) < FULL
-            if self.clock() - self.paused_at.setdefault(person, self.clock()) < PAUSE_WAIT:
+            elif self.clock() - self.paused_at.setdefault(person, self.clock()) < PAUSE_WAIT:
                 return False
         elif batch != "idle":
             return False

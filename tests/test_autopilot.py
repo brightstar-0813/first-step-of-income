@@ -322,3 +322,13 @@ def test_apply_links_are_followed_to_the_form(tmp_path, hops, went, result):
                   target_id="T", submit_allowed=True, sleep=no_wait)
     out = asyncio.run(pb._open_form(p))
     assert p.gone == went and (out and out.status) == result
+
+
+def test_batch_goes_on_after_a_waiting_form_was_sent(tmp_path):
+    a, sent = Autopilot(tmp_path, Clock()), "Row 35: marked Applied."
+    assert a.start_due(P, st("paused", sent, aside=[{}] * 9)) and not a.start_due(P, st("paused", sent, aside=[{}] * 10))
+    now = st("paused", sent, aside=[{}] * 9)
+    a.started(P, now)
+    assert not a.start_due(P, now)                    # it changed nothing: not pressed over and over
+    a._of(P)["hold"] = True
+    assert not a.start_due(P, st("paused", sent, pending=2, aside=[]))      # the user paused it
