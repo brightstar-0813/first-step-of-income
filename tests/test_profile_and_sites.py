@@ -19,13 +19,13 @@ def ask(label, kind="text", options=None, **facts):
 
 @pytest.mark.parametrize("label,want", [
     ("Phone Number", PROFILE["phone"]), ("Email address", PROFILE["email"]), ("First name", "Testy"),
-    ("Last Name", "Example Person"), ("Street address", "1 Sample St"), ("ZIP code", "73301"), ("City", "Austin"),
+    ("Name", PROFILE["name"]), ("Your name*", PROFILE["name"]), ("Last Name", "Example Person"), ("Street address", "1 Sample St"), ("ZIP code", "73301"), ("City", "Austin"),
     ("State", "Texas"), ("Where are you currently located?", "Austin, TX"), ("Location", "Austin, TX"), ("Current employer", "Acme")])
 def test_profile_answers(label, want):
     assert ask(label).value == want
 
 
-@pytest.mark.parametrize("label", ["Date of birth", "Social Security Number", "GitHub URL", "Middle name", "Address line 2"])
+@pytest.mark.parametrize("label", ["Name of your manager", "Date of birth", "Social Security Number", "GitHub URL", "Middle name", "Address line 2"])
 def test_not_in_profile_is_asked(label):
     assert isinstance(ask(label), Ask)
 

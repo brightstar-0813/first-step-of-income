@@ -61,7 +61,7 @@ CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in
     ("start_date", r"start date|when can you start|available to start|earliest (start|availability)|notice period|availability"),
     ("salary", r"salary|compensation|pay (expectation|requirement)|desired (pay|rate|wage)|expected (pay|rate)|rate expectation"),
     ("years", r"\byears?\b.{0,30}(experience|exp\b)|how (many|long).{0,30}(experience|worked|used)"),
-    ("identity", r"\b(first|last|full|middle|legal|preferred) name\b|e-?mail|phone|mobile|address|city|state|zip|postal|"
+    ("identity", r"^\W*(your )?name\W*$|\b(first|last|full|middle|legal|preferred) name\b|e-?mail|phone|mobile|address|city|state|zip|postal|"
                  r"country|linkedin|github|portfolio|website|date of birth|\bdob\b|ssn|social security"),
     ("education", r"degree|university|college|school|gpa|graduat|major|field of study"),
     ("history", r"current (employer|company|title)|job title|employer|company name|supervisor|reason for leaving"),
@@ -148,7 +148,7 @@ class Facts:
                               (r"phone|mobile", pr.get("phone")), (r"linkedin", pr.get("linkedin")),
                               (r"portfolio|website", pr.get("portfolio") or self.get("portfolio")),
                               (r"(last|family) name", last), (r"(first|preferred|given) name", first),
-                              (r"\b(full|legal) name|^name$", pr.get("name")), (r"\bzip|postal", pr.get("zip")),
+                              (r"\b(full|legal) name|^(your )?name$", pr.get("name")), (r"\bzip|postal", pr.get("zip")),
                               (r"address line 2|\b(apt|suite|unit)\b", None), (r"address", pr.get("address")),
                               (r"\bcity\b", at.get("city")), (r"\bstate\b", at.get("state")), (r"\bcountry\b", at.get("country"))],
                  "education": [(r"gpa|graduat", None), (r"major|field of study", pr.get("major")), (r"degree", pr.get("degree")),
