@@ -1,5 +1,6 @@
 """Answers from the bot's own profile, one-time decisions, a Submit click that must arrive, and one card per blocked site."""
 import asyncio
+import re
 
 import pytest
 from test_waiting_forms import P, World
@@ -55,14 +56,18 @@ def test_one_time_answers():
 
 class SubmitPage:
     """Loses the first ``lost`` clicks, like a hidden tab."""
-    def __init__(self, lost=0, sends=False):
-        self.lost, self.sends, self.clicks, self.fronts = lost, sends, 0, 0
+    def __init__(self, lost=0, sends=False, buttons=("Submit application",)):
+        self.lost, self.sends, self.clicks, self.fronts, self.buttons, self.hit = lost, sends, 0, 0, buttons, []
+
+    async def locate(self, text, css):
+        return {"found": any(re.search(text, b, re.I) for b in self.buttons)}
 
     async def front(self):
         self.fronts += 1
 
     async def click(self, **q):
         self.clicks += 1
+        self.hit.append(next(b for b in self.buttons if re.search(q["text"], b, re.I)))
         return {"clicked": True}
 
     async def run(self, name, *a):
@@ -79,6 +84,19 @@ def test_submit_is_repeated_only_when_the_click_was_lost(lost, sends, clicks, pr
     pb.sleep = no_wait
     _hit, st = asyncio.run(pb._press_submit(page))
     assert (page.clicks, bool(st["pressed"])) == (clicks, pressed) and page.fronts >= clicks
+
+
+@pytest.mark.parametrize("buttons,want", [(("Apply", "Submit application"), "Submit application"),       # Greenhouse
+                                          (("Back", "Apply now"), "Apply now")])
+def test_submit_is_not_the_apply_link_at_the_top(buttons, want):
+    page = SubmitPage(buttons=buttons)
+    pb = Playbook(None, scripts=None, tasks=None, bot=None, answerer=None, person=P, row=1, job={}, target_id="T", submit_allowed=True)
+
+    async def no_wait(_s):
+        return None
+    pb.sleep = no_wait
+    asyncio.run(pb._press_submit(page))
+    assert page.hit == [want]
 
 
 def test_one_card_per_blocked_site_and_old_cards_close(tmp_path):

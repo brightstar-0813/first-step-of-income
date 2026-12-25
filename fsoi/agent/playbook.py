@@ -25,7 +25,8 @@ from .guards import GuardViolation, is_linkedin
 log = logging.getLogger("fsoi.playbook")
 
 NEXT_RE = r"^(next|continue|save (and|&) continue|save (and|&) next|next step|proceed|review( application)?|continue to next step)$"
-SUBMIT_RE = r"^(submit( application| my application)?|send application|apply|apply now|finish|complete application)$"
+SUBMIT_RE = r"^(submit( application| my application| your application)?|send( my)? application|finish|complete application)$"
+APPLY_RE = r"^apply( now)?$"         # only without a real Submit: on Greenhouse it is a link at the top that jumps to the form
 
 # What the user can do with a row's card. Every row has at most one open card (key ``row_key``).
 ROW_OPTIONS = ["Submitted", "Retry row", "Skip row"]
@@ -329,19 +330,21 @@ class Playbook:
     async def _press_submit(self, p: Page) -> tuple[dict, dict]:
         """Click Submit in the visible tab: Chrome holds back clicks in a hidden one, and the batch may have opened another tab.
         A second click only when the first one provably never reached the button, so nothing is sent twice."""
+        css = "button,[role=button],input[type=submit],input[type=button]"
+        name = SUBMIT_RE if (await p.locate(text=SUBMIT_RE, css=css)).get("found") else APPLY_RE
         for _ in range(2):
             await p.front()
             await self.sleep(0.8)
-            was = await p.run("submit-state", SUBMIT_RE) or {}
-            hit = await p.click(text=SUBMIT_RE, css="button,[role=button],input[type=submit],input[type=button]")
+            was = await p.run("submit-state", name) or {}
+            hit = await p.click(text=name, css=css)
             if not hit.get("clicked"):
                 return hit, {}
             await self.sleep(4)
-            st = self._landed(was, await p.run("submit-state", SUBMIT_RE) or {})
+            st = self._landed(was, await p.run("submit-state", name) or {})
             if not st.get("pressed") and not st.get("busy") and not st.get("errors"):
                 await p.front()                      # a held-back click arrives now
                 await self.sleep(2)
-                st = self._landed(was, await p.run("submit-state", SUBMIT_RE) or {})
+                st = self._landed(was, await p.run("submit-state", name) or {})
             if st.get("pressed") or st.get("busy") or st.get("errors"):
                 break
             self.steps.append("submit click lost")
