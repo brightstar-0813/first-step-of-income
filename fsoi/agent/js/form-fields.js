@@ -30,7 +30,9 @@
       e.getAttribute('aria-label'), e.closest('fieldset')?.querySelector('legend')?.innerText,
       e.closest('[role=group],[role=radiogroup]')?.getAttribute('aria-label'), title(e)?.innerText, e.placeholder, e.name, e.id];
     const own = cands.map(clean).find(t => t.replace(/[*\s]/g, '')) || '';
-    return (/^(select one( required)?)?$/i.test(own) && wdQ(e) || own).slice(0, 1500);
+    // A Workday button is named "<question> <chosen> Required", sometimes without the question: that name changes with the answer.
+    const bare = e.tagName === 'BUTTON' && own.replace(/\s*required$/i, '') === clean(e.innerText);
+    return (bare && wdQ(e) || own).slice(0, 1500);
   };
   const optLabel = e => clean(e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.value).slice(0, 100);
   const groupQ = e => clean(title(e) && lead(e)?.name === e.name && title(e).innerText || e.closest('fieldset')?.querySelector('legend')?.innerText ||
