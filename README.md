@@ -40,11 +40,11 @@ Each feature can be used on its own or combined.
   read actions vs control actions.
 - `fsoi/agent` (device side):
   - `chrome` / `cdp` / `extension`: one persistent CDP connection; the unpacked bot is re-loaded if Chrome dropped it
-    (never reloaded while loaded, never uninstalled).
+    (never uninstalled). New bundled bot code is loaded by the agent as soon as no batch runs.
   - `botreader`: read-only bot state per enabled person.
   - `actuator`: acts only like a user — CDP mouse / key / insertText events at positions found by read-only
     locate scripts (`fsoi/agent/js/*.js`, guard-checked); never LinkedIn.
-  - `botcontrol`: Start (only on the user's go), Pause, Stop, Batch mode and Allow auto submit (only from the user),
+  - `botcontrol`: Start (on the user's go, or by the agent in `drive`), Pause, Stop, Batch mode and Allow auto submit (only from the user),
     Mark applied (only after confirm-check; one click, then verify).
   - Unfinished forms: the bot sets a form it can't finish aside (its tab stays open) and goes on with the next job;
     it pauses only once 10 forms are waiting. Each one gets a single card on the hub: every required field still
@@ -53,6 +53,10 @@ Each feature can be used on its own or combined.
   - `orchestrator` (per person `off` / `observe` / `drive`): such a form → a card (`observe`) or first the
     playbook (`drive`): panel Autofill → Custom Q&A → remaining fields → Next → Submit only if Allow auto submit is
     on → confirm-check → Mark applied → close the tab → resume the batch.
+  - `autopilot` (`drive` only): tries waiting forms again (after an agent restart, then every 30 min, 3 times in all;
+    never once Submit may have gone through), goes on when a CAPTCHA was solved, and presses Start while jobs are
+    pending: also after a reload, and 15 min after a rate limit. Pause or Stop holds it until the next Start. Left to
+    you: creating accounts, solving bot checks, and facts it doesn't know.
   - `answers`: facts file + standard answers; EEO / authorization / sponsorship / years only from facts, else `Q<n>`;
     never a Decline-type option.
   - `tasks`: `Q<n>` questions / CAPTCHA / hand-offs and `M<n>` mail cards (`tasks.json`).
@@ -107,7 +111,7 @@ The hub's **Components** tab shows the same per device, with *Check for updates*
 Update is a `git pull --ff-only` (plus npm when package files change); it is refused while the
 checkout has local changes, for the bot while a batch is not idle, and for the platform while a
 capture runs. The capture engine is updated with the platform (npm runs when its package files change).
-New bot code is loaded at the next bot reload / Chrome start; a platform update needs a restart of
+New bot code is loaded by the agent when no batch runs (a bot in its own folder: at the next bot reload); a platform update needs a restart of
 `FSOI-Agent` / `FSOI-Hub`.
 
 ### Bundled bid-bot (`bid-bot/`)
@@ -261,7 +265,8 @@ These are the platform hard rules:
   no `fetch`, never touch passwords. Acting = input events at located positions, plus choosing
   a capture's CSV in the bot's own Upload jobs CSV field.
 - Never LinkedIn (targets, rows, Mark applied).
-- Start only on the user's go; Submit and Batch mode only from the user.
+- Start only on the user's go; switching a person to `drive` is that go until Pause or Stop. Batch mode and Allow
+  auto submit only from the user.
 - Mark applied only after a confirmation page.
 - Never invent EEO, authorization, sponsorship, years or salary beyond the standard rule → `Q<n>`; never "Decline".
 - CAPTCHA is solved by a human on the hub screen, never bypassed; the screen streams only that tab.

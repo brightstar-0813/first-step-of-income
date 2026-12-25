@@ -4,10 +4,11 @@ Modes per person (``orchestrator.set`` command, saved in ``<home>/orchestrator.j
   ``off``      do nothing
   ``observe``  (default) a form the bot could not finish (set aside or paused) / rate limit / batch end → a card
                for the user. The agent acts on a form only when the user answers its card.
-  ``drive``    such a form → playbook on its apply tab first; a card only for what is still unknown.
+  ``drive``    such a form → playbook on its apply tab first; a card only for what is still unknown. The agent also
+               tries waiting forms again and starts the batch by itself (``autopilot``): switching it on is the go.
 
 Both: a row's confirmation page → Mark applied, close its tab, and Start again only if the batch was paused on
-that row. Never Starts a fresh queue on its own (rule 4) and never changes Batch mode or Allow auto submit (rule 3).
+that row. Never changes Batch mode or Allow auto submit (rule 3).
 """
 from __future__ import annotations
 
@@ -20,6 +21,7 @@ from urllib.parse import urlparse
 
 from .actuator import Page
 from .answers import Answerer, Facts
+from .autopilot import Autopilot
 from .guards import is_linkedin
 from .lock import LockHeld
 from .playbook import ROW_OPTIONS, Playbook, card_fields, missing, row_key
@@ -72,6 +74,8 @@ class Orchestrator:
         self.handled: set[tuple] = set()             # (person, row, when) set-aside rows already looked at
         self.turn: dict[str, asyncio.Lock] = {}      # one form at a time per person
         self.urls: dict[str, str] = {}               # apply tab -> last seen address
+        self.auto = Autopilot(agent.cfg.home)
+        self.clear: dict[str, int] = {}              # CAPTCHA card -> looks in a row without its challenge
 
     def _load(self) -> dict:
         try:
@@ -139,6 +143,7 @@ class Orchestrator:
         batch, status = str(st.get("batch") or ""), str(st.get("status") or "")
         prev = self.last_batch.get(person)
         self.last_batch[person] = batch
+        self.auto.look(person, st)
         if mode == "off":
             return
         tasks = self.agent.tasks
@@ -151,6 +156,8 @@ class Orchestrator:
             return
         if await self._sent_by_user(person):
             return
+        if mode == "drive" and await self._captcha_passed(person):
+            return
         aside = {int(a["row"]): a.get("at") or 0 for a in st.get("aside") or []}
         gone = set(self.aside.get(person, {})) - set(aside)
         self.aside[person] = aside
@@ -158,14 +165,22 @@ class Orchestrator:
             if t["row"] in gone or (batch == "running" and t["row"] not in aside):
                 tasks.close(t["id"], "done in the bot")
         for row, at in aside.items():
-            if (person, row, at) in self.handled:
+            cards = self._cards(person, row)
+            again = mode == "drive" and bool(cards) and self.auto.retry_due(person, row, at, cards[0])
+            if (person, row, at) in self.handled and not again:
                 continue
-            if mode == "drive" and not self._cards(person, row):
+            if again or (mode == "drive" and not cards):
                 self.handled.add((person, row, at))
+                self.auto.tried(person, row, at)
                 self._spawn(person, row, lambda row=row: self.drive_row(person, row))
                 return
             await self._card(person, row)
             self.handled.add((person, row, at))
+        if mode == "drive" and self.auto.start_due(person, st):
+            self.auto.started(person, st)
+            self.agent.event("start", f"{person}: {(st.get('by') or {}).get('pending')} jobs pending")
+            await self._resume(person)
+            return
         if batch != "paused":
             return
         key = f"{batch}:{status[:120]}"
@@ -174,7 +189,8 @@ class Orchestrator:
         if RATE_RE.search(status):
             self.seen[person] = key
             tasks.add(person=person, kind="notice", title="Batch paused: AI rate limit",
-                      detail="Wait, then Start (or answer Resume).", options=["Resume"], key=f"{person}:rate:{status[:60]}")
+                      detail="The agent starts it again in 15 minutes." if mode == "drive" else "Wait, then Start (or answer Resume).",
+                      options=["Resume"], key=f"{person}:rate:{status[:60]}")
             return
         m = re.match(r"Row\s+(\d+)\s*:", status)
         if not m:
@@ -271,6 +287,32 @@ class Orchestrator:
                 return True
         return False
 
+    async def _captcha_passed(self, person: str) -> bool:
+        """The user solved a form's CAPTCHA (screen or browser): go on without waiting for "Solved". Read-only look."""
+        here = {t["targetId"] for t in await self.agent.cdp.targets()}
+        sites = [t for t in self.agent.tasks.open(person) if str(t.get("key") or "").startswith(f"{person}:site:")
+                 and self.last_batch.get(person) == "idle"]           # a running batch looks at its sites itself
+        for c in self._cards(person) + sites:
+            if c["kind"] != "captcha" or c.get("target") not in here:
+                continue
+            async with Page(self.agent.cdp, c["target"], scripts=self.agent.scripts) as p:
+                s = await p.run("form-summary") or {}
+            self.clear[c["id"]] = 0 if not s or s.get("captcha") or s.get("captchaLikely") else self.clear.get(c["id"], 0) + 1
+            if self.clear[c["id"]] < 2:              # one look can fall between two challenges
+                continue
+            self.clear.pop(c["id"])
+            if c.get("row") is None:
+                if self.auto.held(person):
+                    continue
+                await self._resume(person)
+                return True
+            if self.auto.is_final(person, c["row"]):  # solving it sends the form by itself: never press again
+                await self._card(person, c["row"], "Submit pressed, but no confirmation page seen. Check it before sending again.")
+                continue
+            self._spawn(person, c["row"], lambda row=c["row"]: self.drive_row(person, row))
+            return True
+        return False
+
     @staticmethod
     def _paused_here(extra: dict, row: int) -> bool:
         """The batch waits for this row (or for any waiting form to be finished), not because the user paused it."""
@@ -326,6 +368,8 @@ class Orchestrator:
                           panel=panel)
             out = await pb.run()
             ag.event("playbook", f"{person} row {row}: {out.status} {out.detail[:120]}")
+            if out.detail in ("no confirmation", "after submit"):
+                self.auto.final(person, row)
             if out.status == "applied":
                 self._close_cards(person, row, "applied")
                 if self._paused_here(extra, row):

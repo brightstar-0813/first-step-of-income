@@ -759,7 +759,7 @@ document.addEventListener("click", async e => {
   if (ds.evlevel !== undefined) { evFilter.level = ds.evlevel; return render(true); }
   if (ds.orch) {
     if (ds.mode === "drive" && !(await ask(`Let the agent drive ${pretty(ds.orch)}?`,
-        "It works on every form the bot couldn't finish, submits only if Allow auto submit is on, and asks you only what it can't know. Your answers are saved and reused.", { ok: "Enable drive" }))) return;
+        "It starts the batch by itself while jobs are pending (until you press Pause or Stop), works on every form the bot couldn't finish, submits only if Allow auto submit is on, and asks you only what it can't know. Your answers are saved and reused.", { ok: "Enable drive" }))) return;
     await cmd(ds.dev, "orchestrator.set", { person: ds.orch, mode: ds.mode }, null, false);
     return cmd(ds.dev, "refresh", {}, null, true);
   }

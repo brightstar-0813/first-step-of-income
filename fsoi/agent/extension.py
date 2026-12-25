@@ -6,7 +6,8 @@ restart (it is keyed by the stable extension id), so loading it again from the s
 restores the person, queue and settings.
 
 Rules kept here:
-- never reload a bot that is already loaded (that would kill a running batch);
+- a bot that is already loaded is reloaded only for new code on disk, and only while nothing runs
+  (a reload would kill a running batch);
 - act only when the browser shows exactly one profile (browser context), so the load can't
   land in a profile the user didn't name;
 - opening the bot page is the same thing the user does by clicking the toolbar icon;
@@ -15,9 +16,11 @@ Rules kept here:
 """
 from __future__ import annotations
 
+import json
 import logging
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from .cdp import CDPClient, CDPError
 
@@ -43,6 +46,8 @@ class ExtensionKeeper:
     auto_load: bool = True
     open_window: bool = True
     min_interval: float = 60.0
+    loaded_file: Path | None = None     # which bundled bot commit Chrome runs (None = never reload for new code)
+    _seen: str = field(default="", repr=False)
     _last_action: float = field(default=0.0, repr=False)
 
     @property
@@ -66,9 +71,35 @@ class ExtensionKeeper:
             return t.get("type") == "service_worker" and not t.get("url", "").startswith("chrome-extension://")
         return {t.get("browserContextId") or "" for t in targets if counts(t)}
 
-    async def ensure(self, cdp: CDPClient, targets: list[dict]) -> KeeperResult:
+    def _on_disk(self) -> str:
+        try:
+            return str(json.loads((Path(self.bot_path) / "SOURCE.json").read_text(encoding="utf-8")).get("synced") or "")
+        except (OSError, ValueError, AttributeError):
+            return ""                            # a bot from its own folder: the user reloads it
+
+    def new_code(self) -> bool:
+        """Newer bot files than the ones Chrome loaded, unchanged since the last look (a sync may be writing them)."""
+        now = self._on_disk() if self.loaded_file else ""
+        steady, self._seen = now == self._seen, now
+        if not now:
+            return False
+        try:
+            was = self.loaded_file.read_text(encoding="utf-8").strip()
+        except OSError:
+            self._loaded_now()                   # first run: Chrome has what is there
+            return False
+        return steady and was != now
+
+    def _loaded_now(self) -> None:
+        if self.loaded_file and self._on_disk():
+            self.loaded_file.parent.mkdir(parents=True, exist_ok=True)
+            self.loaded_file.write_text(self._on_disk(), encoding="utf-8")
+
+    async def ensure(self, cdp: CDPClient, targets: list[dict], *, free: bool = False) -> KeeperResult:
+        """``free`` = no batch runs and no form is being worked on, so new bot code may be loaded."""
         r = KeeperResult()
         r.loaded = await self.is_loaded(cdp)
+        newer = self.new_code()
         now = time.monotonic()
         if now - self._last_action < self.min_interval:
             return r
@@ -76,7 +107,8 @@ class ExtensionKeeper:
             r.skipped = "several Chrome profiles open: not loading / opening the bot"
             return r
         try:
-            if r.loaded is False and self.auto_load:
+            if self.auto_load and (r.loaded is False or (r.loaded and newer and free)):
+                why = "was not loaded" if r.loaded is False else "has new code"
                 self._last_action = now
                 res = await cdp.send("Extensions.loadUnpacked", {"path": self.bot_path}, timeout=60)
                 if res.get("id") != self.extension_id:
@@ -84,14 +116,18 @@ class ExtensionKeeper:
                     log.error(r.error)
                     return r
                 r.loaded = r.reloaded = True
-                log.warning("bot extension was not loaded: loaded it from %s", self.bot_path)
+                self._loaded_now()
+                log.warning("bot extension %s: loaded it from %s", why, self.bot_path)
             prefix = f"chrome-extension://{self.extension_id}/popup.html"
             has_window = any(t.get("type") == "page" and t.get("url", "").startswith(prefix) for t in targets)
             if r.loaded and self.open_window and (r.reloaded or not has_window):
                 if r.reloaded:   # old window shows ERR_BLOCKED_BY_CLIENT: reopen it
                     for t in targets:
                         if t.get("type") == "page" and t.get("url", "").startswith(prefix):
-                            await cdp.send("Target.closeTarget", {"targetId": t["targetId"]})
+                            try:
+                                await cdp.send("Target.closeTarget", {"targetId": t["targetId"]})
+                            except CDPError:             # loading new code already closed it
+                                pass
                 self._last_action = now
                 others = any(t.get("type") == "page" and not t.get("url", "").startswith(prefix) for t in targets)
                 await cdp.send("Target.createTarget", {"url": self.popup_url, "newWindow": not others})

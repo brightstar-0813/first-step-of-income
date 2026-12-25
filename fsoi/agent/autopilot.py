@@ -1,0 +1,123 @@
+"""What the agent does by itself in ``drive`` mode, so nobody has to press Retry row or Start.
+
+This module only decides; the orchestrator acts. Its notes survive a restart (``<home>/autopilot.json``):
+- a waiting form is tried again after an agent restart (new code may finish it) and later, ``MAX_TRIES`` times in all.
+  Never again once Submit may have gone through: a second application is worse than a card;
+- the batch is started while jobs are pending, unless the user pressed Pause or Stop (``hold``, until the next Start).
+"""
+from __future__ import annotations
+
+import json
+import re
+import time
+from pathlib import Path
+
+MAX_TRIES = 3
+RETRY_AFTER = 30 * 60          # the same form again, within one agent run
+RESTART_AFTER = 60 * 60        # Start again although the last one changed nothing
+PAUSE_WAIT = 15 * 60           # after a rate limit or an error that paused the batch
+# The bot's status texts after the user's own Pause / Stop, and for a pause that passes by itself.
+USER_HOLD_RE = re.compile(r"^Batch (stopped|paused after current job|paused\. Click Start)", re.I)
+PASSING_RE = re.compile(r"^Batch paused: ", re.I)
+FULL_RE = re.compile(r"unfinished forms are already waiting", re.I)          # the bot's limit of waiting forms
+FULL = 10
+BOT_CHECK_RE = re.compile(r"^CAPTCHA / bot protection: the site shows a bot-check page", re.I)    # released by Start
+MAYBE_SENT_RE = re.compile(r"submit was clicked|submit pressed", re.I)
+
+
+class Autopilot:
+    def __init__(self, home: Path, clock=time.time):
+        self.file, self.clock = Path(home) / "autopilot.json", clock
+        self.run = f"{clock():.3f}"              # this agent process
+        self.paused_at: dict[str, float] = {}
+        self.batch: dict[str, str] = {}          # person -> batch state at the last look
+        try:
+            self.data = json.loads(self.file.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            self.data = {}
+
+    def _of(self, person: str) -> dict:
+        return self.data.setdefault(person, {"hold": False, "rows": {}})
+
+    def _save(self) -> None:
+        self.file.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, indent=1), encoding="utf-8")
+        tmp.replace(self.file)
+
+    # --- waiting forms ---------------------------------------------------------
+    def _row(self, person: str, row: int, at: float) -> dict:
+        r = self._of(person)["rows"].get(str(row)) or {}
+        return r if r.get("at", at) == at else {}    # set aside again = a new form
+
+    def retry_due(self, person: str, row: int, at: float, card: dict) -> bool:
+        r = self._row(person, row, at)
+        detail = str(card.get("detail") or "")
+        if r.get("final") or r.get("n", 0) >= MAX_TRIES or card.get("kind") == "captcha" or BOT_CHECK_RE.search(detail):
+            return False
+        if MAYBE_SENT_RE.search(detail) and not card.get("fields"):      # with a required field empty it was not sent
+            return False
+        if r.get("run") != self.run:
+            return True
+        return card.get("kind") != "question" and self.clock() - r.get("t", 0) >= RETRY_AFTER
+
+    def tried(self, person: str, row: int, at: float) -> None:
+        r = self._row(person, row, at)
+        self._of(person)["rows"][str(row)] = {**r, "at": at, "n": r.get("n", 0) + 1, "run": self.run, "t": self.clock()}
+        self._save()
+
+    def final(self, person: str, row: int) -> None:
+        """Submit was pressed and the result is unknown: only a person may send it again."""
+        r = self._of(person)["rows"].setdefault(str(row), {})
+        r["final"] = True
+        self._save()
+
+    def is_final(self, person: str, row: int) -> bool:
+        return bool((self._of(person)["rows"].get(str(row)) or {}).get("final"))
+
+    # --- the batch -------------------------------------------------------------
+    def hold(self, person: str, on: bool) -> None:
+        if self._of(person).get("hold") != on:
+            self._of(person)["hold"] = on
+            self._save()
+
+    def held(self, person: str) -> bool:
+        return bool(self._of(person).get("hold"))
+
+    def look(self, person: str, st: dict) -> None:
+        """Every look: note the user's own Pause / Stop, and the Start that ends it. A pause takes effect only after
+        the current job, so a batch that is still running does not end the hold; one that begins to run does."""
+        batch, was = str(st.get("batch") or "idle"), self.batch.get(person)
+        self.batch[person] = batch
+        if batch != "paused":
+            self.paused_at.pop(person, None)
+        if batch == "running":
+            if was not in (None, "running"):
+                self.hold(person, False)
+        elif USER_HOLD_RE.search(str(st.get("status") or "").strip()):
+            self.hold(person, True)
+
+    def start_due(self, person: str, st: dict) -> bool:
+        batch, status = str(st.get("batch") or "idle"), str(st.get("status") or "").strip()
+        me, by = self._of(person), st.get("by") or {}
+        if me.get("hold") or not by.get("pending"):
+            return False
+        if batch == "paused":
+            if not PASSING_RE.search(status):    # paused on a row: that form is handled first
+                return False
+            if FULL_RE.search(status):
+                return len(st.get("aside") or []) < FULL
+            if self.clock() - self.paused_at.setdefault(person, self.clock()) < PAUSE_WAIT:
+                return False
+        elif batch != "idle":
+            return False
+        same = me.get("started") == self._sig(st)
+        return not same or self.clock() - me.get("started_at", 0) >= RESTART_AFTER
+
+    @staticmethod
+    def _sig(st: dict) -> str:
+        return json.dumps([st.get("by") or {}, st.get("applied")], sort_keys=True)
+
+    def started(self, person: str, st: dict) -> None:
+        self._of(person).update(started=self._sig(st), started_at=self.clock())
+        self._save()

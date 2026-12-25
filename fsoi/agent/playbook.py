@@ -115,6 +115,13 @@ class Playbook:
                 if not panel_done:
                     await self._panel(p)
                     panel_done = True
+                    summ = await p.run("form-summary") or {}
+                if summ.get("account"):
+                    site = urlparse(url).hostname or "the site"
+                    tid = self._task("handoff", f"{site} needs an account",
+                                     "Create the account or sign in on this tab, then open the application form again. "
+                                     "The agent never makes accounts or types passwords.", url=url)
+                    return Outcome("handoff", "account needed", self.steps, tid)
                 left = await self._fill_rest(p, url)
                 if isinstance(left, Outcome):
                     return left

@@ -1,0 +1,183 @@
+"""Drive mode runs without the user: waiting forms are tried again, the batch is started, new bot code is loaded."""
+import asyncio
+import json
+
+import pytest
+
+from fsoi.agent import orchestrator as orch_mod
+from fsoi.agent.autopilot import MAX_TRIES, PAUSE_WAIT, RESTART_AFTER, RETRY_AFTER, Autopilot
+from fsoi.agent.cdp import CDPError
+from fsoi.agent.extension import ExtensionKeeper
+from fsoi.agent.orchestrator import Orchestrator
+from fsoi.agent.playbook import ROW_OPTIONS, row_key
+from tests.test_extension import EXT, POPUP, FakeCDP, methods, page
+from tests.test_waiting_forms import P, world  # noqa: F401 — fixture
+
+CARD = {"kind": "handoff", "detail": "Required answer is missing", "fields": []}
+
+
+class Clock:
+    t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+def st(batch="idle", status="Ready.", pending=5, applied=0, **kw):
+    return {"batch": batch, "status": status, "by": {"pending": pending}, "applied": applied, **kw}
+
+
+def test_form_is_tried_again_after_a_restart_and_later_but_not_forever(tmp_path):
+    c = Clock()
+    a = Autopilot(tmp_path, c)
+    assert a.retry_due(P, 5, 1, CARD)
+    a.tried(P, 5, 1)
+    assert not a.retry_due(P, 5, 1, CARD)
+    c.t += 5
+    a = Autopilot(tmp_path, c)                        # the agent was restarted
+    assert a.retry_due(P, 5, 1, CARD)
+    a.tried(P, 5, 1)
+    c.t += RETRY_AFTER
+    assert a.retry_due(P, 5, 1, CARD) and not a.retry_due(P, 5, 1, {**CARD, "kind": "question"})
+    a.tried(P, 5, 1)
+    assert MAX_TRIES == 3
+    c.t += 10 * RETRY_AFTER
+    assert not a.retry_due(P, 5, 1, CARD) and a.retry_due(P, 5, 2, CARD)       # set aside again: a new form
+
+
+def test_a_form_that_may_have_been_sent_is_never_sent_again(tmp_path):
+    a = Autopilot(tmp_path, Clock())
+    sent = {**CARD, "detail": "Submit was clicked but the Ashby success screen was not detected."}
+    assert not a.retry_due(P, 5, 1, sent)
+    assert a.retry_due(P, 5, 1, {**sent, "fields": [{"label": "Location"}]})   # a required field is empty: not sent
+    a.final(P, 6)
+    assert not a.retry_due(P, 6, 1, CARD) and not Autopilot(tmp_path).retry_due(P, 6, 1, CARD)
+    assert not a.retry_due(P, 7, 1, {**CARD, "kind": "captcha"})
+
+
+def test_start_after_a_reload_but_never_against_the_users_pause(tmp_path):
+    c = Clock()
+    a = Autopilot(tmp_path, c)
+
+    def due(s):
+        a.look(P, s)
+        return a.start_due(P, s)
+    assert due(st()) and not due(st(pending=0)) and not due(st("running"))
+    a.hold(P, True)                                   # Pause on the hub: the current job still runs
+    assert not due(st("running", "Generating")) and not due(st("idle", "Ready."))
+    assert not Autopilot(tmp_path, c).start_due(P, st())                       # kept over a restart
+    due(st("running"))                                # the user pressed Start
+    assert due(st())
+    due(st("idle", "Batch stopped."))                 # Stop in the bot window, then a reload
+    assert not due(st())
+
+
+def test_a_start_that_changed_nothing_is_not_repeated_at_once(tmp_path):
+    c = Clock()
+    a = Autopilot(tmp_path, c)
+    a.started(P, st())
+    assert not a.start_due(P, st()) and a.start_due(P, st(pending=4))
+    c.t += RESTART_AFTER
+    assert a.start_due(P, st())
+
+
+def test_a_paused_batch_goes_on_when_the_reason_is_over(tmp_path):
+    c = Clock()
+    a = Autopilot(tmp_path, c)
+    rate = st("paused", "Batch paused: AI rate limit. Wait a few minutes, then click Start / Retry errors.")
+    a.look(P, rate)
+    assert not a.start_due(P, rate)
+    c.t += PAUSE_WAIT
+    assert a.start_due(P, rate)
+    assert not a.start_due(P, st("paused", "Row 5: login needed. Batch paused — fix the form"))
+    full = "Batch paused: 10 unfinished forms are already waiting"
+    assert not a.start_due(P, st("paused", full, aside=[{}] * 10)) and a.start_due(P, st("paused", full, aside=[{}] * 9))
+
+
+@pytest.mark.parametrize("mode", ["drive", "observe"])
+def test_restarted_agent_works_on_old_cards_then_starts(world, mode):  # noqa: F811
+    async def tick():
+        aside = [{"row": r, "at": 1} for r, j in world.rows.items() if j.get("aside")]
+        await world.orch.tick({"bots": [{"person": P, "enabled": True, "state": st(aside=aside)}]})
+        if P in world.orch.running:
+            await world.orch.running[P]
+
+    async def go():
+        world.agent.tasks.add(person=P, kind="handoff", title="Row 5: needs you", detail="Required answer is missing",
+                              options=ROW_OPTIONS, target="T5", row=5, key=row_key(P, 5))      # from the last run
+        world.batch = "idle"
+        world.orch = Orchestrator(world.agent)
+        world.orch.modes[P] = mode
+        await tick()
+        assert world.calls == ([("drive", 5, True)] if mode == "drive" else [])
+        world.rows[5]["aside"] = False
+        await tick()
+        await tick()
+        assert world.calls == ([("drive", 5, True), ("start",)] if mode == "drive" else [])
+    asyncio.run(go())
+
+
+def test_new_bot_code_is_loaded_only_while_nothing_runs(tmp_path):
+    bot = tmp_path / "bot"
+    bot.mkdir()
+    k = ExtensionKeeper(EXT, str(bot), min_interval=0, loaded_file=tmp_path / "loaded.txt")
+
+    def look(free):
+        cdp = FakeCDP(loaded=True)
+        send = cdp.send
+
+        async def gone(method, params=None, **kw):     # real Chrome: loading the new code closed the old bot page
+            await send(method, params, **kw)
+            if method == "Target.closeTarget":
+                raise CDPError("No target with given id found")
+            return {"id": EXT} if method == "Extensions.loadUnpacked" else {"extensions": [{"id": EXT}]}
+        cdp.send = gone
+        r = asyncio.run(k.ensure(cdp, [page(POPUP, tid="old"), page("https://a/")], free=free))
+        assert not r.error
+        return methods(cdp)[1:]
+
+    def sync(v):
+        (bot / "SOURCE.json").write_text(json.dumps({"synced": v}))
+    assert look(True) == []                           # no SOURCE.json: the user's own folder
+    sync("1")
+    assert look(True) == look(True) == []             # first run: Chrome has this one
+    sync("2")
+    assert look(True) == [] and look(False) == []     # just written; then a batch runs
+    assert look(True) == ["Extensions.loadUnpacked", "Target.closeTarget", "Target.createTarget"]
+    assert look(True) == look(True) == []
+
+
+@pytest.mark.parametrize("title,calls", [("Row 5: CAPTCHA (hcaptcha)", [("drive", 5, True)]),
+                                         ("Row 5: CAPTCHA after Submit (hcaptcha)", [])])
+def test_goes_on_when_the_captcha_is_solved_but_never_submits_twice(world, monkeypatch, title, calls):  # noqa: F811
+    shows = {"captcha": True}
+
+    async def run(self, name, *a):
+        return {"url": "x", **shows} if name == "form-summary" else {}
+    monkeypatch.setattr(orch_mod.Page, "run", run)
+
+    async def go():
+        world.orch.modes[P] = "drive"
+        world.agent.tasks.add(person=P, kind="captcha", title=title, target="T5", row=5, key=row_key(P, 5))
+        if not calls:
+            world.orch.auto.final(P, 5)
+        for solved in (True, True, False, False, False):
+            shows["captcha"] = solved
+            await world.tick()
+        assert world.calls == calls
+    asyncio.run(go())
+
+
+def test_a_passed_site_check_starts_the_idle_batch(world, monkeypatch):  # noqa: F811
+    async def run(self, name, *a):
+        return {"url": "x"}
+    monkeypatch.setattr(orch_mod.Page, "run", run)
+
+    async def go():
+        s = st(pending=0, sites=[{"host": "jobs.x.test", "jobs": 2, "url": world.urls["T5"]}])
+        for mode, n in (("observe", 0), ("drive", 1)):
+            world.orch.modes[P] = mode
+            for _ in range(2):
+                await world.orch.tick({"bots": [{"person": P, "enabled": True, "state": s}]})
+            assert world.calls == [("start",)] * n
+    asyncio.run(go())

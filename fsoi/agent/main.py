@@ -48,7 +48,8 @@ class Agent:
         self.cdp: CDPClient | None = None
         self.last_state: dict | None = None
         self._hub = None
-        self.keeper = ExtensionKeeper(cfg.extension_id, cfg.bot_path, cfg.auto_load_extension, cfg.open_bot_window)
+        self.keeper = ExtensionKeeper(cfg.extension_id, cfg.bot_path, cfg.auto_load_extension, cfg.open_bot_window,
+                                      loaded_file=cfg.home / "bot-loaded.txt")
         self.tasks = TaskStore(cfg.tasks_file, on_change=self._task_changed)
         self.captures = CaptureManager(cfg.capture)
         self.llm_cfg = LLMConfig(**{k: v for k, v in cfg.llm.items() if k in LLMConfig.__dataclass_fields__})
@@ -98,7 +99,7 @@ class Agent:
         state = {"device_id": self.cfg.device_id, "ts": P.now(), "bots": [], "locks": self.locks.all()}
         try:
             cdp = await self.ensure_cdp()
-            kept = await self.keeper.ensure(cdp, await cdp.targets())
+            kept = await self.keeper.ensure(cdp, await cdp.targets(), free=self._bot_free())
             if kept.reloaded or kept.window_opened:
                 await asyncio.sleep(5)       # let the popup fill its menus before reading
             state["extension"] = kept.as_dict()
@@ -121,6 +122,12 @@ class Agent:
         self.cfg.home.mkdir(parents=True, exist_ok=True)
         self.cfg.state_file.write_text(json.dumps(state, indent=1), encoding="utf-8")
         return state
+
+    def _bot_free(self) -> bool:
+        """Every bot was read at the last look, no batch runs and no form is being worked on."""
+        bots = (self.last_state or {}).get("bots") or []
+        return bool(bots) and all("state" in b and b["state"].get("batch") != "running" for b in bots) \
+            and not any(s["busy"] for s in self.orch.status().values())
 
     def _components(self) -> list:
         return comps_mod.known(self.cfg)
@@ -252,10 +259,13 @@ class Agent:
             return await mail_mod.scan(cdp, self.scripts, self.tasks, person, ctx)
         bot = self.botcontrol()
         if action == "bot.start":
+            self.orch.auto.hold(person, False)
             return await bot.start(person, reviewed=True)
         if action == "bot.pause":
+            self.orch.auto.hold(person, True)        # the user's pause: no Start by the agent until the user's own
             return await bot.pause(person)
         if action == "bot.stop":
+            self.orch.auto.hold(person, True)
             return await bot.stop(person)
         if action == "bot.set_mode":
             return await bot.set_mode(person, str(a["mode"]), by_user=True)

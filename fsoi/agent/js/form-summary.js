@@ -48,7 +48,12 @@
   const text = document.body?.innerText || '';
   if (/^just a moment/i.test(document.title) ||
       (text.length < 3000 && /additional verification required|verify(ing)? you are human|you have been blocked/i.test(text))) kinds.push('block-page');
-  return { url: location.href.slice(0, 150), title: document.title.slice(0, 80),
+  // A page that wants an account: a sign-up address, or a short form whose button makes one.
+  const inputs = all('input,select,textarea').filter(e => vis(e) && !/^(hidden|submit|button)$/.test(e.type));
+  const account = /\/(sign-?up|register|registration|create-?account|onboarding)(\/|$)/i.test(location.pathname) ||
+    (inputs.length > 0 && inputs.length <= 8 && all('button,input[type=submit]').some(b => vis(b) &&
+      /^(create (an |my |your )?account|sign up|register)$/i.test((b.innerText || b.value || '').trim()))) || undefined;
+  return { url: location.href.slice(0, 150), account, title: document.title.slice(0, 80),
     emptyRequired: [...new Set(empty.map(lab))].slice(0, 30),
     panel: document.querySelector('[data-brightstar-autofill-panel]')?.innerText.slice(0, 800),
     captcha: kinds.length > 0, captchaKind: kinds.join('+') || undefined, captchaIdle: idle.join('+') || undefined, captchaLikely,
