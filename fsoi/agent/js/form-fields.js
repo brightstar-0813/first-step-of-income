@@ -49,7 +49,9 @@
       empty: !e.value || e.selectedIndex <= 0 && /select|choose|--/i.test(e.options[0]?.text || ''), els: [e] };
     else if (tag === 'textarea') f = { kind: 'textarea', empty: !e.value, els: [e] };
     else if (type === 'radio' || type === 'checkbox') {
-      const grp = e.name ? [...e.getRootNode().querySelectorAll(`input[name="${CSS.escape(e.name)}"]`)] : [e];
+      // Ashby: a "select up to 5" list gives every box its own name; the entry around them is the question.
+      const boxes = type === 'checkbox' ? [...(entry(e)?.querySelectorAll('input[type=checkbox]') || [])] : [];
+      const grp = boxes.length > 1 ? boxes : e.name ? [...e.getRootNode().querySelectorAll(`input[name="${CSS.escape(e.name)}"]`)] : [e];
       grp.forEach(g => seen.add(g));
       f = { kind: type, question: groupQ(e), options: grp.map(optLabel), empty: !grp.some(g => g.checked), els: grp,
         required: required || grp.some(g => g.required) };

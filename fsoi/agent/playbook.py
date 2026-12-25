@@ -99,7 +99,7 @@ class Playbook:
         host = urlparse(url).hostname or ""
         t = self.tasks.add(person=self.person, kind=kind, title=f"{self._label()}: {title}",
                            detail=(detail + (f"\nTab: {host}" if host else "")).strip(), options=options or ROW_OPTIONS,
-                           target=self.target_id, row=self.row, key=row_key(self.person, self.row), fields=fields)
+                           target=self.target_id, row=self.row, key=row_key(self.person, self.row), fields=fields or [])
         return t["id"]
 
     async def run(self) -> Outcome:
@@ -249,6 +249,11 @@ class Playbook:
         empty = missing(info.get("fields", []))
         # Ticked by the bot, maybe under a wrong label: a statement only the user can make is never sent like that.
         unsure = [f for f in info.get("fields", []) if not f.get("empty") and self.answerer.only_user(f)]
+        for f in info.get("fields", []):             # the bot wrote something else there: the user's own answer counts
+            if not f.get("empty") and f["kind"] in ("text", "textarea", "radio") and f not in unsure and self.answerer.personal(f):
+                ans = self.answerer.decide(f)
+                if isinstance(ans, Answer) and not await self._apply(p, f, ans):
+                    unsure.append(f)
         if not empty and not unsure:
             return None
         jd = ""
@@ -258,12 +263,17 @@ class Playbook:
             pass
         asks = [f"{f['label'][:90]} — already answered on the page, but only you can answer this one" for f in unsure]
         open_fields: list[dict] = list(unsure)
+        labels = [x.get("label") or "" for x in info.get("fields", [])]
+        school = any(re.match(r"\W*school\b", x, re.I) for x in labels) and not any(
+            re.match(r"\W*(company|employer)\b", x, re.I) for x in labels)        # whose "Start date year" it is
         for f in empty:
             f = await self._find(p, f)
             if f is None:                            # gone, or answered by another field
                 continue
             if f["kind"] == "combobox" and not f.get("options"):
                 f = {**f, "options": await self._menu(p, f)}           # what the dropdown really offers
+            if school:
+                f = {**f, "section": "education"}
             ans = await asyncio.to_thread(self.answerer.decide, f, jd_text=jd, company=self.job.get("company", ""),
                                           title=self.job.get("title", ""))
             if isinstance(ans, Ask) and ans.value and f["kind"] == "combobox" and len(f.get("options") or []) >= 30:
@@ -301,7 +311,11 @@ class Playbook:
         if kind in ("radio", "checkbox"):
             if ans.option is None:
                 return False
-            return await p.click_field(i, ans.option)
+            for o in ans.options or [ans.option]:
+                if not await p.click_field(i, o):
+                    return False
+                await self.sleep(0.2)
+            return True
         if not await p.click_field(i):
             return False
         if kind == "select":

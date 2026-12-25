@@ -85,6 +85,11 @@ def ai_use_statement(text: str) -> bool:
     return all(rx.search(text or "") for rx in (_AI, _AI_USE, _AI_HERE))
 
 
+# "Tell us about a real bug you fixed", "Describe a time when ...": a true story, which a model would have to make up.
+STORY_RE = re.compile(r"\b(tell (us|me)|describe|share|walk (us|me) through|give (us|me|an?))\b.{0,60}"
+                      r"\b(a time|a real|an actual|real[- ](life|world) (example|situation)|specific (example|instance|situation|time))\b", re.I)
+
+
 EEO = {"hispanic", "race", "gender", "veteran", "disability", "orientation"}
 
 US_STATES = dict(x.split("=") for x in (
@@ -103,6 +108,7 @@ class Answer:
     value: str                       # text to type, or the option label to pick
     source: str                      # facts | standard | llm
     option: int | None = None        # index into field.options for select / radio / checkbox / combobox
+    options: list[int] = field(default_factory=list)      # every box to tick, for "select all that apply"
 
 
 @dataclass
@@ -326,6 +332,16 @@ def degree_choice(options: list[str], value: str) -> int | None:
     return same[0] if len(same) == 1 else None
 
 
+def language_choice(label: str, options: list[str], known: str) -> list[int]:
+    """The person's programming languages (their resume's order) among the boxes, at most "up to N"."""
+    names = [norm(o) for o in options or []]
+    if not re.search(r"\blanguages?\b", label, re.I) or len({"python", "java", "c++", "javascript", "sql", "go", "ruby"} & set(names)) < 3:
+        return []
+    most = re.search(r"up to (\d+)", label, re.I)
+    got = [names.index(k) for k in dict.fromkeys(norm(x) for x in known.split(",")) if k in names]
+    return got[:int(most.group(1))] if most else got
+
+
 def accept_choice(options: list[str]) -> int | None:
     """The one option that agrees ("Yes", "I acknowledge and agree")."""
     yes = [i for i, o in enumerate(options or []) if re.match(r"(yes|(i )?(acknowledge|accept|agree|certify|confirm|understand))\b", norm(o))
@@ -352,11 +368,16 @@ class Answerer:
             return self.facts.get("how_heard") or "Job board"
         return None
 
+    @staticmethod
+    def personal(f: dict) -> bool:
+        """Only the person can answer it: a statement about AI in this very application, or a true story of theirs."""
+        full = f.get("full") or f.get("label") or ""
+        return ai_use_statement(" ".join([full, *(f.get("options") or [])])) or bool(STORY_RE.search(full))
+
     def only_user(self, f: dict) -> bool:
-        """A statement about AI in this very application that the user has not answered yet."""
+        """``personal``, and the user has not answered it yet."""
         label = f.get("label") or ""
-        return (ai_use_statement(" ".join([f.get("full") or label, *(f.get("options") or [])]))
-                and norm(label) not in self.facts.saved and not self.facts.qa(label))
+        return self.personal(f) and norm(label) not in self.facts.saved and not self.facts.qa(label)
 
     def decide(self, f: dict, *, jd_text: str = "", company: str = "", title: str = "") -> Answer | Ask:
         label = f.get("label") or ""
@@ -367,10 +388,26 @@ class Answerer:
             cat = "agreement"                        # said further down in a long statement
         if kind == "file":
             return Ask("file upload the bot did not fill", "file")
+        if self.only_user(f) and STORY_RE.search(full):
+            return Ask("asks for a true story of yours: the agent does not make one up", "story")
         if self.only_user(f):
             return Ask("about AI in this application or interview: only you can answer. The agent and the bot use AI to fill forms, "
                        "so skip this job if the statement would not be true", "ai_use")
+        many = kind == "checkbox" and len(options) > 1
         value = self.facts.saved.get(norm(label))
+        if many:                                     # the user ticked several boxes on the card
+            said = [norm(x) for x in (value if value is not None else self.facts.qa(label) or "").split("|") if norm(x)]
+            ticks = [i for i, o in enumerate(options) if norm(o) in said]
+            if ticks and len(ticks) == len(said):
+                return Answer(" | ".join(options[i] for i in ticks), "you" if value is not None else "facts", ticks[0], ticks)
+            if len(said) > 1:
+                return Ask("the saved choices are not all offered here", cat)
+            ticks = language_choice(label, options, str((self.facts.data.get("profile") or {}).get("languages") or ""))
+            if value is None and ticks:
+                return Answer(" | ".join(options[i] for i in ticks), "facts", ticks[0], ticks)
+        if value is None and f.get("section") == "education" and (when := re.match(r"\W*(start|end) (date )?year\b", label, re.I)):
+            year = (self.facts.data.get("profile") or {}).get("schoolStart" if when.group(1).lower() == "start" else "schoolEnd")
+            return Answer(str(year), "facts") if year else Ask("the years at this school are not in the person's facts", "education")
         source = "you" if value is not None else "facts"
         if value is not None:                       # the user picked this very option for this very question
             same = [i for i, o in enumerate(options) if norm(o) == norm(value)]

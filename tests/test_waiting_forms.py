@@ -342,7 +342,7 @@ def test_the_agent_never_says_that_no_ai_was_used():
     assert not ai_use_statement("How have you used AI tools at work?")
 
 
-def test_an_ai_statement_the_bot_ticked_is_not_sent(tmp_path):
+def test_an_ai_statement_the_bot_ticked_is_not_sent(tmp_path, monkeypatch):
     f = {"i": 0, "kind": "radio", "label": "I did not use AI for this application", "options": ["Yes", "No"], "required": True, "empty": False}
 
     class Tab:
@@ -356,7 +356,22 @@ def test_an_ai_statement_the_bot_ticked_is_not_sent(tmp_path):
         pb = Playbook(None, scripts=None, tasks=TaskStore(tmp_path / "t.json"), bot=None, answerer=Answerer(Facts({}, saved)), person=P,
                       row=1, job={}, target_id="T", submit_allowed=True)
         return asyncio.run(pb._fill_rest(Tab(), "https://jobs.x.test/1"))
-    assert left({}).status == "question" and left({norm(f["label"]): "No"}) is None
+    assert left({}).status == "question"
+    done = []
+
+    async def put(self, p, field, ans):
+        done.append(ans.value)
+        return True
+    monkeypatch.setattr(Playbook, "_apply", put)
+    assert left({norm(f["label"]): "No"}) is None and done == ["No"]          # the user's answer replaces the bot's
+
+
+def test_a_true_story_is_never_made_up():
+    llm = SimpleNamespace(open_answer=lambda **k: "Once upon a time")
+    a = Answerer(Facts({}), llm=llm, profile_summary="Engineer")
+    for q in ("Tell us about a real security bug you found or fixed.", "Describe a time when you disagreed with your manager"):
+        assert isinstance(a.decide({"label": q, "kind": "textarea"}), Ask), q
+    assert a.decide({"label": "Tell us about your interest in this role", "kind": "textarea"}).source == "llm"
 
 
 def test_long_agreements_follow_the_users_decision():
@@ -382,6 +397,21 @@ def test_a_visa_status_question_gets_the_status():
     assert ask("Do you require visa sponsorship?", options=["Yes", "No"]).option == 1
     assert ask("Will you need sponsorship for visa status?").value == "No"
     assert isinstance(Answerer(Facts({"sponsorship": "No"})).decide({"label": "Visa status", "kind": "text"}), Ask)
+
+
+def test_several_boxes_study_years_and_languages():
+    pr = {"schoolStart": "2001", "schoolEnd": "2005", "languages": "Python, C++, Java, Go, SQL, JavaScript"}
+    boxes = {"label": "Preferred languages (select up to 5)", "kind": "checkbox", "options": ["C", "C++", "Go", "Java", "JavaScript", "Python", "SQL", "None"]}
+    a = Answerer(Facts({"profile": pr}))
+    assert a.decide(boxes).options == [5, 1, 3, 2, 6]
+    assert Answerer(Facts({"profile": pr}, {norm(boxes["label"]): "Go | C"})).decide(boxes).options == [0, 2]
+    areas = {"label": "Which areas do you know?", "kind": "checkbox", "options": ["Data", "Networks", "Graphics"]}
+    assert isinstance(a.decide(areas), Ask)
+    assert Answerer(Facts({}, {norm(areas["label"]): "Data | Graphics"})).decide(areas).options == [0, 2]
+    assert isinstance(Answerer(Facts({}, {norm(areas["label"]): "Data | Cooking"})).decide(areas), Ask)
+    year = {"label": "Start date year*", "kind": "text"}
+    assert a.decide({**year, "section": "education"}).value == "2001"
+    assert isinstance(Answerer(Facts()).decide({**year, "section": "education"}), Ask)
 
 
 def test_a_degree_is_matched_by_its_kind():
