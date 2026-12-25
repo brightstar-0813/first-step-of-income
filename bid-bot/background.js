@@ -320,6 +320,18 @@ import {
   setAsidePatch
 } from "./set-aside.js";
 import {
+  UNTRIED,
+  blockSite,
+  forgetClosedSites,
+  isCheckDetail,
+  isOnBlockedSite,
+  readBlockedSites,
+  refreshBlockedSites,
+  releaseCheckRows,
+  siteHost,
+  waitingBySite
+} from "./site-check.js";
+import {
   holdApplyTab,
   isTabHeld,
   readHeldTabs,
@@ -3115,7 +3127,8 @@ async function getBatchPriorityOrder() {
 }
 
 /** Next row to build: pending first, then retryable errors; self-submit tiers before hand-offs. */
-function pickNextGenerateJob(queue, order) {
+function pickNextGenerateJob(allRows, order, blockedSites = {}) {
+  const queue = (Array.isArray(allRows) ? allRows : []).filter((j) => !isOnBlockedSite(blockedSites, j));
   return (
     pickPriorityJob(queue, (j) => j?.status === "pending" && !isJobMarkedInactive(j), { order }) ||
     pickPriorityJob(
@@ -3595,11 +3608,45 @@ function formatUnanswerableSlackMessage(applyResult = {}) {
   return parts.join(" — ").slice(0, 500);
 }
 
+/** The site shows a bot check: keep one tab of it for the user, leave its other jobs for later. */
+async function parkSite(host, tabId, csvRow) {
+  const { added, sites } = await blockSite(host, { tabId, csvRow });
+  if (!added && sites[host]?.tabId !== tabId) await closeApplyTab(tabId).catch(() => false);
+  const n = waitingBySite(await getQueue(), sites)[host] || 1;
+  await setStatus(`${host} shows a bot check: ${n} job${n === 1 ? "" : "s"} there wait. Pass it in the open tab. Continuing with other sites…`);
+}
+
+/** Start with an old bot-check tab of a row: the first one per site stays for the user, the others close. */
+async function closeOrPark(tabId, job) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) return;
+  await parkSite(siteHost(job.jdLink), tabId, job.csvRow);
+}
+
+/** Sites whose check is gone: their jobs are picked again and the tab is closed. */
+async function reopenPassedSites() {
+  const { sites, passed, tabs } = await refreshBlockedSites();
+  for (const id of tabs) await closeApplyTab(id).catch(() => false);
+  if (passed.length) await setStatus(`Bot check passed: ${passed.join(", ")}. Its jobs continue.`);
+  return sites;
+}
+
 /**
  * The form could not be finished: keep its tab for the user and let the batch go on (set-aside.js).
  * False = pause instead: switched off, no tab was kept, or too many forms are waiting already.
  */
 async function setAsideFailedApply(applyResult, csvRow) {
+  if (isCheckDetail(applyResult?.detail)) {
+    const tab = applyResult.tabId ? await chrome.tabs.get(applyResult.tabId).catch(() => null) : null;
+    const row = (await getQueue()).find((j) => Number(j.csvRow) === Number(csvRow));
+    // Only the job's own site is parked: a check on an employer page behind it is that one form's.
+    if (tab && row && siteHost(tab.url) === siteHost(row.jdLink)) {
+      await releaseRowApplyTabs(csvRow).catch(() => {});
+      await updateQueueJob(csvRow, { ...UNTRIED });
+      await parkSite(siteHost(row.jdLink), tab.id, csvRow);
+      return true;
+    }
+  }
   const stored = await chrome.storage.local.get(SET_ASIDE_KEY).catch(() => ({}));
   if (!isOnByDefault(stored?.[SET_ASIDE_KEY])) return false;
   const holds = await readHeldTabs();
@@ -8220,15 +8267,28 @@ async function probeJobLinkInactiveAndClose(url) {
     probe = await probeJobLinkInactive(url);
     return probe;
   } finally {
-    if (probe?.tabId) await closeApplyTab(probe.tabId).catch(() => false);
+    // The tab of a bot check stays: the batch keeps one per site for the user (site-check.js).
+    if (probe?.tabId && !probe.siteBlocked) await closeApplyTab(probe.tabId).catch(() => false);
   }
+}
+
+function siteBlockedError(jdLink, tabId) {
+  const err = new Error(`${siteHost(jdLink)} shows a bot check. Pass it in its tab, then try again.`);
+  err.siteBlocked = { host: siteHost(jdLink), tabId };
+  return err;
+}
+
+/** An unused check of the next job: its bot-check tab, if any, is not needed. */
+function dropProbe(promise) {
+  void promise
+    .then((p) => (p?.siteBlocked && p.tabId ? closeApplyTab(p.tabId) : false))
+    .catch(() => {});
 }
 
 function discardInflightInactiveProbe() {
   const slot = inflightInactiveProbe;
   inflightInactiveProbe = null;
-  if (!slot?.promise) return;
-  void slot.promise.catch(() => {});
+  if (slot?.promise) dropProbe(slot.promise);
 }
 
 function takeInflightInactiveProbe(jobMeta = {}) {
@@ -8239,7 +8299,7 @@ function takeInflightInactiveProbe(jobMeta = {}) {
     normalizeJobLink(slot.jdLink || "") === normalizeJobLink(jobMeta.jdLink || "");
   inflightInactiveProbe = null;
   if (!sameRow && !sameLink) {
-    void slot.promise.catch(() => {});
+    dropProbe(slot.promise);
     return null;
   }
   return slot.promise;
@@ -8264,7 +8324,7 @@ async function armInactiveProbeForNextGenerateJob() {
     String(j.jdLink || "").trim() &&
     String(j.jdText || "").trim();
   // Probe the row the batch will actually build next (same priority pick as runBatchLoop).
-  const picked = pickNextGenerateJob(queue, await getBatchPriorityOrder());
+  const picked = pickNextGenerateJob(queue, await getBatchPriorityOrder(), await readBlockedSites());
   const next = picked && eligible(picked) ? picked : null;
   if (!next) {
     discardInflightInactiveProbe();
@@ -10778,6 +10838,7 @@ async function runAutoJobViaApi(
   const inactiveProbe = await probePromise;
   if (shouldProbe) {
     if (batchControl.skipCurrent || batchControl.stop) throw new Error("__SKIP__");
+    if (inactiveProbe?.siteBlocked) throw siteBlockedError(jobMeta.jdLink, inactiveProbe.tabId);
     if (inactiveProbe?.unavailable) {
       throw new Error(`__INACTIVE_SKIP__:${inactiveProbe.detail || "inactive job"}`);
     }
@@ -11198,6 +11259,7 @@ async function runAutoJobInAiTab(jobMeta, { draftOnly = false, skipProbe = false
   ]);
   if (shouldProbe) {
     if (batchControl.skipCurrent || batchControl.stop) throw new Error("__SKIP__");
+    if (inactiveProbe?.siteBlocked) throw siteBlockedError(jobMeta.jdLink, inactiveProbe.tabId);
     if (inactiveProbe?.unavailable) {
       throw new Error(`__INACTIVE_SKIP__:${inactiveProbe.detail || "inactive job"}`);
     }
@@ -11747,6 +11809,7 @@ async function runBatchLoop(outputDir, { resumed = false } = {}) {
         return;
       }
 
+      const blockedSites = await reopenPassedSites();
       const queue = await getQueue();
       const activePerson = await getActivePerson().catch(() => null);
       const batchAutoApply = await isBatchAutoApplyEnabled();
@@ -11759,7 +11822,7 @@ async function runBatchLoop(outputDir, { resumed = false } = {}) {
       const backlog = batchAutoApply
         ? pickPriorityJob(
             queue,
-            (j) => isHostedApplyBacklogJob(j, activePerson, applyOpts),
+            (j) => isHostedApplyBacklogJob(j, activePerson, applyOpts) && !isOnBlockedSite(blockedSites, j),
             { order: priorityOrder }
           )
         : null;
@@ -11815,7 +11878,7 @@ async function runBatchLoop(outputDir, { resumed = false } = {}) {
       // Fresh rows first, then rows that errored but still have retries left.
       // Rows at the attempt ceiling become "failed" and are never re-picked, so
       // the loop always terminates. Inside each, self-submit sites before hand-offs.
-      const next = pickNextGenerateJob(queue, priorityOrder);
+      const next = pickNextGenerateJob(queue, priorityOrder, blockedSites);
       if (!next) {
         const done = queue.filter((j) => j.status === "done").length;
         const failedJobs = queue.filter((j) => j.status === "failed" || j.status === "error");
@@ -11827,6 +11890,10 @@ async function runBatchLoop(outputDir, { resumed = false } = {}) {
           : "Batch complete — no pending US jobs left.";
         const waitingForms = openSetAsideCount(queue, await readHeldTabs());
         if (waitingForms) statusMsg = `${statusMsg} ${waitingForms} unfinished form${waitingForms === 1 ? "" : "s"} waiting for you.`;
+        const parked = Object.entries(waitingBySite(queue, blockedSites));
+        if (parked.length) {
+          statusMsg = `${statusMsg} Waiting for a bot check: ${parked.map(([h, n]) => `${h} (${n})`).join(", ")}. Pass it in the open tab, then click Start.`;
+        }
 
         try {
           const cfg = await chrome.storage.local.get(["slack_webhook_url"]);
@@ -12105,6 +12172,11 @@ async function runBatchLoop(outputDir, { resumed = false } = {}) {
         });
       } catch (err) {
         const msg = String(err?.message || err);
+        if (err?.siteBlocked) {
+          await updateQueueJob(next.csvRow, { status: "pending", error: "" });
+          await parkSite(err.siteBlocked.host, err.siteBlocked.tabId, next.csvRow);
+          continue;
+        }
         if (msg.startsWith("__DUPLICATE_SKIP__:")) {
           const reason = msg.slice("__DUPLICATE_SKIP__:".length) || "duplicate job link";
           await markJobSkippedAsDuplicate(next.csvRow, reason);
@@ -15543,7 +15615,17 @@ const RUNTIME_MESSAGE_HANDLERS = {
       // rows that hit the attempt ceiling a fresh set of attempts.
       await recoverInterruptedBatch("Starting batch…", { retryFailed: true }).catch(() => {});
       const openHolds = await readHeldTabs();
-      const startQueue = await getQueue();
+      await forgetClosedSites().catch(() => {});
+      const queueAtStart = await getQueue();
+      const startQueue = releaseCheckRows(queueAtStart);
+      if (startQueue.some((j, i) => j !== queueAtStart[i])) {
+        await setQueue(startQueue);
+        for (const j of startQueue.filter((x, i) => x !== queueAtStart[i])) {
+          const ids = Object.entries(openHolds).filter(([, h]) => Number(h?.csvRow) === Number(j.csvRow)).map(([id]) => Number(id));
+          await releaseRowApplyTabs(j.csvRow).catch(() => {});
+          for (const id of ids) await closeOrPark(id, j);
+        }
+      }
       const released = releaseLostSetAside(startQueue, Object.values(openHolds).map((h) => h?.csvRow));
       if (released.some((j, i) => j !== startQueue[i])) await setQueue(released);
       // Start = the user's go for rows the batch retries; hand-skipped ("On hold") and other

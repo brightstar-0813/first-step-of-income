@@ -148,6 +148,7 @@ import {
 } from "./job-docs-db.js";
 import { csvRowFromFolderName, folderFitsJob, folderSegment } from "./job-folder.js";
 import { skippedCoverFields } from "./resume-only-apply.js";
+import { tabStaysOnCheck } from "./site-check.js";
 import { applyStallToSummary, limitPageFill, runFillStep } from "./fill-limit.js";
 
 const LAST_DOCS_KEY = "last_generated_docs";
@@ -2189,6 +2190,9 @@ export async function probeJobLinkInactive(url) {
     /* probe anyway */
   }
   await sleep(APPLY_SETTLE_MS);
+  if (await tabStaysOnCheck(tab.id)) {
+    return { unavailable: false, alreadyApplied: false, siteBlocked: true, detail: "", tabId: tab.id, created: true };
+  }
   const probe = await getApplyActionFromTab(tab.id).catch(() => null);
   if (probe?.jobUnavailable) {
     return {

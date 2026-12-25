@@ -145,6 +145,8 @@ class Orchestrator:
         if prev == "running" and batch == "idle":
             tasks.add(person=person, kind="notice", title=f"Batch finished — {st.get('applied', 0)} applied",
                       detail=json.dumps(st.get("by") or {}), key=f"{person}:end:{st.get('applied')}")
+        self._clear_old(person, batch)
+        await self._site_cards(person, st.get("sites") or [])
         if self._busy(person):
             return
         if await self._sent_by_user(person):
@@ -186,6 +188,32 @@ class Orchestrator:
             return
         self.seen[person] = key
         self._spawn(person, row, lambda: self.drive_row(person, row))
+
+    def _clear_old(self, person: str, batch: str) -> None:
+        """Cards nobody has to answer any more: an older version's row cards, and batch notices once it runs again."""
+        for t in self.agent.tasks.open(person):
+            key = str(t.get("key") or "")
+            if key.endswith(":paused") or (batch == "running" and re.match(rf"{re.escape(person)}:(end|rate):", key)):
+                self.agent.tasks.close(t["id"], "out of date")
+
+    async def _site_cards(self, person: str, sites: list[dict]) -> None:
+        """One card per job site that shows a bot check. The user passes it; the bot goes on by itself."""
+        tasks, keys = self.agent.tasks, set()
+        tabs = await self.agent.cdp.targets() if sites else []
+        for s in sites:
+            name, n = str(s.get("host") or ""), int(s.get("jobs") or 0)
+            if not name or not n:
+                continue
+            key = f"{person}:site:{name}"
+            keys.add(key)
+            target = next((t["targetId"] for t in tabs if s.get("url") and t.get("type") == "page" and t.get("url") == s["url"]), None)
+            tasks.add(person=person, kind="captcha", title=f"{name}: {n} job{'' if n == 1 else 's'} wait for its bot check",
+                      detail="Pass the check once in this tab. The bot then does these jobs by itself; other sites go on meanwhile."
+                      if target else "Its tab is closed. The next Start opens the site again.",
+                      options=["Solved"] if target else ["Start again"], target=target, key=key)
+        for t in tasks.open(person):
+            if str(t.get("key") or "").startswith(f"{person}:site:") and t["key"] not in keys:
+                tasks.close(t["id"], "the site is open again")
 
     async def _card(self, person: str, row: int, detail: str = "") -> None:
         """One card for a waiting form: why it stopped, every required field still empty, and its tab. Read-only."""
@@ -287,6 +315,10 @@ class Orchestrator:
             facts = Facts.load(ag.cfg.home, person)
             if extra.get("relocate"):                # the bot's one-time setting for this person
                 facts.data = {"relocate": extra["relocate"], **facts.data}
+            try:
+                facts.data = {**facts.data, "profile": await bot.profile(person)}
+            except Exception as e:  # noqa: BLE001 — older bot: the facts file alone still works
+                log.info("bot profile not read: %s", type(e).__name__)
             llm = ag.llm_for(extra.get("aiProvider"))
             pb = Playbook(ag.cdp, scripts=ag.scripts, tasks=ag.tasks, bot=bot,
                           answerer=Answerer(facts, llm=llm, profile_summary=facts.get("summary") or ""),
@@ -308,7 +340,8 @@ class Orchestrator:
         if not person or self.mode(person) == "off":
             return
         if row is None:
-            if task["kind"] == "notice" and ans.startswith("resume"):
+            site = ":site:" in str(task.get("key") or "") and self.last_batch.get(person) != "running"
+            if (task["kind"] == "notice" and ans.startswith("resume")) or site:
                 await self._resume(person)
             return
         row = int(row)

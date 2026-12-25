@@ -90,6 +90,12 @@ class BotControl:
         async with Page(self.cdp, await self.bot_target(person), check_url=False) as p:
             return await p.run("bot-extra", row)
 
+    async def profile(self, person: str) -> dict:
+        """The person's own profile in the bot (contact, history); used by the agent only, never sent to the hub."""
+        async with Page(self.cdp, await self.bot_target(person), check_url=False) as p:
+            got = await p.run("bot-profile") or {}
+        return got if got.get("person") == person else {}
+
     async def _click(self, person: str, css: str, *, front: bool = False) -> dict:
         """Click a control of the bot's Bid tab, opening that tab first (the user may have left it on Settings).
         ``front`` for a row's buttons: in a hidden window a click arrives seconds late, after the list has moved."""

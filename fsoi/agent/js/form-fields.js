@@ -17,15 +17,20 @@
   const vis = e => e.offsetParent !== null || (e.type === 'file' && e.closest('label,div')?.offsetParent !== null);
   const clean = t => (t || '').replace(/\s+/g, ' ').trim();
   const byId = (e, id) => { try { return e.getRootNode().getElementById?.(id) || e.ownerDocument.getElementById(id); } catch (x) { return null; } };
+  // Ashby: the question and its "required" mark sit on the entry around the controls, not on the input.
+  const entry = e => e.closest('[class*="fieldEntry"],[data-field-path]');
+  const title = e => entry(e)?.querySelector('.ashby-application-form-question-title,label[class*="_heading_"]');
+  const lead = e => entry(e)?.querySelector('input:not([type=file]),select,textarea,button[class*="_option_"]');
+  const marked = e => { const l = lead(e); return !!l && (l === e || (!!e.name && l.name === e.name)) && /(^|_|\s)required/i.test(title(e)?.className || ''); };
   const labelOf = e => {
     const lb = e.getAttribute('aria-labelledby');
     const cands = [e.labels?.[0]?.innerText, lb && lb.split(/\s+/).map(id => byId(e, id)?.innerText || '').join(' '),
       e.getAttribute('aria-label'), e.closest('fieldset')?.querySelector('legend')?.innerText,
-      e.closest('[role=group],[role=radiogroup]')?.getAttribute('aria-label'), e.placeholder, e.name, e.id];
+      e.closest('[role=group],[role=radiogroup]')?.getAttribute('aria-label'), title(e)?.innerText, e.placeholder, e.name, e.id];
     return (cands.map(clean).find(t => t.replace(/[*\s]/g, '')) || '').slice(0, 160);
   };
   const optLabel = e => clean(e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.value).slice(0, 100);
-  const groupQ = e => clean(e.closest('fieldset')?.querySelector('legend')?.innerText ||
+  const groupQ = e => clean(title(e) && lead(e)?.name === e.name && title(e).innerText || e.closest('fieldset')?.querySelector('legend')?.innerText ||
     e.closest('[role=radiogroup],[role=group]')?.getAttribute('aria-label') ||
     byId(e, e.closest('[role=radiogroup],[role=group]')?.getAttribute('aria-labelledby') || '')?.innerText ||
     e.closest('fieldset,[role=radiogroup],[role=group],.field,.form-group,li,div')?.querySelector('label,legend,p,span')?.innerText || e.name).slice(0, 160);
@@ -34,9 +39,13 @@
     if (seen.has(e) || !vis(e)) continue;
     if (e.getAttribute('aria-hidden') === 'true' && e.tabIndex < 0) continue;    // react-select's own "required" helper
     const tag = e.tagName.toLowerCase(), type = (e.getAttribute('type') || '').toLowerCase();
-    const required = e.required || e.getAttribute('aria-required') === 'true';
+    const required = e.required || e.getAttribute('aria-required') === 'true' || (type !== 'file' && marked(e));
     let f = null;
-    if (tag === 'select') f = { kind: 'select', options: [...e.options].map(o => clean(o.text)).filter(Boolean).slice(0, 60),
+    const yesNo = type === 'checkbox' ? [...(entry(e)?.querySelectorAll('button[class*="_option_"]') || [])] : [];
+    if (yesNo.length) f = { kind: 'radio', question: clean(title(e)?.innerText).slice(0, 160), options: yesNo.map(b => clean(b.innerText)),
+      empty: !yesNo.some(b => /_active_/.test(b.className) || b.getAttribute('aria-pressed') === 'true'), els: yesNo,
+      required: required || /(^|_|\s)required/i.test(title(e)?.className || '') };
+    else if (tag === 'select') f = { kind: 'select', options: [...e.options].map(o => clean(o.text)).filter(Boolean).slice(0, 60),
       empty: !e.value || e.selectedIndex <= 0 && /select|choose|--/i.test(e.options[0]?.text || ''), els: [e] };
     else if (tag === 'textarea') f = { kind: 'textarea', empty: !e.value, els: [e] };
     else if (type === 'radio' || type === 'checkbox') {

@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 from .actuator import Page
-from .answers import DECLINE_RE, PLACEHOLDER_RE, Answer, Answerer, Ask, classify, clear_choice, norm
+from .answers import DECLINE_RE, PLACEHOLDER_RE, Answer, Answerer, Ask, classify, clear_choice, location_choice, norm
 from .guards import GuardViolation, is_linkedin
 
 log = logging.getLogger("fsoi.playbook")
@@ -217,7 +217,8 @@ class Playbook:
             await p.type_keys(ans.value[:30])
             await p.key("Enter")
         elif kind == "combobox":
-            if not await self._pick(p, ans.value):
+            at = self.answerer.facts.place() if classify(f["label"]) == "location" and ans.source != "you" else None
+            if not await self._pick(p, ans.value, at):
                 return False
         else:
             await p.select_all()
@@ -260,7 +261,7 @@ class Playbook:
             raise RuntimeError(f"the form changed while reading the choices of {f['label'][:60]!r}: check it before sending")
         return opts
 
-    async def _pick(self, p: Page, value: str) -> bool:
+    async def _pick(self, p: Page, value: str, at: dict | None = None) -> bool:
         """Click the one option of the open menu that means ``value``; type to narrow a long or search menu."""
         for typed in ("", value[:60]):
             if typed:
@@ -269,7 +270,7 @@ class Playbook:
             opts = (await p.run("menu-options") or {}).get("options") or []
             texts = [o["text"] for o in opts]
             same = [i for i, t in enumerate(texts) if norm(t) == norm(value)]
-            idx = same[0] if same else clear_choice(texts, value)
+            idx = same[0] if same else location_choice(texts, at) if at else clear_choice(texts, value)
             if idx is not None and opts[idx]["inView"]:
                 await p.click_at(opts[idx]["x"], opts[idx]["y"])
                 await self.sleep(0.4)
@@ -287,12 +288,11 @@ class Playbook:
             tid = self._task("handoff", "form complete — ready to submit (Allow auto submit is off)",
                              "Open the screen, review and submit; it is marked applied when the confirmation page shows.", None, url)
             return Outcome("ready", "submit is off", self.steps, tid)
-        hit = await p.click(text=SUBMIT_RE, css="button,[role=button],input[type=submit],input[type=button]")
+        hit, st = await self._press_submit(p)
         if not hit.get("clicked"):
             tid = self._task("handoff", "no Submit / Next button found", url=url)
             return Outcome("handoff", "no submit button", self.steps, tid)
         self.steps.append("submit")
-        await self.sleep(4)
         summ = await p.run("form-summary") or {}
         if summ.get("captcha") and not summ.get("captchaIdle"):
             tid = self._task("captcha", f"CAPTCHA after Submit ({summ.get('captchaKind') or 'challenge'})",
@@ -300,8 +300,45 @@ class Playbook:
             return Outcome("captcha", "after submit", self.steps, tid)
         if await self._confirmed(p):
             return await self._finish(p, "submitted")
-        tid = self._task("handoff", "submitted but no confirmation page seen", "Open the screen and check it.", None, url)
+        if st.get("errors"):
+            left = card_fields(missing((await p.fields()).get("fields", [])))
+            tid = self._task("question" if left else "handoff", "not sent: the form wants corrections", "\n".join(st["errors"]), url=url,
+                             fields=left)
+            return Outcome("question" if left else "handoff", "form errors", self.steps, tid)
+        if not st.get("pressed"):
+            tid = self._task("handoff", "not sent: the form did not react to Submit",
+                             "Open the screen and press Submit; it is marked applied when the confirmation page shows.", None, url)
+            return Outcome("handoff", "submit not pressed", self.steps, tid)
+        tid = self._task("handoff", "Submit pressed, but no confirmation page seen", "Open the screen and check it before sending again.", None, url)
         return Outcome("handoff", "no confirmation", self.steps, tid)
+
+    @staticmethod
+    def _landed(was: dict, now: dict) -> dict:
+        """A new request or address after the click also proves that the page got it."""
+        moved = now.get("url") != was.get("url") or now.get("requests", 0) != was.get("requests", 0)
+        new = [e for e in now.get("errors") or [] if e not in (was.get("errors") or [])]
+        return {**now, "pressed": bool(now.get("pressed") or moved), "errors": new}
+
+    async def _press_submit(self, p: Page) -> tuple[dict, dict]:
+        """Click Submit in the visible tab: Chrome holds back clicks in a hidden one, and the batch may have opened another tab.
+        A second click only when the first one provably never reached the button, so nothing is sent twice."""
+        for _ in range(2):
+            await p.front()
+            await self.sleep(0.8)
+            was = await p.run("submit-state", SUBMIT_RE) or {}
+            hit = await p.click(text=SUBMIT_RE, css="button,[role=button],input[type=submit],input[type=button]")
+            if not hit.get("clicked"):
+                return hit, {}
+            await self.sleep(4)
+            st = self._landed(was, await p.run("submit-state", SUBMIT_RE) or {})
+            if not st.get("pressed") and not st.get("busy") and not st.get("errors"):
+                await p.front()                      # a held-back click arrives now
+                await self.sleep(2)
+                st = self._landed(was, await p.run("submit-state", SUBMIT_RE) or {})
+            if st.get("pressed") or st.get("busy") or st.get("errors"):
+                break
+            self.steps.append("submit click lost")
+        return hit, st
 
     async def _confirmed(self, p: Page) -> bool:
         try:

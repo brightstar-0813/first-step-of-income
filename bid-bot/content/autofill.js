@@ -2685,7 +2685,9 @@
       return workdayPolicyAllowsKey("governmentEthicsRecusal") ? "governmentEthicsRecusal" : null;
     }
 
-    const mapped = matchApplicantKey(full, primary);
+    let mapped = matchApplicantKey(full, primary);
+    // Ashby puts the text-message consent wording under the phone question itself (Vanta 12-25).
+    if (mapped === "smsConsent" && String(el?.type || "").toLowerCase() === "tel") mapped = "phone";
     return workdayPolicyAllowsKey(mapped) ? mapped : null;
   }
 

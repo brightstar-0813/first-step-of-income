@@ -169,9 +169,12 @@ def create_app(db: HubDB, admin_key: str = "", require_key: bool = False) -> Fas
                 return
             device_id = hello["device_id"]
             old = hub.agents.get(device_id)
+            hub.agents[device_id] = ws              # first: a dead old connection must never block the new one
             if old is not None:
-                await old.close(code=4409)
-            hub.agents[device_id] = ws
+                try:
+                    await asyncio.wait_for(old.close(code=4409), 5)
+                except Exception:  # noqa: BLE001 — it was already closed or no longer answers
+                    pass
             hub.db.touch(device_id, hello.get("agent_version"))
             hub.db.add_event(device_id, "connect", "agent connected")
             await ws.send_text(P.make(P.WELCOME, device_id=device_id))

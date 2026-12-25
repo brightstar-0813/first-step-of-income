@@ -1,0 +1,110 @@
+"""Answers from the bot's own profile, one-time decisions, a Submit click that must arrive, and one card per blocked site."""
+import asyncio
+
+import pytest
+from test_waiting_forms import P, World
+
+from fsoi.agent.answers import Answerer, Ask, Facts, classify, location_choice
+from fsoi.agent.playbook import Playbook
+
+PROFILE = {"name": "Testy Example Person", "email": "t@example.test", "phone": "+1 555 010 0000", "location": "Austin, TX",
+           "address": "1 Sample St", "zip": "73301", "school": "Sample University", "employer": "Acme"}
+
+
+def ask(label, kind="text", options=None, **facts):
+    a = Answerer(Facts({"profile": PROFILE, **facts}))
+    return a.decide({"label": label, "kind": kind, "options": options or []})
+
+
+@pytest.mark.parametrize("label,want", [
+    ("Phone Number", PROFILE["phone"]), ("Email address", PROFILE["email"]), ("First name", "Testy"),
+    ("Last Name", "Example Person"), ("Street address", "1 Sample St"), ("ZIP code", "73301"), ("City", "Austin"),
+    ("State", "Texas"), ("Where are you currently located?", "Austin, TX"), ("Location", "Austin, TX"), ("Current employer", "Acme")])
+def test_profile_answers(label, want):
+    assert ask(label).value == want
+
+
+@pytest.mark.parametrize("label", ["Date of birth", "Social Security Number", "GitHub URL", "Middle name", "Address line 2"])
+def test_not_in_profile_is_asked(label):
+    assert isinstance(ask(label), Ask)
+
+
+def test_location_needs_the_same_city_and_state():
+    at = Facts({"profile": PROFILE}).place()
+    assert location_choice(["Austin, Minnesota, United States", "Austin, Texas, United States"], at) == 1
+    assert location_choice(["Austintown, Texas, United States", "Austin, Minnesota, United States"], at) is None
+    assert isinstance(ask("Are you currently based in the Bay Area?", "radio", ["Yes", "No"]), Ask)
+
+
+def test_agreements_only_after_the_users_decision():
+    label, box = "Applicant Arbitration Agreement Acknowledgement", ["I acknowledge that I have read the agreement"]
+    assert isinstance(ask(label, "checkbox", box), Ask)
+    assert ask(label, "checkbox", box, accept_agreements=True).option == 0
+    certify = "I hereby certify that I have not knowingly withheld any information"
+    assert ask(certify, "checkbox", ["I confirm I have read the above."], accept_agreements=True).option == 0
+    assert classify("I agree to a non-compete agreement") == "noncompete"
+    assert classify("I consent to a background check") != "agreement"
+
+
+def test_one_time_answers():
+    assert ask("What are your pronouns?", "select", ["She/her", "He/him/his"], pronouns="He/Him").option == 1
+    assert ask("Do you hold a security clearance?", "radio", ["Yes", "No"], clearance="None").value == "No"
+    assert ask("Expected salary (yearly)", salary_year=140000).value == "140000"
+    assert ask("What is your desired salary?").value == "150000"
+
+
+class SubmitPage:
+    """Loses the first ``lost`` clicks, like a hidden tab."""
+    def __init__(self, lost=0, sends=False):
+        self.lost, self.sends, self.clicks, self.fronts = lost, sends, 0, 0
+
+    async def front(self):
+        self.fronts += 1
+
+    async def click(self, **q):
+        self.clicks += 1
+        return {"clicked": True}
+
+    async def run(self, name, *a):
+        return {"pressed": self.clicks > self.lost, "requests": 5 + (self.clicks if self.sends else 0), "errors": ["old"]}
+
+
+@pytest.mark.parametrize("lost,sends,clicks,pressed", [(0, False, 1, True), (1, False, 2, True), (9, False, 2, False), (9, True, 1, True)])
+def test_submit_is_repeated_only_when_the_click_was_lost(lost, sends, clicks, pressed):
+    page = SubmitPage(lost, sends)
+    pb = Playbook(None, scripts=None, tasks=None, bot=None, answerer=None, person=P, row=1, job={}, target_id="T", submit_allowed=True)
+
+    async def no_wait(_s):
+        return None
+    pb.sleep = no_wait
+    _hit, st = asyncio.run(pb._press_submit(page))
+    assert (page.clicks, bool(st["pressed"])) == (clicks, pressed) and page.fronts >= clicks
+
+
+def test_one_card_per_blocked_site_and_old_cards_close(tmp_path):
+    w = World(tmp_path)
+    tasks = w.agent.tasks
+    tasks.add(person=P, kind="handoff", title="Row 9 paused", row=9, key=f"{P}:9:paused")
+    tasks.add(person=P, kind="notice", title="Batch finished", key=f"{P}:end:1")
+    w.urls["S"] = "https://jobs.test/a"
+    site = {"host": "jobs.test", "jobs": 4, "url": "https://jobs.test/a"}
+
+    async def tick(sites, batch="running"):
+        await w.orch.tick({"bots": [{"person": P, "enabled": True, "state": {"batch": batch, "status": "", "aside": [], "sites": sites}}]})
+
+    def cards():
+        return [t for t in tasks.open() if ":site:" in t["key"]]
+
+    async def go():
+        await tick([site])
+        await tick([{**site, "jobs": 3}])
+        card, = tasks.open()
+        assert (card["kind"], card["target"], card["title"]) == ("captcha", "S", "jobs.test: 3 jobs wait for its bot check")
+        await tick([site], "idle")
+        await w.orch.on_answer(tasks.answer(card["id"], "Solved"))
+        assert ("start",) in w.calls
+        await tick([site])
+        assert len(cards()) == 1
+        await tick([])
+        assert not cards()
+    asyncio.run(go())

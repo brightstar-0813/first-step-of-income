@@ -120,3 +120,19 @@ def test_brand_images_public_fixed_list(setup):
     assert c.get("/brand/star.gif").content == fav.content
     assert c.get("/brand/..%2Fapp.py").status_code == 404
     assert c.get("/brand/nope.png").status_code == 404
+
+
+def test_agent_reconnects_over_a_dead_connection(setup):
+    """The old connection died without the hub noticing: closing it raises, the new one must still get in."""
+    _, token, client = setup
+    dev = "vps-1"
+
+    class Dead:
+        async def close(self, code=1000):
+            raise RuntimeError('Cannot call "send" once a close message has been sent.')
+
+    client.app.state.hub.agents[dev] = Dead()
+    with client.websocket_connect("/ws/agent") as ws:
+        ws.send_text(P.make(P.HELLO, device_id=dev, token=token, version=P.VERSION, agent_version="t"))
+        assert P.parse(ws.receive_text())["type"] == P.WELCOME
+        assert not isinstance(client.app.state.hub.agents[dev], Dead)

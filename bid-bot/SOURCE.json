@@ -1,10 +1,10 @@
 {
   "repo": "https://github.com/brightstar-0813/brightstar-bid-bot.git",
   "ref": "develop",
-  "commit": "1beda89ba07af4d847b8e502836b1bba2fdbd915",
-  "commit_date": "2026-12-25T09:12:54-08:00",
-  "subject": "Fill time limit; a picked Greenhouse dropdown is not a missing answer",
+  "commit": "34eea65f5a2478ebe6647595635781cc7ff58942",
+  "commit_date": "2026-12-25T11:03:58-08:00",
+  "subject": "Park job sites that show a bot check; phone field with SMS wording",
   "version": "1.9.7",
-  "files": 319,
-  "synced": "2026-12-25T17:17:11+00:00"
+  "files": 321,
+  "synced": "2026-12-25T19:04:13+00:00"
 }

@@ -36,14 +36,19 @@ DEFAULT_SALARY_MONTH = 12_500
 # (category, pattern) — first match wins; order matters (specific before generic).
 CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in [
     ("sms", r"\b(sms|text message|texts?)\b.*\b(consent|opt|receive|agree)|\bopt.?in\b.*\btext"),
+    ("agreement", r"\barbitrat|\b(certify|attest|affirm|declare)\b.{0,220}\b(true|accurate|complete|correct|withheld|misrepresent\w*|"
+                  r"falsif\w*|omission|omitted)\b"),
     ("sponsorship", r"sponsor|h-?1b|visa status|immigration (support|sponsorship)"),
     ("authorization", r"authori[sz]ed to work|legally (able|eligible|permitted) to work|work authori[sz]ation|"
                       r"right to work|eligible to work|work permit|citizen"),
     ("relocate", r"\brelocat"),
+    ("location", r"\b(where|which (city|state|country))\b.{0,40}\b(locat|based|resid|live|living)|"
+                 r"\bcurrent(ly)? (location|located|based|residing|living)|^\W*(your |home |city |preferred )?location\b"),
+    ("pronouns", r"\bpronouns?\b"),
     ("clearance", r"clearance|polygraph|public trust"),
     ("hispanic", r"hispanic|latin[oax]"),
     ("race", r"\brace\b|ethnicity|ethnic"),
-    ("gender", r"\bgender\b|\bsex\b|pronoun"),
+    ("gender", r"\bgender\b|\bsex\b"),
     ("veteran", r"veteran|military|armed forces|protected vet"),
     ("disability", r"disabilit"),
     ("orientation", r"sexual orientation|lgbt|transgender"),
@@ -63,10 +68,17 @@ CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in
     ("open", r"\bwhy\b|describe|tell us|explain|what (interests|excites|makes)|cover letter|summary|additional information|"
              r"anything else|motivat|share|elaborate"),
 ]]
-BACKBONE = {"relocate", "sponsorship", "authorization", "clearance", "hispanic", "race", "gender", "veteran", "disability",
+BACKBONE = {"agreement", "location", "pronouns", "relocate", "sponsorship", "authorization", "clearance", "hispanic", "race", "gender", "veteran", "disability",
             "orientation", "years", "identity", "education", "history"}
 EEO = {"hispanic", "race", "gender", "veteran", "disability", "orientation"}
 
+US_STATES = dict(x.split("=") for x in (
+    "AL=Alabama|AK=Alaska|AZ=Arizona|AR=Arkansas|CA=California|CO=Colorado|CT=Connecticut|DE=Delaware|DC=District of Columbia|"
+    "FL=Florida|GA=Georgia|HI=Hawaii|ID=Idaho|IL=Illinois|IN=Indiana|IA=Iowa|KS=Kansas|KY=Kentucky|LA=Louisiana|ME=Maine|"
+    "MD=Maryland|MA=Massachusetts|MI=Michigan|MN=Minnesota|MS=Mississippi|MO=Missouri|MT=Montana|NE=Nebraska|NV=Nevada|"
+    "NH=New Hampshire|NJ=New Jersey|NM=New Mexico|NY=New York|NC=North Carolina|ND=North Dakota|OH=Ohio|OK=Oklahoma|OR=Oregon|"
+    "PA=Pennsylvania|RI=Rhode Island|SC=South Carolina|SD=South Dakota|TN=Tennessee|TX=Texas|UT=Utah|VT=Vermont|VA=Virginia|"
+    "WA=Washington|WV=West Virginia|WI=Wisconsin|WY=Wyoming").split("|"))
 YES = {"yes", "y", "true", "i am", "i do", "i have", "agree", "i agree", "accept"}
 NO = {"no", "n", "false", "i am not", "i do not", "i don't", "i have not", "none"}
 
@@ -117,6 +129,32 @@ class Facts:
     def get(self, key: str) -> str | None:
         v = self.data.get(key)
         return None if v is None or str(v).strip() == "" else str(v)
+
+    def place(self) -> dict:
+        """City / state / country from the bot profile's location ("Austin, TX")."""
+        parts = [x.strip() for x in str((self.data.get("profile") or {}).get("location") or "").split(",") if x.strip()]
+        if len(parts) < 2:
+            return {}
+        abbr = next((a for a, n in US_STATES.items() if parts[1].upper() == a or parts[1].lower() == n.lower()), "")
+        return {"city": parts[0], "state": US_STATES.get(abbr, parts[1]), "abbr": abbr,
+                "country": "United States" if abbr else (parts[2] if len(parts) > 2 else "")}
+
+    def profile(self, cat: str, label: str) -> str | None:
+        """What the bot's own profile says for a contact / history question; None = not there."""
+        pr, lab, at = self.data.get("profile") or {}, norm(label), self.place()
+        first, last = (str(pr.get("name") or "").split() + ["", ""])[0], " ".join(str(pr.get("name") or "").split()[1:])
+        table = {"location": [(r"", pr.get("location"))],
+                 "identity": [(r"ssn|social security|birth|\bdob\b|github|middle name", None), (r"e ?mail", pr.get("email")),
+                              (r"phone|mobile", pr.get("phone")), (r"linkedin", pr.get("linkedin")),
+                              (r"portfolio|website", pr.get("portfolio") or self.get("portfolio")),
+                              (r"(last|family) name", last), (r"(first|preferred|given) name", first),
+                              (r"\b(full|legal) name|^name$", pr.get("name")), (r"\bzip|postal", pr.get("zip")),
+                              (r"address line 2|\b(apt|suite|unit)\b", None), (r"address", pr.get("address")),
+                              (r"\bcity\b", at.get("city")), (r"\bstate\b", at.get("state")), (r"\bcountry\b", at.get("country"))],
+                 "education": [(r"gpa|graduat", None), (r"major|field of study", pr.get("major")), (r"degree", pr.get("degree")),
+                               (r"university|college|school", pr.get("school"))],
+                 "history": [(r"supervisor|reason", None), (r"title", pr.get("job")), (r"employer|company", pr.get("employer"))]}
+        return next((str(v).strip() or None if v else None for rx, v in table.get(cat, []) if re.search(rx, lab)), None)
 
     def years(self, label: str) -> str | None:
         yrs = self.data.get("years") or {}
@@ -174,7 +212,7 @@ def posted_salary_floor(text: str) -> dict | None:
     return best
 
 
-def salary_text(label: str, jd_text: str) -> str:
+def salary_text(label: str, jd_text: str, year: int = DEFAULT_SALARY_YEAR) -> str:
     floor = posted_salary_floor(jd_text)
     lab = (label or "").lower()
     wants_hour = bool(re.search(r"hour|hourly|/hr|per hr|rate", lab))
@@ -187,10 +225,10 @@ def salary_text(label: str, jd_text: str) -> str:
             return str(v * 2080) if re.search(r"annual|year|salary", lab) else str(v)
         return str(v)
     if wants_hour:
-        return str(DEFAULT_SALARY_HOUR)
+        return str(DEFAULT_SALARY_HOUR if year == DEFAULT_SALARY_YEAR else round(year / 2080))
     if wants_month:
-        return str(DEFAULT_SALARY_MONTH)
-    return str(DEFAULT_SALARY_YEAR)
+        return str(DEFAULT_SALARY_MONTH if year == DEFAULT_SALARY_YEAR else round(year / 12))
+    return str(year)
 
 
 def pick_option(options: list[str], value: str, *, allow_any: bool = False) -> int | None:
@@ -243,6 +281,16 @@ def relocate_choice(options: list[str], value: str) -> int | None:
     return clear_choice(options, value)
 
 
+def location_choice(options: list[str], at: dict) -> int | None:
+    """The person's city in a place list ("Austin, Texas, United States"): same city and same state, never a near miss."""
+    city = norm(at.get("city", ""))
+    for i, o in enumerate(options or []):
+        parts = [norm(x) for x in o.split(",")]
+        if city and parts[0] in (city, f"{city} city") and set(parts[1:]) & {norm(at.get("state", "")), norm(at.get("abbr", ""))} - {""}:
+            return i
+    return None
+
+
 class Answerer:
     def __init__(self, facts: Facts, *, llm=None, profile_summary: str = ""):
         self.facts, self.llm, self.profile_summary = facts, llm, profile_summary
@@ -253,7 +301,7 @@ class Answerer:
                 return "Immediately"
             return "Immediately"
         if cat == "salary":
-            return salary_text(label, jd_text)
+            return salary_text(label, jd_text, int(self.facts.get("salary_year") or DEFAULT_SALARY_YEAR))
         if cat in ("applied_before", "relatives", "noncompete", "client"):
             return "No"
         if cat == "sms":
@@ -281,6 +329,17 @@ class Answerer:
             value = self.facts.years(label) if cat == "years" else self.facts.get(cat)
             if cat == "authorization" and value is None:
                 value = self.facts.get("work_authorized")
+            if cat == "agreement":                  # the person's standing decision, else it is asked
+                value = None
+                if self.facts.data.get("accept_agreements") is True:
+                    if kind == "checkbox" and len(options) == 1:
+                        return Answer(options[0], "facts", 0)
+                    if options:
+                        value = "Yes"
+            if value is None:
+                value = self.facts.profile(cat, label)
+            if value == "N/A" and f.get("inputType") == "url":
+                value = None
         if value is None and cat not in BACKBONE:
             value, source = self.standard(cat, label, jd_text), "standard"
         if value is None and cat in BACKBONE:
@@ -288,7 +347,9 @@ class Answerer:
             return Ask(f"{what} answer not in the person's facts", cat)
         if value is not None:
             if options:
-                idx = (relocate_choice(options, value) if cat == "relocate" else clear_choice(options, value) if source == "you"
+                idx = (relocate_choice(options, value) if cat == "relocate"
+                       else location_choice(options, self.facts.place()) if cat == "location" and source != "you"
+                       else clear_choice(options, value) if source == "you"
                        else pick_option(options, value, allow_any=(cat == "how_heard")))
                 if idx is None:
                     return Ask(f"no option fits {value!r}", cat)

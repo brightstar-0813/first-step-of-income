@@ -490,7 +490,7 @@ function viewTasks(kinds) {
 // ---------- CAPTCHA screen ----------
 function viewScreen() {
   const open = tasks.filter(t => t.status === "open" && t.target && SCREEN_KINDS.includes(t.kind));
-  const pick = open.map(t => `<button class="btn sm ${t.kind === "captcha" ? "primary" : ""}" data-screen="${esc(t.target)}" data-dev="${esc(t.device_id)}">${esc(t.id)} · ${esc(pretty(t.person))}${t.row ? ` · row ${esc(t.row)}` : ""}</button>`).join("");
+  const pick = open.map(t => `<button class="btn sm ${t.kind === "captcha" ? "primary" : ""}" data-screen="${esc(t.target)}" data-dev="${esc(t.device_id)}">${esc(t.id)} · ${esc(pretty(t.person))}${t.row ? ` · row ${esc(t.row)}` : t.kind === "captcha" ? ` · ${esc(String(t.title).split(":")[0])}` : ""}</button>`).join("");
   return `<section class="panel"><div class="panel-h"><h2>Live screen</h2>
       <span class="meta" id="sinfo">${frame ? "" : "Not streaming"}</span><div class="spacer"></div>
       ${screenDev ? `<button class="btn sm danger" data-screen-stop="1">Stop stream</button>` : ""}</div>
