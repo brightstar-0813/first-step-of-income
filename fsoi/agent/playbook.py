@@ -125,7 +125,7 @@ class Playbook:
                     tid = self._task("captcha", f"CAPTCHA ({summ.get('captchaKind') or 'challenge'})",
                                      "Solve it on the CAPTCHA screen, then answer Solved.", ["Solved", "Skip row"], url)
                     return Outcome("captcha", summ.get("captchaKind") or "", self.steps, tid)
-                if not panel_done:
+                if not panel_done and not summ.get("account"):       # never fill a sign-up or login page
                     await self._panel(p)
                     panel_done = True
                     summ = await p.run("form-summary") or {}

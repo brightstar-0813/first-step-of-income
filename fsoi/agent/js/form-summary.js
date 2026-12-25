@@ -48,9 +48,13 @@
   const text = document.body?.innerText || '';
   if (/^just a moment/i.test(document.title) ||
       (text.length < 3000 && /additional verification required|verify(ing)? you are human|you have been blocked/i.test(text))) kinds.push('block-page');
-  // A page that wants an account: a sign-up address, or a short form whose button makes one.
+  // A page that wants an account: a sign-up address, or a short form whose button makes one or logs in.
   const inputs = all('input,select,textarea').filter(e => vis(e) && !/^(hidden|submit|button)$/.test(e.type));
-  const account = /\/(sign-?up|register|registration|create-?account|onboarding|my-profile)(\/|$)/i.test(location.pathname) ||
+  const says = (b, re) => vis(b) && re.test((b.innerText || b.value || '').trim());
+  const guest = all('a,button').some(b => says(b, /\b(as (a )?guest|without (an account|(signing|logging) in|registering))\b/i));
+  const login = !guest && inputs.length > 0 && inputs.length <= 4 && all('form').some(f =>
+    inputs.some(e => f.contains(e)) && [...f.querySelectorAll('button,input[type=submit]')].some(b => says(b, /^(log ?in|sign ?in)$/i)));
+  const account = login || /\/(sign-?up|register|registration|create-?account|onboarding|my-profile)(\/|$)/i.test(location.pathname) ||
     (inputs.length > 0 && inputs.length <= 8 && all('button,input[type=submit]').some(b => vis(b) &&
       /^(create (an |my |your )?account|sign up|register)$/i.test((b.innerText || b.value || '').trim()))) || undefined;
   // Himalayas is a job board: its job page only leads to the employer's form ("I'm ready to apply", after Apply now).
@@ -60,7 +64,7 @@
   // A job page without a form of its own: where its Apply leads. An embedded Greenhouse form has its own address;
   // a board or careers page links to the employer's form. Two different targets = unclear, unless one is a known ATS.
   const follow = (() => {
-    if (board || inputs.filter(e => /^(text|email|tel|file|textarea)$/.test(e.type)).length >= 2) return '';
+    if (board || account || inputs.filter(e => /^(text|email|tel|file|textarea)$/.test(e.type)).length >= 2) return '';
     const ats = /(^|\.)(greenhouse\.io|ashbyhq\.com|lever\.co|myworkdayjobs\.com|workable\.com|applytojob\.com|icims\.com|smartrecruiters\.com|bamboohr\.com|jobvite\.com)$/i;
     const never = /(^|\.)(linkedin\.com|indeed\.[a-z.]+|facebook\.com|twitter\.com|x\.com|google\.com|aiapply\.co)$/i;
     const site = h => h.toLowerCase().split('.').slice(-2).join('.');
@@ -70,7 +74,9 @@
       const f = new URL(frame);
       return `${f.origin}${f.pathname}?for=${encodeURIComponent(f.searchParams.get('for') || '')}&token=${f.searchParams.get('token')}`;
     }
-    const found = new Map();
+    const found = new Map(), own = new Map();
+    // The same site's next page counts only when its address names this very job (a long number or id of this address).
+    const ids = (location.pathname + location.search).match(/[0-9a-f]{8}-[0-9a-f-]{27}|\d{4,}/gi) || [];
     for (const a of all('a[href]').filter(vis)) {
       const t = (a.innerText || '').replace(/[^\w\s'\u2019]/g, ' ').replace(/\s+/g, ' ').trim();
       if (!/^(apply( now| here| online)?|apply (for|to) (this |the )?(job|position|role)|apply (on|at) (the )?(company|employer)(['\u2019]?s)? (web)?site)$/i.test(t)) continue;
@@ -79,9 +85,11 @@
       if (/(^|\.)myworkdayjobs\.com$/i.test(location.hostname) && /\/apply\/?$/i.test(u.pathname)) return u.origin + u.pathname.replace(/\/$/, '') + '/applyManually';
       if (/(^|\.)ashbyhq\.com$/i.test(location.hostname) && u.origin + u.pathname === location.origin + location.pathname.replace(/\/$/, '') + '/application') return u.href;
       if (site(u.hostname) !== site(location.hostname)) found.set(u.origin + u.pathname, u);
+      else if (u.pathname + u.search !== location.pathname + location.search && ids.some(i => (u.pathname + u.search).includes(i))) own.set(u.origin + u.pathname + u.search, u);
     }
     const list = [...found.values()], known = list.filter(u => ats.test(u.hostname));
-    const pick = list.length === 1 ? list[0] : known.length === 1 ? known[0] : null;
+    const pick = list.length === 1 ? list[0] : known.length === 1 ? known[0] :
+      !list.length && own.size === 1 ? [...own.values()][0] : null;
     return pick ? pick.href : '';
   })() || undefined;
   return { url: location.href.slice(0, 150), inputs: inputs.length, account, board, follow, title: document.title.slice(0, 80),
