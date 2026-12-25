@@ -1,10 +1,10 @@
 {
   "repo": "https://github.com/brightstar-0813/brightstar-bid-bot.git",
   "ref": "develop",
-  "commit": "8cff08d29cf4106720b613a55060b70effbfbfd5",
-  "commit_date": "2026-12-25T12:17:46-08:00",
-  "subject": "Follow a job board's Apply link to the employer's form",
+  "commit": "ffc9f94e8dec2828c9bfaac86d087fa4a0971200",
+  "commit_date": "2026-12-25T12:41:18-08:00",
+  "subject": "Held tab Autofill uses its own job's files; AI-use statements stay for the person",
   "version": "1.9.7",
-  "files": 323,
-  "synced": "2026-12-25T20:18:36+00:00"
+  "files": 324,
+  "synced": "2026-12-25T20:41:42+00:00"
 }

@@ -38,6 +38,15 @@ export function heldTabInfo(holds, tabId) {
   return hit && typeof hit === "object" ? hit : null;
 }
 
+/**
+ * The held row's own job, for the fill pass on its tab. Never the job applied last: a running batch
+ * has moved on to other rows, and that would attach another company's resume.
+ */
+export function heldTabApplyHint(info, queue = []) {
+  const job = (Array.isArray(queue) ? queue : []).find((j) => sameRow(j?.csvRow, info?.csvRow));
+  return job ? { csvRow: job.csvRow, jobDir: job.jobDir || "", jdLink: job.jdLink || "" } : null;
+}
+
 export function isTabHeld(holds, tabId) {
   return Boolean(heldTabInfo(holds, tabId));
 }

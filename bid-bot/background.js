@@ -333,7 +333,8 @@ import {
 } from "./site-check.js";
 import {
   holdApplyTab,
-  isTabHeld,
+  heldTabApplyHint,
+  heldTabInfo,
   readHeldTabs,
   releaseApplyTab,
   releaseHeldTabsForStart,
@@ -15033,9 +15034,25 @@ const RUNTIME_MESSAGE_HANDLERS = {
         };
         // Held tab (batch paused / left for review on it): one fill pass on this page only —
         // no Next / Save and Continue / Submit chained after it (apply-tab-hold.js).
-        const held = Boolean(tab?.id) && isTabHeld(await readHeldTabs(), tab.id);
+        const hold = tab?.id ? heldTabInfo(await readHeldTabs(), tab.id) : null;
+        const held = Boolean(hold);
+        const heldHint = held ? heldTabApplyHint(hold, await getQueue()) : null;
+        if (held && !heldHint) {
+          safeSendResponse(sendResponse, {
+            ok: false,
+            error: "The job of this tab is no longer in the list, so its resume is unknown."
+          });
+          return;
+        }
+        // The answer step reads the active job (company, pay, cover letter text). A running batch owns
+        // that, so then only contact fields and this row's files are filled; else this row is the active one.
+        const before = held
+          ? await chrome.storage.local.get([BATCH_STATE_KEY, "generation_status"])
+          : {};
+        const batchRuns = isRunning || before[BATCH_STATE_KEY] === "running";
+        if (held && !batchRuns) await setActiveApplyJob(heldHint);
         const result = held
-          ? await startAutofillOnTab(tab.id, applyHint)
+          ? await startAutofillOnTab(tab.id, { ...heldHint, basicsOnly: batchRuns })
           : await startJobrightStyleAutofill(tab?.id || null, {
               autoSubmit: allowSubmit,
               applyHint
@@ -15043,7 +15060,11 @@ const RUNTIME_MESSAGE_HANDLERS = {
         const statusText =
           (result.detail || formatAutofillSummary(result)) +
           (held ? " (held tab: one fill pass, no Next/Submit)" : "");
-        await setStatus(statusText);
+        if (!held) await setStatus(statusText);
+        else if (!batchRuns) {
+          // Keep why the batch waits: Start / Resume and the user read it there.
+          await setStatus(before[BATCH_STATE_KEY] === "paused" ? before.generation_status || "" : statusText);
+        }
         safeSendResponse(sendResponse, {
           ok: result.status !== "cancelled",
           ...result,

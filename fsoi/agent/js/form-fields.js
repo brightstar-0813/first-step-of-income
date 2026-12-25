@@ -27,13 +27,13 @@
     const cands = [e.labels?.[0]?.innerText, lb && lb.split(/\s+/).map(id => byId(e, id)?.innerText || '').join(' '),
       e.getAttribute('aria-label'), e.closest('fieldset')?.querySelector('legend')?.innerText,
       e.closest('[role=group],[role=radiogroup]')?.getAttribute('aria-label'), title(e)?.innerText, e.placeholder, e.name, e.id];
-    return (cands.map(clean).find(t => t.replace(/[*\s]/g, '')) || '').slice(0, 160);
+    return (cands.map(clean).find(t => t.replace(/[*\s]/g, '')) || '').slice(0, 1500);
   };
   const optLabel = e => clean(e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.value).slice(0, 100);
   const groupQ = e => clean(title(e) && lead(e)?.name === e.name && title(e).innerText || e.closest('fieldset')?.querySelector('legend')?.innerText ||
     e.closest('[role=radiogroup],[role=group]')?.getAttribute('aria-label') ||
     byId(e, e.closest('[role=radiogroup],[role=group]')?.getAttribute('aria-labelledby') || '')?.innerText ||
-    e.closest('fieldset,[role=radiogroup],[role=group],.field,.form-group,li,div')?.querySelector('label,legend,p,span')?.innerText || e.name).slice(0, 160);
+    e.closest('fieldset,[role=radiogroup],[role=group],.field,.form-group,li,div')?.querySelector('label,legend,p,span')?.innerText || e.name).slice(0, 1500);
   const fields = [], seen = new Set();
   for (const r of roots) for (const e of r.querySelectorAll('input,select,textarea,[role=combobox]')) {
     if (seen.has(e) || !vis(e)) continue;
@@ -42,7 +42,7 @@
     const required = e.required || e.getAttribute('aria-required') === 'true' || (type !== 'file' && marked(e));
     let f = null;
     const yesNo = type === 'checkbox' ? [...(entry(e)?.querySelectorAll('button[class*="_option_"]') || [])] : [];
-    if (yesNo.length) f = { kind: 'radio', question: clean(title(e)?.innerText).slice(0, 160), options: yesNo.map(b => clean(b.innerText)),
+    if (yesNo.length) f = { kind: 'radio', question: clean(title(e)?.innerText).slice(0, 1500), options: yesNo.map(b => clean(b.innerText)),
       empty: !yesNo.some(b => /_active_/.test(b.className) || b.getAttribute('aria-pressed') === 'true'), els: yesNo,
       required: required || /(^|_|\s)required/i.test(title(e)?.className || '') };
     else if (tag === 'select') f = { kind: 'select', options: [...e.options].map(o => clean(o.text)).filter(Boolean).slice(0, 60),
@@ -64,6 +64,7 @@
     f.label = f.question || labelOf(e);
     f.required = f.required ?? required;
     if (!f.required && /\*\s*$/.test(f.label)) f.required = true;
+    if (f.label.length > 160) { f.full = f.label; f.label = f.label.slice(0, 160); }   // what a long statement says at its end matters
     fields.push(f);
   }
   if (pick) {
@@ -80,6 +81,6 @@
     return { found: true, x: x + width / 2, y: y + height / 2, w: width, h: height, kind: f.kind };
   }
   return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
-    fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, required: f.required, empty: f.empty,
+    fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, full: f.full, required: f.required, empty: f.empty,
       options: f.options, inputType: f.inputType })).slice(0, 120) };
 }

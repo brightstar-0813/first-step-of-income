@@ -134,6 +134,42 @@ class Page:
             await self.cdp.send("DOM.setFileInputFiles", {"files": files, "objectId": oid}, session_id=self.sid)
             await asyncio.sleep(0.1)
 
+    async def panel(self) -> dict:
+        """The bot's Autofill panel by element id: {id: {node, text, hidden, disabled}}; empty = not on this page. Its shadow
+        root is closed, so page scripts cannot see it; the browser's own DOM view can. Read-only."""
+        res = await self.cdp.send("Runtime.evaluate", {"expression": "document.querySelector('[data-brightstar-autofill-panel]')"},
+                                  session_id=self.sid)
+        oid = res.get("result", {}).get("objectId")
+        if not oid:
+            return {}
+        root = (await self.cdp.send("DOM.describeNode", {"objectId": oid, "depth": -1, "pierce": True}, session_id=self.sid))["node"]
+        out: dict[str, dict] = {}
+
+        def walk(n: dict, hidden: bool) -> str:
+            a = n.get("attributes") or []
+            at = dict(zip(a[::2], a[1::2]))
+            hidden = hidden or "hidden" in at
+            text = n.get("nodeValue") or ""
+            text += "".join(walk(k, hidden) for k in (n.get("children") or []) + (n.get("shadowRoots") or []))
+            if at.get("id"):
+                out[at["id"]] = {"node": n["backendNodeId"], "text": " ".join(text.split())[:300], "hidden": hidden,
+                                 "disabled": "disabled" in at}
+            return text
+        walk(root, False)
+        return out
+
+    async def click_panel(self, name: str) -> bool:
+        """A real click on one visible, enabled panel button."""
+        el = (await self.panel()).get(name)
+        if not el or el["hidden"] or el["disabled"]:
+            return False
+        try:
+            q = (await self.cdp.send("DOM.getBoxModel", {"backendNodeId": el["node"]}, session_id=self.sid))["model"]["border"]
+        except CDPError:                             # not laid out
+            return False
+        await self.click_at(sum(q[::2]) / 4, sum(q[1::2]) / 4)
+        return True
+
     async def fields(self) -> dict:
         return await self.run("form-fields", None) or {"fields": []}
 

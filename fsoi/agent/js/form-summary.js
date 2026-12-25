@@ -77,13 +77,14 @@
       let u; try { u = new URL(a.href); } catch (e) { continue; }
       if (u.protocol !== 'https:' || never.test(u.hostname)) continue;
       if (/(^|\.)myworkdayjobs\.com$/i.test(location.hostname) && /\/apply\/?$/i.test(u.pathname)) return u.origin + u.pathname.replace(/\/$/, '') + '/applyManually';
+      if (/(^|\.)ashbyhq\.com$/i.test(location.hostname) && u.origin + u.pathname === location.origin + location.pathname.replace(/\/$/, '') + '/application') return u.href;
       if (site(u.hostname) !== site(location.hostname)) found.set(u.origin + u.pathname, u);
     }
     const list = [...found.values()], known = list.filter(u => ats.test(u.hostname));
     const pick = list.length === 1 ? list[0] : known.length === 1 ? known[0] : null;
     return pick ? pick.href : '';
   })() || undefined;
-  return { url: location.href.slice(0, 150), account, board, follow, title: document.title.slice(0, 80),
+  return { url: location.href.slice(0, 150), inputs: inputs.length, account, board, follow, title: document.title.slice(0, 80),
     emptyRequired: [...new Set(empty.map(lab))].slice(0, 30),
     panel: document.querySelector('[data-brightstar-autofill-panel]')?.innerText.slice(0, 800),
     captcha: kinds.length > 0, captchaKind: kinds.join('+') || undefined, captchaIdle: idle.join('+') || undefined, captchaLikely,

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from fsoi.agent import orchestrator as orch_mod
-from fsoi.agent.answers import Answer, Answerer, Ask, Facts, clear_choice
+from fsoi.agent.answers import Answer, Answerer, Ask, Facts, ai_use_statement, clear_choice, degree_choice, norm
 from fsoi.agent.guards import PersonPolicy
 from fsoi.agent.lock import OperatorLocks
 from fsoi.agent.orchestrator import Orchestrator, find_apply_target
@@ -174,6 +174,31 @@ def test_card_closes_when_the_row_is_done_in_the_bot(world):
         world.rows[5]["applied"] = True
         await world.tick()
         assert world.agent.tasks.open() == [] and world.calls == []
+        assert world.closed == ["T5"]                                 # applied, whoever sent it: its tab goes too
+    asyncio.run(go())
+
+
+def test_only_tabs_of_the_applied_row_close(world):
+    async def go():
+        await world.tick()
+        plain, real = world.targets, world.extra
+        world.urls.update(T6="https://jobs.x.test/6", mail="https://outlook.live.com/mail", form="https://ats.test/f", notes="https://notes.test/")
+
+        async def targets():
+            return [{**t, "openerId": None if t["targetId"] in ("T5", "T6") else "T5"} for t in await plain()]
+        world.targets = targets
+        assert not await world.orch._close_sent(P, 5, "T5") and world.closed == []       # not applied
+        await world.tick()
+        assert world.calls == []
+        world.sent["form"] = {"confirmed": True, "text": "Thank you for applying"}
+        world.urls["form"] += "/done"
+        await world.tick()                                            # sent by the user in the tab that Apply opened
+        assert world.calls == [("applied", 5)] and sorted(world.closed) == ["T5", "form"]
+
+        async def held_by_other(person, row=None):
+            return {**await real(person, row), "otherHeld": [world.urls["T6"]]}
+        world.extra = held_by_other
+        assert await world.orch._close_sent(P, 5, "T6") and "T6" not in world.closed
     asyncio.run(go())
 
 
@@ -275,3 +300,86 @@ def test_reading_a_dropdown_stops_when_its_menu_stays_open_or_the_form_changes()
         asyncio.run(pb._menu(Form(closes=False), f))
     with pytest.raises(RuntimeError, match="form changed"):
         asyncio.run(pb._menu(Form(changes=True), f))
+
+
+def test_the_bots_autofill_is_pressed_only_on_a_tab_it_holds():
+    class Tab:
+        def __init__(self):
+            self.clicked, self.open, self.looks = [], False, 0
+
+        async def panel(self):
+            self.looks += 1
+            busy = "autofillBtn" in self.clicked and self.looks < 6
+            return {"panelShell": {"hidden": not self.open}, "autofillBtn": {"disabled": busy}, "resultBanner": {"text": "9 filled"}}
+
+        async def click_panel(self, name):
+            self.clicked.append(name)
+            self.open = name != "collapseBtn"
+            return True
+
+    async def no_wait(_s):
+        return None
+
+    def run(held):
+        p = Tab()
+        pb = Playbook(None, scripts=None, tasks=None, bot=None, answerer=None, person=P, row=1, job={}, target_id="T",
+                      submit_allowed=True, held=held, sleep=no_wait)
+        asyncio.run(pb._panel(p))
+        return p.clicked, pb.steps
+    assert run(False) == ([], [])
+    assert run(True) == (["panelTab", "autofillBtn", "collapseBtn"], ["panel Autofill: 9 filled"])
+
+
+def test_the_agent_never_says_that_no_ai_was_used():
+    text = ("Please indicate 'Yes' if you have read and agree to the following statement: As an applicant for employment, I acknowledge and "
+            "agree that I have not, and I will not, use AI tools during the application and interview process.*")
+    f = {"label": text[:160], "full": text, "kind": "combobox", "options": ["Yes", "No"]}
+    ok = {"accept_agreements": True}
+    got = Answerer(Facts(ok)).decide(f)
+    assert isinstance(got, Ask) and got.category == "ai_use" and card_fields([f])[0]["full"] == text
+    assert Answerer(Facts(ok, {norm(f["label"]): "No"})).decide(f).option == 1        # the user's own answer
+    assert isinstance(Answerer(Facts(ok)).decide({"label": "I agree*", "kind": "checkbox", "options": ["My answers were not written by AI"]}), Ask)
+    assert not ai_use_statement("How have you used AI tools at work?")
+
+
+def test_an_ai_statement_the_bot_ticked_is_not_sent(tmp_path):
+    f = {"i": 0, "kind": "radio", "label": "I did not use AI for this application", "options": ["Yes", "No"], "required": True, "empty": False}
+
+    class Tab:
+        async def fields(self):
+            return {"fields": [f]}
+
+        async def run(self, name, *a):
+            return {}
+
+    def left(saved):
+        pb = Playbook(None, scripts=None, tasks=TaskStore(tmp_path / "t.json"), bot=None, answerer=Answerer(Facts({}, saved)), person=P,
+                      row=1, job={}, target_id="T", submit_allowed=True)
+        return asyncio.run(pb._fill_rest(Tab(), "https://jobs.x.test/1"))
+    assert left({}).status == "question" and left({norm(f["label"]): "No"}) is None
+
+
+def test_long_agreements_follow_the_users_decision():
+    a, ask = Answerer(Facts({"accept_agreements": True, "sponsorship": "No"})), Answerer(Facts({"sponsorship": "No"}))
+    long = "By clicking accept, you agree that any disputes related to your application " + "and hiring " * 12
+    box = {"label": long[:160], "full": long + "shall be submitted to binding arbitration", "kind": "checkbox", "options": ["Accept"]}
+    assert a.decide(box).option == 0 and isinstance(ask.decide(box), Ask)
+    rely = {"label": "I understand that Acme relies on my answers about work authorization and sponsorship. If any answer is inaccurate",
+            "kind": "combobox", "options": ["I do not agree", "I acknowledge and agree"]}
+    assert a.decide(rely).option == 1
+    work = {"label": "Are you authorized to work here?", "full": "Are you authorized to work here? I certify that my answer is true",
+            "kind": "combobox", "options": ["Yes", "No"]}
+    assert isinstance(Answerer(Facts({"accept_agreements": True, "work_authorized": "No"})).decide({**work, "label": work["label"]}), Answer)
+    assert Answerer(Facts({"accept_agreements": True, "work_authorized": "No"})).decide(work).option == 1
+    sign = {"label": "I certify that all information is correct. Please sign by typing your name", "kind": "text"}
+    assert isinstance(a.decide(sign), Ask)
+
+
+def test_a_degree_is_matched_by_its_kind():
+    opts = ["Associate's Degree", "Doctor of Medicine (M.D.)", "Doctor of Philosophy (Ph.D.)", "Master of Business Administration (M.B.A.)",
+            "Master's Degree"]
+    pick = lambda v: degree_choice(opts, v)
+    assert (pick("PhD, Physics"), pick("MS in CS"), pick("MBA"), pick("Bachelor of Arts"), pick("Certificate")) == (2, 4, 3, None, None)
+    a = Answerer(Facts({"profile": {"degree": "PhD, Physics", "major": "Physics"}}))
+    assert a.decide({"label": "Degree*", "kind": "combobox", "options": opts}).option == 2
+    assert a.decide({"label": "Discipline*", "kind": "combobox", "options": ["Art", "Physics"]}).option == 1

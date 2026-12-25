@@ -3,7 +3,8 @@
 Steps on the row's apply tab:
  1. CAPTCHA visible → ``captcha`` task, stop (the user solves it on the hub's CAPTCHA screen; the
     orchestrator re-runs the playbook after the task is answered).
- 2. The bot's own in-page panel: **Autofill**, then **Custom Q&A** (the bot's AI engine).
+ 2. The bot's own in-page **Autofill**, on a tab the bot holds for this row: there it fills once, with this row's resume,
+    and never presses Next or Submit.
  3. Required fields still empty → ``answers`` (the user's saved answers → facts → standard answers → LLM for
     open questions); anything unknown → one ``question`` task with every such field and its options, stop.
  4. Next / Continue through the wizard (max ``max_steps``).
@@ -57,7 +58,7 @@ def card_fields(fields: list[dict]) -> list[dict]:
         seen.add(label)
         decline_ok = classify(label) == "orientation"
         opts = [o for o in f.get("options") or [] if not PLACEHOLDER_RE.match(o) and (decline_ok or not DECLINE_RE.search(o))]
-        out.append({"label": label, "kind": f.get("kind"), "options": opts[:40]})
+        out.append({"label": label, "kind": f.get("kind"), "options": opts[:40], **({"full": f["full"]} if f.get("full") else {})})
     return out
 
 
@@ -75,11 +76,13 @@ class Outcome:
 class Playbook:
     def __init__(self, cdp, *, scripts, tasks, bot, answerer: Answerer, person: str, row: int, job: dict,
                  target_id: str, submit_allowed: bool, max_steps: int = 12, panel_timeout: float = 180, panel: bool = True,
+                 held: bool = False,
                  sleep=asyncio.sleep):
         self.cdp, self.scripts, self.tasks, self.bot = cdp, scripts, tasks, bot
         self.answerer, self.person, self.row, self.job = answerer, person, row, job
         self.target_id, self.submit_allowed = target_id, submit_allowed
         self.max_steps, self.panel_timeout, self.sleep = max_steps, panel_timeout, sleep
+        self.held = held                         # the bot holds this tab for the row
         self.panel = panel                       # False = the bot had its turn; only type the saved answers
         self.steps: list[str] = []
 
@@ -159,11 +162,21 @@ class Playbook:
                 return None
             seen.add(link)
             await p.goto(link)
-            await self.sleep(8)
+            await self._loaded(p)
             self.steps.append(f"followed Apply to {urlparse(link).hostname}")
             if is_linkedin(await p.url()):
                 return self._to_linkedin()
         return None
+
+    async def _loaded(self, p: Page) -> None:
+        """Wait for the page after a link: Workday and other app pages stay blank for a while."""
+        await self.sleep(4)
+        for _ in range(9):
+            s = await p.run("form-summary") or {}
+            if s.get("inputs") or s.get("follow") or s.get("account") or s.get("captcha"):
+                break
+            await self.sleep(3)
+        await self.sleep(2)
 
     def _to_linkedin(self) -> Outcome:
         return Outcome("linkedin", "the apply link leads to LinkedIn", self.steps, self._task("handoff", "leads to LinkedIn: skip it"))
@@ -195,47 +208,44 @@ class Playbook:
         return Outcome("handoff", "no employer form", self.steps, tid)
 
     async def _panel(self, p: Page) -> None:
-        """The bot's own panel buttons: Autofill, then Custom Q&A; wait while the panel is busy."""
-        for name in ("Autofill", "Custom Q&A"):
-            st = await p.run("panel") or {}
-            if not st.get("present"):
-                self.steps.append("no bot panel")
-                return
-            hit = await p.click(css="[data-brightstar-autofill-panel] button", text=f"^\\s*{name.replace('&', '&')}\\s*$")
-            if not hit.get("clicked"):
-                self.steps.append(f"panel {name}: {hit.get('reason') or 'not found'}")
-                continue
-            self.steps.append(f"panel {name}")
-            await self._settle(p)
-
-    async def _settle(self, p: Page) -> None:
-        """Wait until the panel is idle and the empty-required count stops changing."""
-        waited, last, stable = 0.0, None, 0
-        while waited < self.panel_timeout:
+        """The bot's own Autofill (contact, history, resume), pressed like the user would. Only on a tab the bot holds for
+        this row: anywhere else it would go on to Next and Submit by itself."""
+        if not self.held:
+            return
+        st = await p.panel()
+        if not st:
+            self.steps.append("no bot panel")
+            return
+        if (st.get("panelShell") or {}).get("hidden") and await p.click_panel("panelTab"):
+            await self.sleep(0.8)
+        if not await p.click_panel("autofillBtn"):
+            self.steps.append("panel Autofill: not ready")
+            return
+        waited, idle = 0.0, 0
+        while waited < self.panel_timeout and idle < 2:          # idle twice: the button is not grey at once
             await self.sleep(3)
             waited += 3
-            st = await p.run("panel") or {}
-            cnt = len((await p.run("form-summary") or {}).get("emptyRequired") or [])
-            if not st.get("busy") and cnt == last:
-                stable += 1
-                if stable >= 2:
-                    return
-            else:
-                stable = 0
-            last = cnt
+            st = await p.panel()
+            idle = 0 if (st.get("autofillBtn") or {}).get("disabled") else idle + 1
+        said = (st.get("resultBanner") or {}).get("text") or (st.get("statusText") or {}).get("text") or ""
+        self.steps.append(f"panel Autofill: {said[:80]}" if idle else "panel Autofill: still busy")
+        await p.click_panel("collapseBtn")           # it would cover the form's own buttons
+        await self.sleep(0.5)
 
     async def _fill_rest(self, p: Page, url: str) -> Outcome | None:
         info = await p.fields()
         empty = missing(info.get("fields", []))
-        if not empty:
+        # Ticked by the bot, maybe under a wrong label: a statement only the user can make is never sent like that.
+        unsure = [f for f in info.get("fields", []) if not f.get("empty") and self.answerer.only_user(f)]
+        if not empty and not unsure:
             return None
         jd = ""
         try:
             jd = (await p.run("page-text", 6000) or {}).get("text", "")
         except Exception:  # noqa: BLE001
             pass
-        asks: list[str] = []
-        open_fields: list[dict] = []
+        asks = [f"{f['label'][:90]} — already answered on the page, but only you can answer this one" for f in unsure]
+        open_fields: list[dict] = list(unsure)
         for f in empty:
             f = await self._find(p, f)
             if f is None:                            # gone, or answered by another field
@@ -244,6 +254,11 @@ class Playbook:
                 f = {**f, "options": await self._menu(p, f)}           # what the dropdown really offers
             ans = await asyncio.to_thread(self.answerer.decide, f, jd_text=jd, company=self.job.get("company", ""),
                                           title=self.job.get("title", ""))
+            if isinstance(ans, Ask) and ans.value and f["kind"] == "combobox" and len(f.get("options") or []) >= 30:
+                more = await self._menu(p, f, ans.value)               # a long list shows only its first part
+                again = await asyncio.to_thread(self.answerer.decide, {**f, "options": more}, jd_text=jd,
+                                                company=self.job.get("company", ""), title=self.job.get("title", "")) if more else ans
+                ans = ans if isinstance(again, Ask) else again
             if isinstance(ans, Ask):
                 asks.append(f"{f['label'][:90]} — {ans.reason}" + (f" (options: {', '.join(f.get('options') or [])[:150]})"
                                                                   if f.get("options") else ""))
@@ -313,14 +328,20 @@ class Playbook:
         if (await p.run("menu-options") or {}).get("open"):
             raise RuntimeError("a dropdown menu does not close")
 
-    async def _menu(self, p: Page, f: dict) -> list[str]:
-        """Options of one dropdown: open it, read them, close it. Empty for a search box."""
+    async def _menu(self, p: Page, f: dict, typed: str = "") -> list[str]:
+        """Options of one dropdown: open it, read them, close it. Empty for a search box. ``typed`` narrows a long list."""
         await self._close_menu(p)
         before = [x["label"] for x in missing((await p.fields()).get("fields", []))]
         if not await p.click_field(f["i"]):
             return []
         await self.sleep(0.6)
+        if typed:
+            await p.type_text(typed[:60])
+            await self.sleep(1.5)
         opts = [o["text"] for o in (await p.run("menu-options") or {}).get("options") or [] if o["text"]]
+        if typed:
+            await p.select_all()
+            await p.key("Backspace")
         await self._close_menu(p)
         if [x["label"] for x in missing((await p.fields()).get("fields", []))] != before:
             raise RuntimeError(f"the form changed while reading the choices of {f['label'][:60]!r}: check it before sending")

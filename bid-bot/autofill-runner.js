@@ -3353,7 +3353,9 @@ export async function startAutofillOnTab(tabId = null, applyHint = {}) {
   return runFillStep((checkTime) => fillApplicationTab(tabId, applyHint, checkTime));
 }
 
+/** `applyHint.basicsOnly`: contact fields, history and files only (a held tab while the batch runs elsewhere). */
 async function fillApplicationTab(tabId, applyHint, checkTime) {
+  const basicsOnly = applyHint?.basicsOnly === true;
   const { person, applicantInfo, extras, credentials } = await getApplicantInfoForAutofill();
   const hasAnyValue = Object.values(applicantInfo).some((v) => String(v || "").trim());
   const tab = tabId
@@ -3378,7 +3380,7 @@ async function fillApplicationTab(tabId, applyHint, checkTime) {
     tab?.url ||
     "";
   const docs = await resolveUploadDocs({ csvRow, jobDir, jdLink });
-  if (hasCsvRow(csvRow)) {
+  if (hasCsvRow(csvRow) && !basicsOnly) {
     await setApplyStatus(
       docsHaveFile(docs, "resume") || docsHaveFile(docs, "coverLetter")
         ? `Apply row ${Number(csvRow)}: filling — files ready: ${[docs?.resume?.fileName, docs?.coverLetter?.fileName].filter(Boolean).join(" + ")}`
@@ -3442,18 +3444,22 @@ async function fillApplicationTab(tabId, applyHint, checkTime) {
   checkTime();
   const result = mergeAutofillFrameResults(frameResults);
   const site = hostnameFromUrl(tab.url || "");
-  const leftover = await fillUnmatchedAnswers(
-    tab.id,
-    result,
-    extras,
-    person.id || "",
-    site,
-    applicantInfo
-  );
+  const noAnswers = {
+    extraFilled: 0,
+    bankHits: 0,
+    aiHits: 0,
+    unmatchedAfter:
+      (result.unmatchedQuestions?.length || 0) + (result.unmatchedChoiceQuestions?.length || 0)
+  };
+  const leftover = basicsOnly
+    ? noAnswers
+    : await fillUnmatchedAnswers(tab.id, result, extras, person.id || "", site, applicantInfo);
   const unmatchedAfterFirst =
     (result.unmatchedQuestions?.length || 0) + (result.unmatchedChoiceQuestions?.length || 0);
   checkTime();
-  const second = await runSecondFillPass(tab.id, extras, person.id || "", site, applicantInfo);
+  const second = basicsOnly
+    ? noAnswers
+    : await runSecondFillPass(tab.id, extras, person.id || "", site, applicantInfo);
   checkTime();
   const filledTotal = result.filledCount + leftover.extraFilled + second.extraFilled;
   const controlCount = Number(result.fillableCount || 0) || Math.max(filledTotal, 1);
@@ -3489,7 +3495,7 @@ async function fillApplicationTab(tabId, applyHint, checkTime) {
     uploadNote: attached.note,
     uploadCsvRow: hasCsvRow(csvRow) ? Number(csvRow) : ""
   };
-  if (hasCsvRow(csvRow) && hasUploadDocs) {
+  if (hasCsvRow(csvRow) && hasUploadDocs && !basicsOnly) {
     await setApplyStatus(
       attached.files
         ? `Apply row ${Number(csvRow)}: attached ${attached.files}${attached.note ? ` — ${attached.note}` : ""}`

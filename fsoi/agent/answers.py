@@ -37,7 +37,8 @@ DEFAULT_SALARY_MONTH = 12_500
 CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in [
     ("sms", r"\b(sms|text message|texts?)\b.*\b(consent|opt|receive|agree)|\bopt.?in\b.*\btext"),
     ("agreement", r"\barbitrat|\b(certify|attest|affirm|declare)\b.{0,220}\b(true|accurate|complete|correct|withheld|misrepresent\w*|"
-                  r"falsif\w*|omission|omitted)\b"),
+                  r"falsif\w*|omission|omitted)\b|\brel(y|ies) on my answers\b|"
+                  r"\bif any (answer|information|statement)s?\b.{0,40}\b(inaccurate|incomplete|false|untrue)\b"),
     ("sponsorship", r"sponsor|h-?1b|visa status|immigration (support|sponsorship)"),
     ("authorization", r"authori[sz]ed to work|legally (able|eligible|permitted) to work|work authori[sz]ation|"
                       r"right to work|eligible to work|work permit|citizen"),
@@ -63,13 +64,27 @@ CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in
     ("years", r"\byears?\b.{0,30}(experience|exp\b)|how (many|long).{0,30}(experience|worked|used)"),
     ("identity", r"^\W*(your )?name\W*$|\b(first|last|full|middle|legal|preferred) name\b|e-?mail|phone|mobile|address|city|state|zip|postal|"
                  r"country|linkedin|github|portfolio|website|date of birth|\bdob\b|ssn|social security"),
-    ("education", r"degree|university|college|school|gpa|graduat|major|field of study"),
+    ("education", r"degree|university|college|school|gpa|graduat|major|field of study|^\W*discipline\b"),
     ("history", r"current (employer|company|title)|job title|employer|company name|supervisor|reason for leaving"),
     ("open", r"\bwhy\b|describe|tell us|explain|what (interests|excites|makes)|cover letter|summary|additional information|"
              r"anything else|motivat|share|elaborate"),
 ]]
 BACKBONE = {"agreement", "location", "pronouns", "relocate", "sponsorship", "authorization", "clearance", "hispanic", "race", "gender", "veteran", "disability",
             "orientation", "years", "identity", "education", "history"}
+AGREEMENT_RE = next(rx for c, rx in CATEGORIES if c == "agreement")
+# "I have not, and I will not, use AI tools during the application process": this form is filled with the help of AI, so
+# only the person can say yes to that. Not meant: questions about experience with AI.
+_AI, _AI_USE, _AI_HERE = (re.compile(p, re.I) for p in (
+    r"\b(a\.?i\.?|artificial intelligence|chat ?gpt|llms?|language models?)(?![a-z])",
+    r"\b(us(e|es|ed|ing)|usage|assist(ed|ance)?|help|generated?|written|rely|relied)\b",
+    r"\b(application (and|or|process|form|materials?|questions?)|(this|your|my|job) application|applying|interview(s|ing)?|"
+    r"hiring process|recruit(ing|ment)( process)?|candidacy|cover letter|(these|your|my) (answers?|responses?|resume)|own (words|work))\b"))
+
+
+def ai_use_statement(text: str) -> bool:
+    return all(rx.search(text or "") for rx in (_AI, _AI_USE, _AI_HERE))
+
+
 EEO = {"hispanic", "race", "gender", "veteran", "disability", "orientation"}
 
 US_STATES = dict(x.split("=") for x in (
@@ -94,6 +109,7 @@ class Answer:
 class Ask:
     reason: str
     category: str = "unknown"
+    value: str = ""                  # the known answer no listed option fits: a long menu may show it once it is typed
 
 
 @dataclass
@@ -131,13 +147,16 @@ class Facts:
         return None if v is None or str(v).strip() == "" else str(v)
 
     def place(self) -> dict:
-        """City / state / country from the bot profile's location ("Austin, TX")."""
+        """City / state / country from the bot profile's location ("Austin, TX" or "Austin, United States"); the state
+        may come from the facts file (``state = "Texas"``)."""
         parts = [x.strip() for x in str((self.data.get("profile") or {}).get("location") or "").split(",") if x.strip()]
         if len(parts) < 2:
             return {}
-        abbr = next((a for a, n in US_STATES.items() if parts[1].upper() == a or parts[1].lower() == n.lower()), "")
-        return {"city": parts[0], "state": US_STATES.get(abbr, parts[1]), "abbr": abbr,
-                "country": "United States" if abbr else (parts[2] if len(parts) > 2 else "")}
+        usa = bool(re.fullmatch(r"(the )?(u\.?s\.?a?\.?|united states( of america)?)", parts[-1], re.I))
+        said = parts[1] if len(parts) > 2 or not usa else self.get("state") or ""
+        abbr = next((a for a, n in US_STATES.items() if said.upper() == a or said.lower() == n.lower()), "")
+        return {"city": parts[0], "state": US_STATES.get(abbr, said), "abbr": abbr,
+                "country": "United States" if abbr or usa else (parts[2] if len(parts) > 2 else "")}
 
     def profile(self, cat: str, label: str) -> str | None:
         """What the bot's own profile says for a contact / history question; None = not there."""
@@ -151,7 +170,7 @@ class Facts:
                               (r"\b(full|legal) name|^(your )?name$", pr.get("name")), (r"\bzip|postal", pr.get("zip")),
                               (r"address line 2|\b(apt|suite|unit)\b", None), (r"address", pr.get("address")),
                               (r"\bcity\b", at.get("city")), (r"\bstate\b", at.get("state")), (r"\bcountry\b", at.get("country"))],
-                 "education": [(r"gpa|graduat", None), (r"major|field of study", pr.get("major")), (r"degree", pr.get("degree")),
+                 "education": [(r"gpa|graduat", None), (r"major|field of study|discipline", pr.get("major")), (r"degree", pr.get("degree")),
                                (r"university|college|school", pr.get("school"))],
                  "history": [(r"supervisor|reason", None), (r"title", pr.get("job")), (r"employer|company", pr.get("employer"))]}
         return next((str(v).strip() or None if v else None for rx, v in table.get(cat, []) if re.search(rx, lab)), None)
@@ -240,7 +259,7 @@ def pick_option(options: list[str], value: str, *, allow_any: bool = False) -> i
     if not v:
         return cands[0][0] if allow_any else None
     for i, o in cands:
-        if norm(o) == v:
+        if norm(re.sub(r"\s*\(?\+\d[\d -]*\)?$", "", o)) == v:      # "United States +1" in a phone country list
             return i
     yesno = "yes" if v in YES else "no" if v in NO else None
     if yesno:
@@ -288,7 +307,30 @@ def location_choice(options: list[str], at: dict) -> int | None:
         parts = [norm(x) for x in o.split(",")]
         if city and parts[0] in (city, f"{city} city") and set(parts[1:]) & {norm(at.get("state", "")), norm(at.get("abbr", ""))} - {""}:
             return i
+    if city and not at.get("state"):                 # state not known: only when the list has one such city
+        same = [i for i, o in enumerate(options or []) if norm(o.split(",")[0]) == city]
+        return same[0] if len(same) == 1 else None
     return None
+
+
+DEGREES = [re.compile(p) for p in (
+    r"\bph ?d\b|\bdoctor of philosophy\b|\bdoctora(l|te)\b", r"\bm ?b ?a\b|\bmaster s? ?(of|in) business",
+    r"\bmaster|\bm ?sc?\b|\bm ?eng\b", r"\bbachelor|\bb ?sc?\b|\bb ?a\b|\bb ?eng\b", r"\bassociate", r"\bhigh school|\bged\b")]
+
+
+def degree_choice(options: list[str], value: str) -> int | None:
+    """The one option with the same kind of degree: "PhD, Physics" is "Doctor of Philosophy (Ph.D.)", never an M.D."""
+    level = lambda s: next((n for n, rx in enumerate(DEGREES) if rx.search(norm(s))), None)
+    want = level(value)
+    same = [i for i, o in enumerate(options or []) if want is not None and level(o) == want]
+    return same[0] if len(same) == 1 else None
+
+
+def accept_choice(options: list[str]) -> int | None:
+    """The one option that agrees ("Yes", "I acknowledge and agree")."""
+    yes = [i for i, o in enumerate(options or []) if re.match(r"(yes|(i )?(acknowledge|accept|agree|certify|confirm|understand))\b", norm(o))
+           and not re.search(r"\bnot\b|\bdisagree|\bdon t\b", norm(o))]
+    return yes[0] if len(yes) == 1 else None
 
 
 class Answerer:
@@ -310,13 +352,24 @@ class Answerer:
             return self.facts.get("how_heard") or "Job board"
         return None
 
+    def only_user(self, f: dict) -> bool:
+        """A statement about AI in this very application that the user has not answered yet."""
+        label = f.get("label") or ""
+        return (ai_use_statement(" ".join([f.get("full") or label, *(f.get("options") or [])]))
+                and norm(label) not in self.facts.saved and not self.facts.qa(label))
+
     def decide(self, f: dict, *, jd_text: str = "", company: str = "", title: str = "") -> Answer | Ask:
         label = f.get("label") or ""
         kind = f.get("kind")
         options = f.get("options") or []
-        cat = classify(label)
+        cat, full = classify(label), f.get("full") or label
+        if "?" not in full and cat != "sms" and AGREEMENT_RE.search(full):
+            cat = "agreement"                        # said further down in a long statement
         if kind == "file":
             return Ask("file upload the bot did not fill", "file")
+        if self.only_user(f):
+            return Ask("about AI in this application or interview: only you can answer. The agent and the bot use AI to fill forms, "
+                       "so skip this job if the statement would not be true", "ai_use")
         value = self.facts.saved.get(norm(label))
         source = "you" if value is not None else "facts"
         if value is not None:                       # the user picked this very option for this very question
@@ -334,8 +387,11 @@ class Answerer:
                 if self.facts.data.get("accept_agreements") is True:
                     if kind == "checkbox" and len(options) == 1:
                         return Answer(options[0], "facts", 0)
-                    if options:
-                        value = "Yes"
+                    idx = accept_choice(options)
+                    if idx is not None:
+                        return Answer(options[idx], "facts", idx)
+                    if not options:
+                        return Ask("asks you to sign by typing", cat)
             if value is None:
                 value = self.facts.profile(cat, label)
             if value == "N/A" and f.get("inputType") == "url":
@@ -351,8 +407,10 @@ class Answerer:
                        else location_choice(options, self.facts.place()) if cat == "location" and source != "you"
                        else clear_choice(options, value) if source == "you"
                        else pick_option(options, value, allow_any=(cat == "how_heard")))
+                if idx is None and cat == "education" and re.search(r"\bdegree\b", label, re.I):
+                    idx = degree_choice(options, value)
                 if idx is None:
-                    return Ask(f"no option fits {value!r}", cat)
+                    return Ask(f"no option fits {value!r}", cat, value)
                 return Answer(options[idx], source, idx)
             if kind == "checkbox":
                 return Ask("checkbox without options", cat)

@@ -101,10 +101,25 @@ export function shouldExcludeFromAiAndBank(label, options = []) {
     Boolean(workEligibilityKind(label)) ||
     // "How many core values do we have?": a quiz about the employer, never AI / bank fiction.
     isCompanyCultureQuizQuestion(label) ||
+    // "I have not used AI tools for this application": only the person can say that, never AI / bank.
+    isAiUseStatement(label) ||
     // Twitter / GitHub / website / referral text fields: profile value or empty, never free
     // text. Choice questions ("Were you referred by an employee?") keep their normal path.
     (!(Array.isArray(options) && options.length) && isUrlSocialOrReferralQuestion(label))
   );
+}
+
+/**
+ * Statements and questions about AI in the hiring process itself ("I have not, and I will not, use
+ * AI tools during the application and interview process", 2026-12-25). This form is filled with
+ * the help of AI, so a "Yes, I agree" from AI or the bank could be untrue: the person answers.
+ * Questions about AI experience ("How have you used AI tools at work?") are not meant.
+ */
+export function isAiUseStatement(label) {
+  const t = cleanAutofillLabelText(String(label || "")).toLowerCase();
+  if (!/\b(a\.?i\.?|artificial intelligence|chat ?gpt|llms?|language models?)(?![a-z])/.test(t)) return false;
+  if (!/\b(us(e|es|ed|ing)|usage|assist(ed|ance)?|help|generated?|written|rely|relied)\b/.test(t)) return false;
+  return /\b(application (and|or|process|form|materials?|questions?)|(this|your|my|job) application|applying|interview(s|ing)?|hiring process|recruit(ing|ment)( process)?|candidacy|cover letter|(these|your|my) (answers?|responses?|resume)|own (words|work))\b/.test(t);
 }
 
 /**

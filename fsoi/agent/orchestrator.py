@@ -7,7 +7,7 @@ Modes per person (``orchestrator.set`` command, saved in ``<home>/orchestrator.j
   ``drive``    such a form → playbook on its apply tab first; a card only for what is still unknown. The agent also
                tries waiting forms again and starts the batch by itself (``autopilot``): switching it on is the go.
 
-Both: a row's confirmation page → Mark applied, close its tab, and Start again only if the batch was paused on
+Both: a row's confirmation page → Mark applied, close its tab (also when the bot or the user marked it), and Start again only if the batch was paused on
 that row. Never changes Batch mode or Allow auto submit (rule 3).
 """
 from __future__ import annotations
@@ -163,7 +163,9 @@ class Orchestrator:
         gone = set(self.aside.get(person, {})) - set(aside)
         self.aside[person] = aside
         for t in self._cards(person):                # finished, skipped or retried in the bot window
-            if t["row"] in gone or (batch == "running" and t["row"] not in aside):
+            if t["row"] not in aside and t.get("target") and await self._close_sent(person, t["row"], t["target"]):
+                tasks.close(t["id"], "applied")
+            elif t["row"] in gone or (batch == "running" and t["row"] not in aside):
                 tasks.close(t["id"], "done in the bot")
         for row, at in aside.items():
             cards = self._cards(person, row)
@@ -270,23 +272,54 @@ class Orchestrator:
 
     async def _sent_by_user(self, person: str) -> bool:
         """The user submitted a waiting form (hub screen or the browser itself): close the row without asking.
-        Looks at a tab only when its address changed or while the user has it on the screen."""
+        Looks at a tab only the first time, when its address changed or while the user has it on the screen."""
         cards = [t for t in self._cards(person) if t.get("target")]
         if not cards:
             return False
-        now = {t["targetId"]: t.get("url", "") for t in await self.agent.cdp.targets()}
+        targets = await self.agent.cdp.targets()
+        now = {t["targetId"]: t.get("url", "") for t in targets}
         screen = getattr(self.agent, "screen", None)
-        for c in cards:
-            target, row = c["target"], c["row"]
+        tabs = [(t, c["row"]) for c in cards for t in [c["target"], *self._opened_from(targets, c["target"])]]
+        for target, row in tabs:
             if target not in now or is_linkedin(now[target]):
                 continue
-            if self.urls.setdefault(target, now[target]) == now[target] and not (screen and screen.target == target):
+            if self.urls.get(target) == now[target] and not (screen and screen.target == target):
                 continue
             self.urls[target] = now[target]
             if await self._page_sent(target, strict=True):
-                self._spawn(person, row, lambda row=row: self._mark_sent(person, row, strict=True))
+                self._spawn(person, row, lambda row=row, target=target: self._mark_sent(person, row, strict=True, sent_tab=target))
                 return True
         return False
+
+    @staticmethod
+    def _opened_from(targets: list[dict], target: str) -> list[str]:
+        """Tabs opened out of a row's tab: the user followed "Apply" to the employer's own form."""
+        return [t["targetId"] for t in targets if t.get("type") == "page" and t.get("openerId") == target
+                and t.get("url", "").startswith("http") and not any(h in host(t["url"]) for h in EXCLUDED_HOSTS)]
+
+    async def _close_sent(self, person: str, row: int, target: str, sent_tab: str | None = None) -> bool:
+        """The row is applied, whoever sent it: close its tab, and tabs opened from it that show the confirmation page.
+        False = not applied, nothing closed."""
+        ag = self.agent
+        extra = await ag.botcontrol().extra(person, row)
+        job = extra.get("row") or {}
+        if not job.get("applied"):
+            return False
+        targets = await ag.cdp.targets()
+        now = {t["targetId"]: t.get("url", "") for t in targets}
+        for t in dict.fromkeys([sent_tab, target, *self._opened_from(targets, target)]):
+            if not t or t not in now or is_linkedin(now[t]) or now[t] in (extra.get("otherHeld") or []):
+                continue
+            site = lambda u: ".".join(host(u).split(".")[-2:])
+            own = t == sent_tab or (t == target and site(now[t]) in {site(job.get("link", "")), site(self.urls.get(t, ""))} - {""})
+            if not own and not await self._page_sent(t, strict=True):
+                continue                             # the user went on to something else in it
+            if ag.screen and ag.screen.target == t:
+                await ag.screen.stop()
+            async with Page(ag.cdp, t, scripts=ag.scripts) as p:
+                await p.close()
+            ag.event("tab", f"{person} row {row}: applied, closed its tab")
+        return True
 
     async def _captcha_passed(self, person: str) -> bool:
         """The user solved a form's CAPTCHA (screen or browser): go on without waiting for "Solved". Read-only look."""
@@ -366,7 +399,7 @@ class Orchestrator:
             pb = Playbook(ag.cdp, scripts=ag.scripts, tasks=ag.tasks, bot=bot,
                           answerer=Answerer(facts, llm=llm, profile_summary=facts.get("summary") or ""),
                           person=person, row=row, job=job, target_id=target, submit_allowed=bool(extra.get("submit")),
-                          panel=panel)
+                          panel=panel, held=bool(extra.get("heldTabs")))
             out = await pb.run()
             ag.event("playbook", f"{person} row {row}: {out.status} {out.detail[:120]}")
             if out.detail in ("no confirmation", "after submit"):
@@ -413,27 +446,34 @@ class Orchestrator:
         if self._paused_here(extra, row):
             await self._resume(person)
 
-    async def _mark_sent(self, person: str, row: int, *, strict: bool = False) -> None:
+    async def _mark_sent(self, person: str, row: int, *, strict: bool = False, sent_tab: str | None = None) -> None:
         """The form was submitted by the user; still needs the confirmation page before Mark applied (rule 3)."""
         ag, bot = self.agent, self.agent.botcontrol()
         extra = await bot.extra(person, row)
+        card = next((c["target"] for c in self._cards(person, row) if c.get("target")), None)
+        target = card
         if not (extra.get("row") or {}).get("applied"):
-            target = find_apply_target(await ag.cdp.targets(), extra, ag.cfg.extension_id)
-            if not target:
+            targets = await ag.cdp.targets()
+            target = find_apply_target(targets, extra, ag.cfg.extension_id) or card
+            here = {t["targetId"] for t in targets}
+            tabs = [t for t in dict.fromkeys([sent_tab, target, *self._opened_from(targets, target or "")]) if t in here]
+            if not tabs:
                 ag.tasks.add(person=person, kind="notice", title=f"Row {row}: tab gone — Mark applied in the bot yourself",
                              row=row, key=f"{person}:{row}:mark")
                 return
-            if not await self._page_sent(target, strict=strict):
+            for t in tabs:                           # a tab opened out of the row's tab needs the clear wording
+                if await self._page_sent(t, strict=strict or t != target):
+                    sent_tab = t
+                    break
+            else:
                 await self._card(person, row, "Not marked applied: its tab shows no confirmation page yet.")
                 return
             res = await bot.mark_applied(person, row, confirmed=True)
             if not res.get("applied"):
                 await self._card(person, row, "The confirmation page is there, but the bot did not mark the row applied.")
                 return
-            if ag.screen and ag.screen.target == target:
-                await ag.screen.stop()
-            async with Page(ag.cdp, target, scripts=ag.scripts) as p:
-                await p.close()
+        if target or sent_tab:
+            await self._close_sent(person, row, target or sent_tab, sent_tab)
         self._close_cards(person, row, "applied")
         ag.event("applied", f"{person} row {row}: confirmation page seen, marked applied")
         if self._paused_here(extra, row):

@@ -38,6 +38,18 @@ def test_location_needs_the_same_city_and_state():
     assert isinstance(ask("Are you currently based in the Bay Area?", "radio", ["Yes", "No"]), Ask)
 
 
+def test_a_location_without_a_state():
+    f = Facts({"profile": {**PROFILE, "location": "Austin, United States"}})
+    codes = ["United States Minor Outlying Islands +1", "United States +1", "United Kingdom +44"]
+    got = Answerer(f).decide({"label": "Country*", "kind": "combobox", "options": codes}, jd_text="", company="", title="")
+    assert got.value == "United States +1"
+    texas, minn = "Austin, Texas, United States", "Austin, Minnesota, United States"
+    assert location_choice([minn, texas], f.place()) is None and location_choice(["Dallas, Texas", texas], f.place()) == 1
+    assert isinstance(Answerer(f).decide({"label": "State", "kind": "text"}, jd_text="", company="", title=""), Ask)
+    f.data["state"] = "TX"
+    assert location_choice([minn, texas], f.place()) == 1 and f.place()["state"] == "Texas"
+
+
 def test_agreements_only_after_the_users_decision():
     label, box = "Applicant Arbitration Agreement Acknowledgement", ["I acknowledge that I have read the agreement"]
     assert isinstance(ask(label, "checkbox", box), Ask)

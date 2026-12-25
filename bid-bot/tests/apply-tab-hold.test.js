@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  heldTabApplyHint,
   heldTabInfo,
   holdsAfterStart,
   isTabHeld,
@@ -74,4 +75,16 @@ test("a running apply never adopts held tabs or tabs opened by another tab", () 
   assert.equal(mayAdoptNewTab(h, { id: 778, openerTabId: 400 }, 400), true);
   assert.equal(mayAdoptNewTab(h, { id: 779 }, 400), true);
   assert.equal(mayAdoptNewTab(h, null, 400), false);
+});
+
+test("Autofill on a held tab uses the held row's own files, not the job applied last", () => {
+  const holds = withTabHold({}, 7, { csvRow: "189", reason: "needs_review" });
+  const queue = [onHold, paused];
+  assert.deepEqual(heldTabApplyHint(heldTabInfo(holds, 7), queue), {
+    csvRow: 189,
+    jobDir: paused.jobDir,
+    jdLink: paused.jdLink
+  });
+  assert.equal(heldTabApplyHint(heldTabInfo(holds, 7), [onHold]), null);
+  assert.equal(heldTabApplyHint(null, queue), null);
 });
