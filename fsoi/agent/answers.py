@@ -27,7 +27,7 @@ from datetime import datetime
 from pathlib import Path
 
 DECLINE_RE = re.compile(r"declin|prefer not|don.?t wish|do not wish|choose not|not to (say|disclose|answer)|"
-                        r"rather not|no answer|not specified|i don.?t know", re.I)
+                        r"rather not|not want to (say|disclose|answer)|no answer|not specified|i don.?t know", re.I)
 PLACEHOLDER_RE = re.compile(r"^\s*(select|choose|please select|--|—|-)\b.*$|^\s*$", re.I)
 
 DEFAULT_SALARY_YEAR = 150_000
@@ -389,6 +389,9 @@ class Answerer:
         cat, full = classify(label), f.get("full") or label
         if "?" not in full and cat != "sms" and AGREEMENT_RE.search(full):
             cat = "agreement"                        # said further down in a long statement
+        if cat not in BACKBONE and kind in ("radio", "checkbox") and len(options) > 1 and any(
+                re.search(r"\bI (do not )?have a disability\b", o, re.I) for o in options):
+            cat = "disability"                       # "Please check one of the boxes below"
         if kind == "file":
             return Ask("file upload the bot did not fill", "file")
         if self.only_user(f) and STORY_RE.search(full):

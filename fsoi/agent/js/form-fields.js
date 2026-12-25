@@ -63,11 +63,13 @@
     else if (tag === 'textarea') f = { kind: 'textarea', empty: !e.value, els: [e] };
     else if (type === 'radio' || type === 'checkbox') {
       // Ashby: a "select up to 5" list gives every box its own name; the entry around them is the question.
-      const boxes = type === 'checkbox' ? [...(entry(e)?.querySelectorAll('input[type=checkbox]') || [])] : [];
+      // Workday's tick boxes have no name at all; the field around them is the question.
+      const wd = e.closest('[data-automation-id^="formField"]');
+      const boxes = type === 'checkbox' ? [...((entry(e) || wd)?.querySelectorAll('input[type=checkbox]') || [])] : [];
       const grp = boxes.length > 1 ? boxes : e.name ? [...e.getRootNode().querySelectorAll(`input[name="${CSS.escape(e.name)}"]`)] : [e];
       grp.forEach(g => seen.add(g));
-      f = { kind: type, question: groupQ(e), options: grp.map(optLabel), empty: !grp.some(g => g.checked), els: grp,
-        required: required || grp.some(g => g.required) };
+      f = { kind: type, question: grp.length > 1 && wd && wdQ(e) || groupQ(e), options: grp.map(optLabel), empty: !grp.some(g => g.checked), els: grp,
+        required: required || grp.some(g => g.required || g.getAttribute('aria-required') === 'true') };
     } else if (type === 'file') f = { kind: 'file', empty: !(e.files && e.files.length), els: [e] };
     else if (tag === 'button') f = { kind: 'combobox', empty: !clean(e.innerText) || /^select one$/i.test(clean(e.innerText)), els: [e],     // Workday
       required: required || /\brequired$/i.test(e.getAttribute('aria-label') || '') };

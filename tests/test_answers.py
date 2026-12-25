@@ -81,3 +81,12 @@ def test_workday_questions():
     assert isinstance(a.decide({"label": "When did you leave?", "kind": "date"}), Ask)
     assert date_parts("01/05/2027", ["Month", "Day", "Year"]) == ["01", "05", "2027"]
     assert date_parts("soon", ["Month", "Day", "Year"]) == [] == date_parts("01/05/2027", ["Hour"])
+
+
+def test_disability_boxes_under_a_plain_heading():
+    boxes = {"label": "Please check one of the boxes below:*", "kind": "checkbox", "options": [
+        "Yes, I have a disability, or have had one in the past", "No, I do not have a disability and have not had one in the past",
+        "I do not want to answer"]}
+    assert Answerer(Facts({"disability": "No, I do not have a disability"})).decide(boxes).option == 1
+    assert isinstance(Answerer(Facts()).decide(boxes), Ask)
+    assert pick_option(["I do not want to answer"], "", allow_any=True) is None
