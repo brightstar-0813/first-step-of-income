@@ -144,6 +144,7 @@ def test_a_paused_batch_goes_on_when_the_reason_is_over(tmp_path):
     assert a.start_due(P, rate)
     assert not a.start_due(P, st("paused", "Row 5: login needed. Batch paused — fix the form"))
     full = "Batch paused: 10 unfinished forms are already waiting"
+    a.look(P, st("paused", full))
     assert not a.start_due(P, st("paused", full, aside=[{}] * 10)) and a.start_due(P, st("paused", full, aside=[{}] * 9))
 
 
@@ -324,11 +325,20 @@ def test_apply_links_are_followed_to_the_form(tmp_path, hops, went, result):
     assert p.gone == went and (out and out.status) == result
 
 
-def test_batch_goes_on_after_a_waiting_form_was_sent(tmp_path):
-    a, sent = Autopilot(tmp_path, Clock()), "Row 35: marked Applied."
-    assert a.start_due(P, st("paused", sent, aside=[{}] * 9)) and not a.start_due(P, st("paused", sent, aside=[{}] * 10))
-    now = st("paused", sent, aside=[{}] * 9)
+def test_batch_goes_on_when_the_full_list_has_room_again(tmp_path):
+    a = Autopilot(tmp_path, Clock())
+    a.look(P, st("paused", "Row 34: 10 unfinished forms are already waiting for you. No form found.", aside=[{}] * 10))
+    a = Autopilot(tmp_path, Clock())                  # kept over a restart
+    for said in ("Row 35: marked Applied.", "Reached Submit (Submit application). Stopped so you can review."):
+        now = st("paused", said, aside=[{}] * 9)
+        a.look(P, now)
+        assert a.start_due(P, now) and not a.start_due(P, {**now, "aside": [{}] * 10})
     a.started(P, now)
     assert not a.start_due(P, now)                    # it changed nothing: not pressed over and over
-    a._of(P)["hold"] = True
-    assert not a.start_due(P, st("paused", sent, pending=2, aside=[]))      # the user paused it
+    a.look(P, st("running"))
+    later = st("paused", "Row 40: marked Applied.", pending=3, aside=[])
+    a.look(P, later)
+    assert not a.start_due(P, later)                  # this time it paused for another reason
+    a.look(P, st("paused", "Row 34: 10 unfinished forms are already waiting for you."))
+    a.look(P, st("paused", "Batch stopped."))
+    assert not a.start_due(P, st("paused", "Batch stopped.", pending=2, aside=[]))      # the user stopped it
