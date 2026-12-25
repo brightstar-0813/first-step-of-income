@@ -50,10 +50,14 @@
       (text.length < 3000 && /additional verification required|verify(ing)? you are human|you have been blocked/i.test(text))) kinds.push('block-page');
   // A page that wants an account: a sign-up address, or a short form whose button makes one.
   const inputs = all('input,select,textarea').filter(e => vis(e) && !/^(hidden|submit|button)$/.test(e.type));
-  const account = /\/(sign-?up|register|registration|create-?account|onboarding)(\/|$)/i.test(location.pathname) ||
+  const account = /\/(sign-?up|register|registration|create-?account|onboarding|my-profile)(\/|$)/i.test(location.pathname) ||
     (inputs.length > 0 && inputs.length <= 8 && all('button,input[type=submit]').some(b => vis(b) &&
       /^(create (an |my |your )?account|sign up|register)$/i.test((b.innerText || b.value || '').trim()))) || undefined;
-  return { url: location.href.slice(0, 150), account, title: document.title.slice(0, 80),
+  // Himalayas is a job board: its job page only leads to the employer's form ("I'm ready to apply", after Apply now).
+  const board = /(^|\.)himalayas\.app$/i.test(location.hostname) ? {
+    listing: /^\/companies\/[^/]+\/jobs\/[^/]+\/?$/i.test(location.pathname),
+    link: all('a[href*="/apply/"]').map(a => a.href).find(h => /^https:\/\/himalayas\.app\/apply\/[^/]/i.test(h)) || '' } : undefined;
+  return { url: location.href.slice(0, 150), account, board, title: document.title.slice(0, 80),
     emptyRequired: [...new Set(empty.map(lab))].slice(0, 30),
     panel: document.querySelector('[data-brightstar-autofill-panel]')?.innerText.slice(0, 800),
     captcha: kinds.length > 0, captchaKind: kinds.join('+') || undefined, captchaIdle: idle.join('+') || undefined, captchaLikely,

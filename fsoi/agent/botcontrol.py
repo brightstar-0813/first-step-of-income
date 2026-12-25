@@ -65,6 +65,7 @@ class BotControl:
     extension_id: str
     owner: str = OWNER
     mark_wait: float = 10.0
+    enable_wait: float = 90.0       # the bot greys a row's buttons out until its list is drawn again
     load_wait: float = 120.0
     poll: float = 1.0
 
@@ -386,8 +387,13 @@ class BotControl:
         if job.get("applied"):
             return {"row": row, "applied": True, "already": True}
         error = "the bot did not mark it"
+        css = f'.queue-item[data-csv-row="{int(row)}"] [aria-label="Mark applied"]'
         for _ in range(2):
-            hit = await self._click(person, f'.queue-item[data-csv-row="{int(row)}"] [aria-label="Mark applied"]', front=True)
+            hit = await self._click(person, css, front=True)
+            until = asyncio.get_running_loop().time() + self.enable_wait
+            while hit.get("reason") == "disabled" and asyncio.get_running_loop().time() < until:
+                await asyncio.sleep(self.poll * 3)
+                hit = await self._click(person, css, front=False)
             if not hit.get("clicked"):
                 error = hit.get("reason") or "Mark applied button not found"
             end = asyncio.get_running_loop().time() + (self.mark_wait if hit.get("clicked") else 0)

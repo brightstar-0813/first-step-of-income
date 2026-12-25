@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
@@ -27,6 +28,11 @@ log = logging.getLogger("fsoi.playbook")
 NEXT_RE = r"^(next|continue|save (and|&) continue|save (and|&) next|next step|proceed|review( application)?|continue to next step)$"
 SUBMIT_RE = r"^(submit( application| my application| your application)?|send( my)? application|finish|complete application)$"
 APPLY_RE = r"^apply( now)?$"         # only without a real Submit: on Greenhouse it is a link at the top that jumps to the form
+
+# Said on a page after sending, never in a posting (the check that runs without the user saying "Submitted").
+SENT_RE = re.compile(r"application (was |has been )?(successfully )?(received|submitted|sent)|"
+                     r"(thank you|thanks) for (applying|your application|submitting)|received your application|"
+                     r"successfully submitted|/wizard/success", re.I)
 
 # What the user can do with a row's card. Every row has at most one open card (key ``row_key``).
 ROW_OPTIONS = ["Submitted", "Retry row", "Skip row"]
@@ -105,6 +111,9 @@ class Playbook:
             await p.front()
             if (await self._confirmed(p)):
                 return await self._finish(p, "already on a confirmation page")
+            opened = await self._open_form(p)
+            if opened is not None:
+                return opened
             panel_done = not self.panel
             for step in range(self.max_steps):
                 summ = await p.run("form-summary") or {}
@@ -136,6 +145,32 @@ class Playbook:
                 return await self._submit(p, url)
             tid = self._task("handoff", f"wizard did not end after {self.max_steps} steps", url=await p.url())
             return Outcome("handoff", "too many steps", self.steps, tid)
+
+    async def _open_form(self, p: Page) -> Outcome | None:
+        """A job board's own page (Himalayas): follow its apply link to the employer's form, in the same tab."""
+        board = (await p.run("form-summary") or {}).get("board")
+        if not board:
+            return None
+        link = str(self.job.get("link") or "")
+        if not board.get("listing") and (urlparse(link).hostname or "").endswith("himalayas.app"):
+            await p.goto(link)                       # the tab wandered off to another page of the board
+            await self.sleep(5)
+            board = (await p.run("form-summary") or {}).get("board") or {}
+        if board.get("listing") and not board.get("link"):
+            await p.click(css="button", text=r"^apply( now)?$")      # signed out it is a link to the sign-up page: left alone
+            await self.sleep(3)
+            board = (await p.run("form-summary") or {}).get("board") or {}
+        if board.get("link"):
+            await p.goto(board["link"])
+            await self.sleep(8)
+            url = await p.url()
+            self.steps.append("opened the employer's form")
+            if is_linkedin(url):
+                return Outcome("linkedin", "the apply link leads to LinkedIn", self.steps, self._task("handoff", "leads to LinkedIn: skip it"))
+            if not (urlparse(url).hostname or "").endswith("himalayas.app"):
+                return None
+        tid = self._task("handoff", "the job board did not open the employer's form", url=await p.url())
+        return Outcome("handoff", "no employer form", self.steps, tid)
 
     async def _panel(self, p: Page) -> None:
         """The bot's own panel buttons: Autofill, then Custom Q&A; wait while the panel is busy."""
@@ -306,7 +341,7 @@ class Playbook:
             tid = self._task("captcha", f"CAPTCHA after Submit ({summ.get('captchaKind') or 'challenge'})",
                              "Solve it on the CAPTCHA screen, then answer Solved.", ["Solved", "Skip row"], url)
             return Outcome("captcha", "after submit", self.steps, tid)
-        if await self._confirmed(p):
+        if await self._confirmed(p, sent=True):
             return await self._finish(p, "submitted")
         if st.get("errors"):
             left = card_fields(missing((await p.fields()).get("fields", [])))
@@ -331,7 +366,11 @@ class Playbook:
         """Click Submit in the visible tab: Chrome holds back clicks in a hidden one, and the batch may have opened another tab.
         A second click only when the first one provably never reached the button, so nothing is sent twice."""
         css = "button,[role=button],input[type=submit],input[type=button]"
-        name = SUBMIT_RE if (await p.locate(text=SUBMIT_RE, css=css)).get("found") else APPLY_RE
+        name = SUBMIT_RE
+        if not (await p.locate(text=SUBMIT_RE, css=css)).get("found"):
+            if not (await p.fields()).get("fields"):         # "Apply" on a posting only leads to the form
+                return {"clicked": False, "reason": "no form"}, {}
+            name = APPLY_RE
         for _ in range(2):
             await p.front()
             await self.sleep(0.8)
@@ -350,9 +389,13 @@ class Playbook:
             self.steps.append("submit click lost")
         return hit, st
 
-    async def _confirmed(self, p: Page) -> bool:
+    async def _confirmed(self, p: Page, sent: bool = False) -> bool:
+        """``sent`` = Submit was just pressed: a softer thank-you counts too."""
         try:
-            return bool((await p.run("confirm-check") or {}).get("confirmed"))
+            res = await p.run("confirm-check") or {}
+            if not res.get("confirmed") or missing((await p.fields()).get("fields", [])):
+                return False                     # a page that still asks for answers is not a confirmation
+            return sent or bool(SENT_RE.search(f"{res.get('text') or ''} {res.get('url') or ''}"))
         except Exception:  # noqa: BLE001
             return False
 

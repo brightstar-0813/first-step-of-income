@@ -81,6 +81,18 @@ class Autopilot:
             self._of(person)["hold"] = on
             self._save()
 
+    # --- new bot code ----------------------------------------------------------
+    def updating(self, person: str) -> bool:
+        return bool(self._of(person).get("updating"))
+
+    def update(self, person: str, on: bool) -> None:
+        """The agent's own pause to load new bot code: not a hold, and the batch starts again right after."""
+        if self.updating(person) != on:
+            self._of(person)["updating"] = on
+            if on:
+                self._of(person).pop("started", None)
+            self._save()
+
     def held(self, person: str) -> bool:
         return bool(self._of(person).get("hold"))
 
@@ -94,7 +106,8 @@ class Autopilot:
         if batch == "running":
             if was not in (None, "running"):
                 self.hold(person, False)
-        elif USER_HOLD_RE.search(str(st.get("status") or "").strip()):
+                self.update(person, False)
+        elif USER_HOLD_RE.search(str(st.get("status") or "").strip()) and not self.updating(person):
             self.hold(person, True)
 
     def start_due(self, person: str, st: dict) -> bool:

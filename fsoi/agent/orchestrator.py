@@ -24,14 +24,10 @@ from .answers import Answerer, Facts
 from .autopilot import Autopilot
 from .guards import is_linkedin
 from .lock import LockHeld
-from .playbook import ROW_OPTIONS, Playbook, card_fields, missing, row_key
+from .playbook import ROW_OPTIONS, SENT_RE, Playbook, card_fields, missing, row_key
 
 log = logging.getLogger("fsoi.orchestrator")
 MODES = ("off", "observe", "drive")
-# Said on a page after sending, never in a posting (the check that runs without the user saying "Submitted").
-SENT_RE = re.compile(r"application (was |has been )?(successfully )?(received|submitted|sent)|"
-                     r"(thank you|thanks) for (applying|your application|submitting)|received your application|"
-                     r"successfully submitted|/wizard/success", re.I)
 WAITING_RE = re.compile(r"unfinished forms are already waiting", re.I)       # the bot's own limit (set-aside.js)
 RATE_RE = re.compile(r"rate limit|too many requests|429", re.I)
 EXCLUDED_HOSTS = ("chatgpt.com", "chat.openai.com", "claude.ai", "outlook.", "login.microsoftonline.com", "localhost",
@@ -154,6 +150,11 @@ class Orchestrator:
         await self._site_cards(person, st.get("sites") or [])
         if self._busy(person):
             return
+        if batch == "running" and mode == "drive" and not self.auto.updating(person) \
+                and getattr(getattr(self.agent, "keeper", None), "waiting", False):
+            self.auto.update(person, True)           # paused after the current job; the keeper then loads the new code
+            self.agent.event("update", f"{person}: pausing the batch to load new bot code")
+            await self.agent.botcontrol().pause(person)
         if await self._sent_by_user(person):
             return
         if mode == "drive" and await self._captcha_passed(person):

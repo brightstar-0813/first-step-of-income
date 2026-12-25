@@ -5,6 +5,7 @@ import re
 import pytest
 from test_waiting_forms import P, World
 
+from fsoi.agent.actuator import agent_script
 from fsoi.agent.answers import Answerer, Ask, Facts, classify, location_choice
 from fsoi.agent.playbook import Playbook
 
@@ -56,7 +57,8 @@ def test_one_time_answers():
 
 class SubmitPage:
     """Loses the first ``lost`` clicks, like a hidden tab."""
-    def __init__(self, lost=0, sends=False, buttons=("Submit application",)):
+    def __init__(self, lost=0, sends=False, buttons=("Submit application",), form=True):
+        self.form = form
         self.lost, self.sends, self.clicks, self.fronts, self.buttons, self.hit = lost, sends, 0, 0, buttons, []
 
     async def locate(self, text, css):
@@ -64,6 +66,9 @@ class SubmitPage:
 
     async def front(self):
         self.fronts += 1
+
+    async def fields(self):
+        return {"fields": [{"label": "Name"}] if self.form else []}
 
     async def click(self, **q):
         self.clicks += 1
@@ -97,6 +102,33 @@ def test_submit_is_not_the_apply_link_at_the_top(buttons, want):
     pb.sleep = no_wait
     asyncio.run(pb._press_submit(page))
     assert page.hit == [want]
+    posting = SubmitPage(buttons=("Apply",), form=False)              # no form on the page: nothing to send
+    assert not asyncio.run(pb._press_submit(posting))[0]["clicked"] and posting.hit == []
+
+
+@pytest.mark.parametrize("text,empty,before,after", [
+    ("Your application was successfully submitted", False, True, True),
+    ("Thank you for applying", False, True, True),
+    ("Thank you for your interest in Acme", False, False, True),          # also said on a posting
+    ("Thank you for applying", True, False, False)])                      # a form that still asks
+def test_what_counts_as_a_confirmation_page(text, empty, before, after):
+    class Done:
+        async def run(self, name, *a):
+            return {"confirmed": True, "text": text, "url": "https://x.test/"}
+
+        async def fields(self):
+            return {"fields": [{"label": "First Name", "required": True, "empty": empty}]}
+    pb = Playbook(None, scripts=None, tasks=None, bot=None, answerer=None, person=P, row=1, job={}, target_id="T", submit_allowed=True)
+    assert (asyncio.run(pb._confirmed(Done())), asyncio.run(pb._confirmed(Done(), sent=True))) == (before, after)
+
+
+def test_a_thank_you_in_a_menu_is_no_confirmation():
+    src = agent_script("confirm-check")
+    rx = re.compile(re.search(r"const re = /(.*)/i;", src).group(1), re.I)
+    assert not rx.search("Thank You Email Generator") and not rx.search("Thank you letter examples")
+    for t in ("Thank you for applying", "Thanks for applying!", "Thank you for your application!", "We have successfully received your application",
+              "Application Submitted", "Your application is on its way"):
+        assert rx.search(t), t
 
 
 def test_one_card_per_blocked_site_and_old_cards_close(tmp_path):

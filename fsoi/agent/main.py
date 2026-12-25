@@ -262,9 +262,11 @@ class Agent:
             self.orch.auto.hold(person, False)
             return await bot.start(person, reviewed=True)
         if action == "bot.pause":
+            self.orch.auto.update(person, False)
             self.orch.auto.hold(person, True)        # the user's pause: no Start by the agent until the user's own
             return await bot.pause(person)
         if action == "bot.stop":
+            self.orch.auto.update(person, False)
             self.orch.auto.hold(person, True)
             return await bot.stop(person)
         if action == "bot.set_mode":

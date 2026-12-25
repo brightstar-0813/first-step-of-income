@@ -2,6 +2,8 @@
 import asyncio
 import json
 
+from types import SimpleNamespace
+
 import pytest
 
 from fsoi.agent import orchestrator as orch_mod
@@ -9,7 +11,8 @@ from fsoi.agent.autopilot import MAX_TRIES, PAUSE_WAIT, RESTART_AFTER, RETRY_AFT
 from fsoi.agent.cdp import CDPError
 from fsoi.agent.extension import ExtensionKeeper
 from fsoi.agent.orchestrator import Orchestrator
-from fsoi.agent.playbook import ROW_OPTIONS, row_key
+from fsoi.agent.playbook import ROW_OPTIONS, Playbook, row_key
+from fsoi.agent.tasks import TaskStore
 from tests.test_extension import EXT, POPUP, FakeCDP, methods, page
 from tests.test_waiting_forms import P, world  # noqa: F401 — fixture
 
@@ -180,4 +183,63 @@ def test_a_passed_site_check_starts_the_idle_batch(world, monkeypatch):  # noqa:
             for _ in range(2):
                 await world.orch.tick({"bots": [{"person": P, "enabled": True, "state": s}]})
             assert world.calls == [("start",)] * n
+    asyncio.run(go())
+
+
+JOB = "https://himalayas.app/companies/acme/jobs/dev"
+LINK = "https://himalayas.app/apply/j/1/x"
+
+
+@pytest.mark.parametrize("start,signed_in,lands,went,result", [
+    (JOB, True, "https://jobs.x.test/1", [LINK], None),
+    ("https://himalayas.app/companies/tech/next-js", True, "https://jobs.x.test/1", [JOB, LINK], None),
+    (JOB, True, "https://www.linkedin.com/jobs/1", [LINK], "linkedin"),
+    (JOB, False, "", [], "handoff"),
+    ("https://jobs.x.test/1", True, "", [], None)])
+def test_a_job_board_page_is_left_through_its_apply_link(tmp_path, start, signed_in, lands, went, result):
+    class Board:
+        at, dialog, gone = start, False, []
+
+        async def run(self, name, *a):
+            if "himalayas" not in self.at:
+                return {}
+            return {"board": {"listing": "/jobs/" in self.at, "link": LINK if self.dialog else ""}}
+
+        async def goto(self, url):
+            self.gone = [*self.gone, url]
+            self.at = lands if url == LINK else url
+
+        async def click(self, **q):
+            self.dialog = signed_in
+
+        async def url(self):
+            return self.at
+
+    async def no_wait(_s):
+        return None
+    p = Board()
+    pb = Playbook(None, scripts=None, tasks=TaskStore(tmp_path / "t.json"), bot=None, answerer=None, person=P, row=1,
+                  job={"link": JOB}, target_id="T", submit_allowed=True, sleep=no_wait)
+    out = asyncio.run(pb._open_form(p))
+    assert p.gone == went and (out and out.status) == result
+
+
+def test_a_running_batch_is_paused_for_new_bot_code_and_started_again(world):  # noqa: F811
+    async def pause(person):
+        world.calls.append(("pause",))
+    world.pause = pause
+    world.agent.keeper = SimpleNamespace(waiting=True)
+
+    async def go():
+        world.orch.modes[P] = "drive"
+        paused = "Batch paused after current job. Click Start to resume."
+        for s in (st("running", "x"), st("running", "x"), st("paused", paused)):
+            await world.orch.tick({"bots": [{"person": P, "enabled": True, "state": s}]})
+        assert world.calls == [("pause",)] and not world.orch.auto.held(P)
+        world.agent.keeper.waiting = False
+        await world.orch.tick({"bots": [{"person": P, "enabled": True, "state": st("idle", "Ready.")}]})      # reloaded
+        assert world.calls == [("pause",), ("start",)]
+        await world.orch.tick({"bots": [{"person": P, "enabled": True, "state": st("running", "x")}]})
+        await world.orch.tick({"bots": [{"person": P, "enabled": True, "state": st("paused", paused)}]})      # now the user's own
+        assert world.orch.auto.held(P) and world.calls == [("pause",), ("start",)]
     asyncio.run(go())

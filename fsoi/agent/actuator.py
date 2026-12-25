@@ -65,6 +65,13 @@ class Page:
         except CDPError:
             pass
 
+    async def goto(self, url: str) -> None:
+        """Open an address in this tab, as a click on its link would."""
+        if not url.startswith("https://"):
+            raise GuardViolation("only https addresses are opened")
+        assert_not_linkedin(url)
+        await self.cdp.send("Page.navigate", {"url": url}, session_id=self.sid)
+
     async def click_at(self, x: float, y: float) -> None:
         if self.check_url:
             assert_not_linkedin(await self.url())

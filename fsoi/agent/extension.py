@@ -47,6 +47,7 @@ class ExtensionKeeper:
     open_window: bool = True
     min_interval: float = 60.0
     loaded_file: Path | None = None     # which bundled bot commit Chrome runs (None = never reload for new code)
+    waiting: bool = False               # new code is on disk, but a batch runs or a form is being worked on
     _seen: str = field(default="", repr=False)
     _last_action: float = field(default=0.0, repr=False)
 
@@ -100,6 +101,7 @@ class ExtensionKeeper:
         r = KeeperResult()
         r.loaded = await self.is_loaded(cdp)
         newer = self.new_code()
+        self.waiting = bool(newer and r.loaded and self.auto_load and not free)
         now = time.monotonic()
         if now - self._last_action < self.min_interval:
             return r

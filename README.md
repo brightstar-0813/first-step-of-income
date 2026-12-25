@@ -40,7 +40,8 @@ Each feature can be used on its own or combined.
   read actions vs control actions.
 - `fsoi/agent` (device side):
   - `chrome` / `cdp` / `extension`: one persistent CDP connection; the unpacked bot is re-loaded if Chrome dropped it
-    (never uninstalled). New bundled bot code is loaded by the agent as soon as no batch runs.
+    (never uninstalled). New bundled bot code is loaded by the agent while no batch runs; in
+    `drive` it pauses the batch after the current job for that and starts it again.
   - `botreader`: read-only bot state per enabled person.
   - `actuator`: acts only like a user — CDP mouse / key / insertText events at positions found by read-only
     locate scripts (`fsoi/agent/js/*.js`, guard-checked); never LinkedIn.
@@ -55,7 +56,8 @@ Each feature can be used on its own or combined.
     on → confirm-check → Mark applied → close the tab → resume the batch.
   - `autopilot` (`drive` only): tries waiting forms again (after an agent restart, then every 30 min, 3 times in all;
     never once Submit may have gone through), goes on when a CAPTCHA was solved, and presses Start while jobs are
-    pending: also after a reload, and 15 min after a rate limit. Pause or Stop holds it until the next Start. Left to
+    pending: also after a reload, and 15 min after a rate limit. On a job board (Himalayas) it follows the apply link to the
+    employer's form. Pause or Stop holds it until the next Start. Left to
     you: creating accounts, solving bot checks, and facts it doesn't know.
   - `answers`: facts file + standard answers; EEO / authorization / sponsorship / years only from facts, else `Q<n>`;
     never a Decline-type option.

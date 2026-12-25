@@ -1,10 +1,10 @@
 {
   "repo": "https://github.com/brightstar-0813/brightstar-bid-bot.git",
   "ref": "develop",
-  "commit": "34eea65f5a2478ebe6647595635781cc7ff58942",
-  "commit_date": "2026-12-25T11:03:58-08:00",
-  "subject": "Park job sites that show a bot check; phone field with SMS wording",
+  "commit": "50400e7dd412e4505fa32a75c3f623fd54992ad3",
+  "commit_date": "2026-12-25T12:01:58-08:00",
+  "subject": "Himalayas signed in: follow the apply link, ignore the Next.js tag",
   "version": "1.9.7",
-  "files": 321,
-  "synced": "2026-12-25T19:04:13+00:00"
+  "files": 322,
+  "synced": "2026-12-25T20:04:58+00:00"
 }

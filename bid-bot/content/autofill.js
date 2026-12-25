@@ -10579,6 +10579,8 @@
     // Social sign-in ("Continue with Google" on UKG/Auth0) is never a form step: it leaves
     // the employer ATS for a third-party login.
     if (isSocialSignInLabel(t)) return null;
+    // A skill tag, not a step: "Next.js" on a Himalayas job page was clicked as Next (2026-12-25).
+    if (/^next\.?\s?js\b/i.test(t)) return null;
     if (EASY_NEXT_RE.test(t)) return "next";
     if (EASY_REVIEW_RE.test(t)) return "review";
     if (EASY_SUBMIT_RE.test(t)) return "submit";
@@ -11589,6 +11591,13 @@
       probe.isApplicationForm = false;
       probe.fillableCount = 0;
       action = { type: "entry", el: null, text: "APPLY" };
+    }
+    // Himalayas job page: never the form itself. Signed in, Apply now opens a dialog ("Generate resume /
+    // cover letter with AI", "I'm ready to apply") that looked like an upload form with a Submit (2026-12-25).
+    if (knownFormOpener(location.href)?.kind === "himalayas-apply") {
+      probe.isApplicationForm = false;
+      probe.fillableCount = 0;
+      if (action && action.type !== "entry") action = { type: "entry", el: action.el, text: "Apply now" };
     }
     // Indeed viewjob: the hosted "Apply with Indeed" anchor (smartapply) is the entry; the
     // page's search / alert inputs are not the application form.
