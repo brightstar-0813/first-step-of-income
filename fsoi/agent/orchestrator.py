@@ -67,6 +67,14 @@ def find_apply_target(targets: list[dict], extra: dict, extension_id: str) -> st
         same = [t for t in pages if host(t.get("url", "")).endswith(base)]
         if len(same) == 1:
             return same[0]["targetId"]
+    # Chrome gives a tab a new number when it puts it to sleep, and then the bot no longer knows whose tab it is.
+    job = extra.get("row") or {}
+    title, firm = " ".join(str(job.get("title") or "").lower().split()), str(job.get("company") or "").lower().split()
+    if job.get("aside") and len(title) > 12 and firm:
+        same = [t for t in pages if t.get("url") not in (extra.get("otherHeld") or [])
+                and title in " ".join(str(t.get("title") or "").lower().split()) and re.sub(r"\W", "", firm[0]) in str(t.get("title") or "").lower()]
+        if len(same) == 1:
+            return same[0]["targetId"]
     return None
 
 
@@ -197,12 +205,12 @@ class Orchestrator:
             await self._resume(person)
             return
         if batch != "paused":
+            self.seen.pop(person, None)
             return
-        key = f"{batch}:{status[:120]}"
-        on = re.match(r"Row\s+(\d+)\s*:", status)     # paused on this row: nothing goes on until it is done, so try it again
-        cards = self._cards(person, int(on.group(1))) if on and mode == "drive" else []
-        if self.seen.get(person) == key and not (cards and int(on.group(1)) not in aside
-                                                 and self.auto.retry_due(person, int(on.group(1)), 0, cards[0])):
+        on = self.auto.paused_on(person)             # nothing goes on until this row is done, so it is tried again
+        key = f"{batch}:row {on}" if on and not RATE_RE.search(status) else f"{batch}:{status[:120]}"
+        cards = self._cards(person, on) if on and mode == "drive" else []
+        if self.seen.get(person) == key and not (cards and on not in aside and self.auto.retry_due(person, on, 0, cards[0])):
             return
         if RATE_RE.search(status):
             self.seen[person] = key
@@ -210,11 +218,8 @@ class Orchestrator:
                       detail="The agent starts it again in 15 minutes." if mode == "drive" else "Wait, then Start (or answer Resume).",
                       options=["Resume"], key=f"{person}:rate:{status[:60]}")
             return
-        m = re.match(r"Row\s+(\d+)\s*:", status)
-        if not m:
-            return
-        row = int(m.group(1))
-        if row in aside:
+        row = on
+        if not row or row in aside:
             return
         if mode == "observe":
             await self._card(person, row, status)
@@ -445,7 +450,7 @@ class Orchestrator:
             if out.status == "applied":
                 self._close_cards(person, row, "applied")
                 await self._close_copies(person, row, getattr(pb, "form_url", ""))
-                if self._paused_here(extra, row):
+                if self._paused_here(extra, row) or (self.auto.paused_on(person) == row and not self.auto.held(person)):
                     await self._resume(person)
             return out.as_dict()
         finally:

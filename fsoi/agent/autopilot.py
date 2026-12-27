@@ -120,12 +120,21 @@ class Autopilot:
         if full != bool(self._of(person).get("full")):       # why it paused, kept until it runs again
             self._of(person)["full"] = full
             self._save()
+        # The row it paused on: the status line soon says something else (the agent's own Autofill writes there too).
+        on = re.match(r"Row\s+(\d+)\s*:(?! marked Applied)", str(st.get("status") or "").strip()) if batch == "paused" and not full else None
+        row = int(on.group(1)) if on else None if full or batch != "paused" else self.paused_on(person)
+        if row != self.paused_on(person):
+            self._of(person)["on"] = row
+            self._save()
         if batch == "running":
             if was not in (None, "running"):
                 self.hold(person, False)
                 self.update(person, False)
         elif USER_HOLD_RE.search(str(st.get("status") or "").strip()) and not self.updating(person):
             self.hold(person, True)
+
+    def paused_on(self, person: str) -> int | None:
+        return self._of(person).get("on")
 
     def start_due(self, person: str, st: dict) -> bool:
         batch, status = str(st.get("batch") or "idle"), str(st.get("status") or "").strip()

@@ -119,6 +119,10 @@ class Page:
         await self.cdp.send("Input.dispatchKeyEvent", {"type": "keyUp", "key": "a", "code": "KeyA",
                                                        "windowsVirtualKeyCode": 65, "modifiers": 2}, session_id=self.sid)
 
+    async def wheel(self, x: float, y: float, dy: float) -> None:
+        await self.cdp.send("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": dy},
+                            session_id=self.sid)
+
     async def type_text(self, text: str) -> None:
         await self.cdp.send("Input.insertText", {"text": text}, session_id=self.sid)
 

@@ -451,7 +451,7 @@ class Playbook:
             await p.key("Enter")
         elif kind == "combobox":
             at = self.answerer.facts.place() if classify(f["label"]) == "location" and ans.source != "you" else None
-            if not await self._pick(p, ans.value, at):
+            if not await self._pick(p, ans.value, at, other=classify(f["label"]) == "how_heard"):
                 return False
         else:
             await p.select_all()
@@ -469,11 +469,13 @@ class Playbook:
 
     async def _close_menu(self, p: Page) -> None:
         """No menu may stay open: the next click would land on one of its options."""
-        for how in ("click", "Escape", "click"):
+        for how in ("click", "Escape", "click", "Tab"):          # Workday's search lists close only when the box is left
             m = await p.run("menu-options") or {}
             if not m.get("open"):
                 return
-            if how == "click" and not m.get("esc"):
+            if how == "Tab":
+                await p.key("Tab")
+            elif how == "click" and not m.get("esc"):
                 await p.click_at(m["x"], m["y"])
             else:
                 await p.key("Escape")
@@ -500,7 +502,34 @@ class Playbook:
             raise RuntimeError(f"the form changed while reading the choices of {f['label'][:60]!r}: check it before sending")
         return opts
 
-    async def _pick(self, p: Page, value: str, at: dict | None = None) -> bool:
+    async def _sublist(self, p: Page, before: list[str], value: str, other: bool) -> bool | None:
+        """After a click on a group ("Job Boards") its own choices show. None = there is no second list."""
+        await self.sleep(1.2)
+        menu = await p.run("menu-options") or {}
+        opts, seen = menu.get("options") or [], []
+        if not menu.get("open") or not opts or {o["text"] for o in opts} & set(before) - {"Other"}:
+            return None
+        board = norm((urlparse(self.job.get("link", "")).hostname or "").removeprefix("www.").split(".")[0]).replace(" ", "")
+        for _ in range(8):                           # only the rows in view exist: go through the list once
+            view = [o for o in opts if o["inView"]]
+            hit = next((o for o in view if norm(o["text"]) == norm(value)), None) or (
+                next((o for o in view if board and norm(o["text"]).replace(" ", "") == board), None) if other else None)
+            texts = [o["text"] for o in view]
+            if not hit and other and texts == seen:  # the end: none of them is where this job was found
+                hit = next((o for o in view if re.match(r"other\b", o["text"], re.I)), None)
+            if hit:
+                await p.click_at(hit["x"], hit["y"])
+                await self.sleep(0.6)
+                return True
+            if texts == seen or not view:
+                return False
+            seen = texts
+            await p.wheel(view[0]["x"], view[0]["y"], 120)
+            await self.sleep(0.5)
+            opts = (await p.run("menu-options") or {}).get("options") or []
+        return False
+
+    async def _pick(self, p: Page, value: str, at: dict | None = None, other: bool = False) -> bool:
         """Click the one option of the open menu that means ``value``; type to narrow a long or search menu."""
         for typed in ("", value[:60]):
             if typed:
@@ -523,8 +552,9 @@ class Playbook:
             if idx is not None and opts[idx]["inView"]:
                 await p.click_at(opts[idx]["x"], opts[idx]["y"])
                 await self.sleep(0.4)
+                sub = await self._sublist(p, texts, value, other) if (await p.run("menu-options") or {}).get("open") else None
                 await self._close_menu(p)
-                return True
+                return sub is not False
         await self._close_menu(p)
         return False
 

@@ -523,3 +523,31 @@ def test_a_row_the_batch_paused_on_is_tried_again(world):
         await world.tick()
         assert len([c for c in world.calls if c[0] == "drive"]) == 2
     asyncio.run(go())
+
+
+def test_a_sleeping_tab_with_a_new_number_is_found_by_its_title():
+    tab = {"type": "page", "targetId": "W", "url": "https://apply.x.test/j/19922D85BD/apply/", "title": "Machine Learning Engineer, AI Expert - Weekday AI - Application"}
+    row = {"link": "https://board.test/1", "aside": True, "company": "Weekday, Inc.", "title": "Machine Learning Engineer, AI Expert"}
+    assert find_apply_target([tab], {"row": row}, "ext") == "W"
+    assert find_apply_target([tab], {"row": row, "otherHeld": [tab["url"]]}, "ext") is None
+    assert find_apply_target([tab, {**tab, "targetId": "V"}], {"row": row}, "ext") is None       # two of them: unclear
+    assert find_apply_target([tab], {"row": {**row, "company": "Acme"}}, "ext") is None
+
+
+def test_the_row_it_paused_on_is_kept_when_the_status_line_changes(world):
+    async def go():
+        world.rows[5]["aside"] = False
+        world.batch, world.status = "paused", "Row 5: No application tab found. Batch paused"
+        await world.tick()
+        world.status = "Reached Submit (Submit application). Stopped so you can review."
+        await world.tick()
+        assert world.orch.auto.paused_on(P) == 5 and len(world.agent.tasks.open()) == 1
+        world.orch.set_mode(P, "drive")
+        world.orch.seen.clear()
+        await world.tick()
+        assert world.calls == [("drive", 5, True), ("start",)]        # sent: the batch goes on
+        world.batch = "running"
+        await world.tick()
+        assert world.orch.auto.paused_on(P) is None
+    asyncio.run(go())
+
