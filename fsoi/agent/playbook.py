@@ -626,6 +626,8 @@ class Playbook:
     async def _suggestion(self, p: Page, value: str) -> bool:
         """Type a postal code and choose the suggestion with that code in the person's own country and state."""
         await p.select_all()
+        await p.key("Backspace")               # the same text again would start no new search
+        await self.sleep(1)
         await p.type_text(value)
         for _ in range(5):
             await self.sleep(1.5)

@@ -162,3 +162,12 @@ def test_a_refused_next_is_not_pressed_forever(tmp_path):
     finally:
         mod.Page = old
     assert out.status == "handoff" and len(presses) == 2 and "place of residence" in tasks.open(P)[0]["detail"]
+
+
+def test_two_tabs_with_the_same_address_are_not_guessed():
+    from fsoi.agent.orchestrator import find_apply_target
+    url = "https://jobs.x.test/my-profile"
+    tabs = [{"targetId": i, "type": "page", "url": url} for i in ("A", "B")]
+    extra = {"row": {"link": "https://jobs.x.test/jobs/1", "aside": True}, "heldTabs": [{"url": url}]}
+    assert find_apply_target(tabs[:1], extra, "ext") == "A"
+    assert find_apply_target(tabs, extra, "ext") is None

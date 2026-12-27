@@ -59,9 +59,11 @@ def find_apply_target(targets: list[dict], extra: dict, extension_id: str) -> st
              and not t.get("url", "").startswith(f"chrome-extension://{extension_id}")
              and not any(h in host(t.get("url", "")) for h in EXCLUDED_HOSTS) and not is_linkedin(t.get("url", ""))]
     for held in extra.get("heldTabs") or []:
-        for t in pages:
-            if t.get("url") == held.get("url"):
-                return t["targetId"]
+        same = [t for t in pages if t.get("url") == held.get("url")]
+        if len(same) > 1:                            # the batch has the same page open for another job: not clear whose it is
+            return None
+        if same:
+            return same[0]["targetId"]
     link_host = host((extra.get("row") or {}).get("link", ""))
     # A set-aside row lives only in the tab the bot holds for it: the batch may have the same site open for another.
     if link_host and not (extra.get("row") or {}).get("aside"):
