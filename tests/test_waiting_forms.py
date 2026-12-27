@@ -426,7 +426,9 @@ def test_long_agreements_follow_the_users_decision():
     assert isinstance(Answerer(Facts({"accept_agreements": True, "work_authorized": "No"})).decide({**work, "label": work["label"]}), Answer)
     assert Answerer(Facts({"accept_agreements": True, "work_authorized": "No"})).decide(work).option == 1
     sign = {"label": "I certify that all information is correct. Please sign by typing your name", "kind": "text"}
-    assert isinstance(a.decide(sign), Ask)
+    assert isinstance(a.decide(sign), Ask)                        # no name in the facts
+    named = Answerer(Facts({"accept_agreements": True, "profile": {"name": "Test Person"}}))
+    assert named.decide(sign).value == "Test Person"
 
 
 def test_a_visa_status_question_gets_the_status():

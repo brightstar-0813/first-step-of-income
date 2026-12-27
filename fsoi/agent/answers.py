@@ -94,6 +94,17 @@ STORY_RE = re.compile(r"\b(tell (us|me)|describe|share|walk (us|me) through|give
                       r"\b(a time|a real|an actual|real[- ](life|world) (example|situation)|specific (example|instance|situation|time))\b", re.I)
 
 
+def signs_by_name(label: str, full: str = "") -> bool:
+    """A text box that is signed by typing one's name (the user's standing decision: the agent signs with the person's name).
+    Not meant: the date beside it, initials, someone else's signature, or a question about signature products."""
+    text = f"{label} {full}" if re.search(r"\bname\b|\bsign", label, re.I) else label      # not a neighbour of the signing box
+    if re.search(r"\b(date|initials?|title|e-?mail|phone|witness|guardian|parent|employer|manager|experience)\b", label, re.I) or "?" in label:
+        return False
+    return bool(re.search(r"\b(electronic|digital|e) ?-?signature\b|\b(type|typing|enter|entering|print)\b.{0,30}\bname\b.{0,60}\bsign|"
+                          r"\bsign\b.{0,40}\b(type|typing|enter|entering)\b.{0,30}\bname\b", text, re.I)
+                or re.fullmatch(r"(your |applicant s? ?|candidate s? ?)?signature( full name)?( required)?", norm(label)))
+
+
 EEO = {"hispanic", "race", "gender", "veteran", "disability", "orientation"}
 
 US_STATES = dict(x.split("=") for x in (
@@ -440,8 +451,9 @@ class Answerer:
             cat = "disability"                       # "Please check one of the boxes below"
         if kind == "file":
             return Ask("file upload the bot did not fill", "file")
-        if not options and re.search(r"\b(electronic|digital|e) ?-?signature\b", full, re.I) and self.facts.saved.get(norm(label)) is None:
-            return Ask("signs a document in your name: read it first, then type your name yourself", "signature")
+        if not options and kind in ("text", "textarea") and self.facts.saved.get(norm(label)) is None and signs_by_name(label, full):
+            name = self.facts.profile("identity", label if re.search(r"\b(first|given|last|family) name\b", label, re.I) else "full name")
+            return Answer(name, "facts") if name else Ask("a signature, and the person's name is not in the facts", "signature")
         if self.only_user(f) and STORY_RE.search(full):
             return Ask("asks for a true story of yours: the agent does not make one up", "story")
         if self.only_user(f):

@@ -174,12 +174,26 @@ def test_two_tabs_with_the_same_address_are_not_guessed():
 
 
 @pytest.mark.parametrize("label,kind,options", [
-    ("Electronic Signature Full Name (FName LName) *", "text", None),
     ("I acknowledge that I have received and reviewed the enclosed Non-Disclosure Agreement. *", "checkbox", ["I agree"]),
     ("I understand that the information I provide must be complete and accurate to the best of my knowledge. I am not currently "
      "under contract with any other company or bound by any legal obligation that would prevent me from accepting a new role. *",
      "checkbox", ["I agree"])])
-def test_only_the_person_signs_or_says_that_no_contract_binds_them(label, kind, options):
+def test_only_the_person_says_what_they_read_or_that_no_contract_binds_them(label, kind, options):
     from fsoi.agent.answers import Answerer, Ask, Facts
     f = Facts({"accept_agreements": True, "noncompete": "No", "profile": {"name": "Test Person"}})
     assert isinstance(Answerer(f).decide({"i": 0, "kind": kind, "label": label, "options": options, "required": True, "empty": True}), Ask)
+
+
+@pytest.mark.parametrize("label,said", [
+    ("Electronic Signature Full Name (FName LName) *", "Test Person"), ("Signature *", "Test Person"),
+    ("E-signature: last name", "Person"), ("Type your full name to sign", "Test Person"),
+    ("Electronic signature date", None), ("Signature of witness", None), ("Electronic signature initials", None),
+    ("Do you have experience with e-signature products?", None)])
+def test_the_agent_signs_with_the_persons_name(label, said):
+    from fsoi.agent.answers import Answer, Answerer, Ask, Facts
+    f = {"i": 0, "kind": "text", "label": label, "required": True, "empty": True}
+    got = Answerer(Facts({"profile": {"name": "Test Person"}})).decide(f)
+    assert (got.value if isinstance(got, Answer) else None) == said
+    assert isinstance(Answerer(Facts({})).decide(f), Ask)
+    near = {**f, "label": "Favorite color", "full": "Favorite color. This form takes an electronic signature"}
+    assert isinstance(Answerer(Facts({"profile": {"name": "Test Person"}})).decide(near), Ask)
