@@ -111,7 +111,7 @@
       const boxes = type === 'checkbox' ? [...((entry(e) || wd)?.querySelectorAll('input[type=checkbox]') || [])] : [];
       const grp = boxes.length > 1 ? boxes : e.name ? [...e.getRootNode().querySelectorAll(`input[name="${CSS.escape(e.name)}"]`)] : [e];
       grp.forEach(g => seen.add(g));
-      f = { kind: type, question: grp.length > 1 && wd && wdQ(e) || groupQ(e), options: grp.map(optLabel), empty: !grp.some(g => g.checked), els: grp,
+      f = { kind: type, question: grp.length > 1 && wd && wdQ(e) || groupQ(e), options: grp.map(optLabel), empty: !grp.some(g => g.checked), els: grp, value: type === 'radio' ? optLabel(grp.find(g => g.checked) || grp[0]) : undefined,
         required: required || grp.some(g => g.required || g.getAttribute('aria-required') === 'true') };
     } else if (type === 'file') {
       f = { kind: 'file', empty: !(e.files && e.files.length), els: [e] };
@@ -151,6 +151,13 @@
     if (!f) continue;
     // Oracle Recruiting's address: one of its suggestions has to be chosen, and that fills city, state and postal code.
     if (e.closest('.geo-hierarchy-form-element') && /^(addressLine1|city|region2|postalCode)$/.test(e.name)) Object.assign(f, { required: true, ...(e.name === 'addressLine1' ? { suggest: true, street: true, empty: !e.value || !document.querySelector('.address-form input[name=city]')?.value } : {}) });
+    // Breezy: the question stands above its controls; the chosen file's name stands on the Upload Resume button.
+    if (/\.breezy\.hr$/i.test(location.hostname)) {
+      const q = clean(e.closest('li.question')?.querySelector('h3')?.innerText);
+      if (q) f.question = q.slice(0, 1500);
+      if (e.id === 'main-attachment') Object.assign(f, { resume: '#main-attachment', question: 'Resume/CV',
+        empty: f.empty && !/\.(pdf|docx?|txt|rtf)\b/i.test(document.querySelector('.apply-buttons a.resume')?.innerText || '') });
+    }
     if (taleo) {
       if (tag === 'select') f.empty = !e.value || e.value === '-1';
       f.required = required || starred(e);

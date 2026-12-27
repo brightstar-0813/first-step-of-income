@@ -627,6 +627,13 @@ class Playbook:
                 ans = self.answerer.decide(f)
                 if isinstance(ans, Answer) and not await self._apply(p, f, ans):
                     unsure.append(f)
+        for f in info.get("fields", []):
+            if self.answerer.lives_wrong(f):
+                ok = await self._apply(p, f, self.answerer.decide(f))
+                now = next((x for x in (await p.fields()).get("fields", []) if x["label"] == f["label"]), f)
+                if not ok or self.answerer.lives_wrong(now):
+                    unsure.append(f)
+                self.steps.append(f"{'FAILED to correct' if f in unsure else 'corrected'} {f['label'][:50]}")
         wrong = [f for f in info.get("fields", []) if not f.get("empty") and self.answerer.entry_wrong(f)]
         if not empty and not unsure and not wrong:
             return None

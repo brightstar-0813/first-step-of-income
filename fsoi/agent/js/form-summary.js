@@ -84,6 +84,9 @@
       const f = new URL(frame);
       return `${f.origin}${f.pathname}?for=${encodeURIComponent(f.searchParams.get('for') || '')}&token=${f.searchParams.get('token')}`;
     }
+    // Breezy: the posting's "Apply To Position" opens the form at the same address + /apply.
+    if (/\.breezy\.hr$/i.test(location.hostname) && /^\/p\/[^/]+\/?$/.test(location.pathname) &&
+      all('a,button').some(b => says(b, /^apply( to (this )?position| now)?$/i))) return location.origin + location.pathname.replace(/\/$/, '') + '/apply';
     const found = new Map(), own = new Map();
     // The same site's next page counts only when its address names this very job (a long number or id of this address).
     const ids = (location.pathname + location.search).match(/[0-9a-f]{8}-[0-9a-f-]{27}|\d{4,}/gi) || [];

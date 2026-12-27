@@ -393,6 +393,9 @@ REFERRED_RE = re.compile(r"^\W*were you referred\b", re.I)
 WORK_PLACE_RE = re.compile(r"\bable to meet the work.?location expectations?\b", re.I)
 
 
+IN_USA_RE = re.compile(r"^\W*(are you|do you) (currently |presently )?(located|based|living|residing|live|reside) in the (united states( of america)?|u\.?s\.?a?\.?)\W*$", re.I)
+
+
 def fully_remote(jd: str) -> bool:
     """The posting itself says the job is remote, and nothing in its head says hybrid or on site."""
     head = "\n".join((jd or "").splitlines()[:12])
@@ -508,6 +511,13 @@ class Answerer:
                 and re.search(rf"\b{x['start'][-4:]}\b.*\b{x['end'][-4:]}\b", text)]
         return same[0].get("degree") or None if len(same) == 1 else None
 
+    def lives_wrong(self, f: dict) -> bool:
+        """The bot answers "Are you located in the United States?" with its relocation setting ("No - NOT interested in relocation")."""
+        if f.get("kind") != "radio" or f.get("empty") or not f.get("value") or not IN_USA_RE.search(f.get("full") or f.get("label") or ""):
+            return False
+        ans = self.decide(f)
+        return isinstance(ans, Answer) and norm(ans.value) != norm(f["value"])
+
     def entry_wrong(self, f: dict) -> bool:
         """Filled in, but not with the user's own answer to this very question, or not with what the resume says for this entry."""
         own = self.facts.saved.get(norm(f.get("label") or ""))
@@ -566,6 +576,13 @@ class Answerer:
         if self.only_user(f):
             return Ask("about AI in this application or interview: only you can answer. The agent and the bot use AI to fill forms, "
                        "so skip this job if the statement would not be true", "ai_use")
+        if IN_USA_RE.search(full) and options and self.facts.saved.get(norm(label)) is None and self.facts.place().get("country") == "United States":
+            idx = pick_option(options, "Yes")
+            if idx is not None:
+                return Answer(options[idx], "facts", idx)
+        if cat == "location" and not options and self.facts.saved.get(norm(label)) is None and re.search(r"example\W+[A-Z][a-z. ]+, [A-Z]{2}\b", full, re.I) \
+                and (at := self.facts.place()).get("abbr"):
+            return Answer(f"{at['city']}, {at['abbr']}", "facts")      # Example: "Chicago, IL"
         many = kind == "checkbox" and len(options) > 1
         value = self.facts.saved.get(norm(label))
         if many:                                     # the user ticked several boxes on the card

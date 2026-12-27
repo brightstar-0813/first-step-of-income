@@ -115,3 +115,16 @@ def test_taleo_and_oracle_confirmations_count_as_sent():
     assert SENT_RE.search("Thank you for your online job submission and for your interest")
     assert SENT_RE.search("Application submitted: You're all set, Test!")
     assert not SENT_RE.search("Review and Submit. Thank you for your interest")
+
+
+def test_breezy_asks_where_the_person_lives():
+    a = Answerer(Facts({"state": "New York", "profile": {"location": "New York, United States", "zip": "11223"}}))
+    q = {"kind": "radio", "label": "Are you located in the United States?*",
+         "options": ["Yes - I am located in the USA.", "Not Currently - I am interested in relocation.", "No - I am NOT interested in relocation."]}
+    assert a.decide(q).option == 0
+    assert not isinstance(Answerer(Facts({"profile": {"location": "Toronto, Ontario, Canada"}})).decide(q), Answer)
+    assert a.decide({"kind": "text", "label": 'Please write where you are currently located. Example: "Chicago, IL"*'}).value == "New York, NY"
+    assert a.decide({"kind": "text", "label": "Please write your zip code.*"}).value == "11223"
+    assert a.lives_wrong({**q, "empty": False, "value": q["options"][2]}) and not a.lives_wrong({**q, "empty": False, "value": q["options"][0]})
+    assert not a.lives_wrong({**q, "empty": True, "value": q["options"][0]})
+    assert not a.lives_wrong({**q, "label": "Are you willing to relocate?", "empty": False, "value": q["options"][2]})
