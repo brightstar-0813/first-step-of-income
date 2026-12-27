@@ -48,7 +48,7 @@ test("the runner uses both limits", () => {
 
 test("a frame that never loads does not hold the injection; loaded frames still get the script", async () => {
   const calls = [];
-  const run = (stuck, frames) => {
+  const run = (stuck, frames, tab = 7) => {
     calls.length = 0;
     globalThis.chrome = { scripting: { executeScript: (d) => {
       calls.push(d);
@@ -56,15 +56,22 @@ test("a frame that never loads does not hold the injection; loaded frames still 
       if (d.injectImmediately) return Promise.resolve(frames);
       return stuck ? never() : Promise.resolve([{ frameId: 0 }, { frameId: 4 }]);
     } } };
-    return injectAllFrames(7, ["a.js"], 20);
+    return injectAllFrames(tab, ["a.js"], 20);
   };
   assert.deepEqual(await run(false), [{ frameId: 0 }, { frameId: 4 }]);
   assert.equal(calls.length, 1);
   const frames = [{ frameId: 0, result: "complete" }, { frameId: 3, result: "loading" }, { frameId: 5, result: "interactive" }];
   assert.deepEqual(await run(true, frames), [{ frameId: 0 }, { frameId: 5 }]);
   assert.deepEqual(calls[2].files, ["a.js"]);
-  await assert.rejects(run(true, []), FillStalledError);
+  await run(true, frames);
+  assert.ok(calls.length === 2 && calls[0].injectImmediately); // the same tab is not waited for again
+  await assert.rejects(run(true, [], 8), FillStalledError);
   globalThis.chrome = { scripting: { executeScript: async () => { throw new Error("No tab"); } } };
-  await assert.rejects(injectAllFrames(7, ["a.js"], 20), /^Error: No tab$/);
+  await assert.rejects(injectAllFrames(9, ["a.js"], 20), /^Error: No tab$/);
   delete globalThis.chrome;
+});
+
+test("the runner knows the current page script, so it is not injected again at every step", () => {
+  const build = (file, name) => new RegExp(`const ${name} = "([^"]+)"`).exec(readFileSync(new URL(file, import.meta.url), "utf8"))[1];
+  assert.equal(build("../autofill-runner.js", "AUTOFILL_SCRIPT_BUILD"), build("../content/autofill.js", "SCRIPT_BUILD"));
 });

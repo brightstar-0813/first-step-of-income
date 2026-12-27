@@ -154,7 +154,8 @@ import { applyStallToSummary, injectAllFrames, limitPageFill, runFillStep } from
 const LAST_DOCS_KEY = "last_generated_docs";
 const JOB_DOCS_KEY = "job_generated_docs";
 const MAX_JOB_DOCS = 40;
-const AUTOFILL_SCRIPT_BUILD = "2026-11-12.dice-qa-deep01";
+/** Same as SCRIPT_BUILD in content/autofill.js, else every step injects the script again (tests/fill-limit.test.js). */
+const AUTOFILL_SCRIPT_BUILD = "2026-12-22.wait-until";
 const APPLY_SETTLE_MS = 2200;
 const LAST_APPLY_TAB_KEY = "last_apply_tab_id";
 /** Persisted Custom Q&A engine: openai | chatgpt | codex (batch Dice recovery reads this). */

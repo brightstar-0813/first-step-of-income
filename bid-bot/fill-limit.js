@@ -32,14 +32,20 @@ async function limited(promise, ms, message) {
 
 /** One embedded frame that never finishes loading (Built In, 2026-12-26) keeps an all-frames injection waiting for ever. */
 export const FRAME_WAIT_MS = 8000;
+/** Such a page is not waited for again at every step. */
+const STALL_MEMORY_MS = 60 * 1000;
+const stalledTabs = new Map();
 
 /** Inject files into every frame; when that stalls, into the frames that have loaded. Rejects like executeScript otherwise. */
 export async function injectAllFrames(tabId, files, ms = FRAME_WAIT_MS) {
   const run = (details) => limited(chrome.scripting.executeScript(details), ms, "The page's frames did not finish loading");
-  try {
-    return await run({ target: { tabId, allFrames: true }, files });
-  } catch (err) {
-    if (!(err instanceof FillStalledError)) throw err;
+  if (!(Date.now() - stalledTabs.get(tabId) < STALL_MEMORY_MS)) {
+    try {
+      return await run({ target: { tabId, allFrames: true }, files });
+    } catch (err) {
+      if (!(err instanceof FillStalledError)) throw err;
+      stalledTabs.set(tabId, Date.now());
+    }
   }
   const seen = await run({ target: { tabId, allFrames: true }, injectImmediately: true, func: () => document.readyState });
   const frameIds = (seen || []).filter((r) => r?.result && r.result !== "loading").map((r) => r.frameId);

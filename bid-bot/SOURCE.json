@@ -1,10 +1,10 @@
 {
   "repo": "https://github.com/brightstar-0813/brightstar-bid-bot.git",
   "ref": "develop",
-  "commit": "7b619acd1dc6d3bf639c20dc53f5a75de7872fa2",
-  "commit_date": "2026-12-26T18:02:57-08:00",
-  "subject": "One frame that never loads no longer holds the autofill script injection",
+  "commit": "36e28dfc179932589f70103a5632167694194a71",
+  "commit_date": "2026-12-26T18:19:36-08:00",
+  "subject": "Recognise the current page script again, do not wait twice for a page with a stuck frame",
   "version": "1.9.7",
   "files": 324,
-  "synced": "2026-12-27T02:03:13+00:00"
+  "synced": "2026-12-27T02:19:55+00:00"
 }
