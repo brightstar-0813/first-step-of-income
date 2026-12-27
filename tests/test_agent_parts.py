@@ -357,3 +357,34 @@ def test_batch_controls_open_the_bid_tab_and_report_no_effect(tmp_path, _fast):
         run(dead.set_mode("person-a", "apply", by_user=True))
     with pytest.raises(RuntimeError, match="auto submit"):
         run(dead.set_submit("person-a", True, by_user=True))
+
+
+def test_a_sleeping_tab_is_woken_once():
+    import asyncio
+    from fsoi.agent.actuator import Page
+
+    class Cdp:
+        awake, sent = False, []
+
+        async def attach(self, target):
+            return "s"
+
+        async def detach(self, sid):
+            self.sent.append("detach")
+
+        async def evaluate(self, sid, js, timeout=None):
+            if not self.awake:
+                raise asyncio.TimeoutError
+            return "https://jobs.x.test/5"
+
+        async def send(self, method, params=None, **kw):
+            self.sent.append(method)
+            self.awake = params == {"targetId": "T"}
+
+    async def go():
+        for _ in range(2):
+            async with Page(c, "T") as p:
+                assert p.sid == "s"
+    c = Cdp()
+    asyncio.run(go())
+    assert c.sent == ["Target.activateTarget", "detach", "detach"]

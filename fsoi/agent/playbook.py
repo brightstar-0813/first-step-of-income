@@ -138,6 +138,10 @@ class Playbook:
             await p.front()
             if (await self._confirmed(p)):
                 return await self._finish(p, "already on a confirmation page")
+            here = await p.url() if self.accounts else ""
+            if site_of(here) and "/apply" in here and self.accounts.login(site_of(here)):
+                await p.goto(here)                   # its sign-in ends after a while, and then nothing on the page works
+                await self._loaded(p)
             opened = await self._open_form(p)
             if opened is not None:
                 return opened

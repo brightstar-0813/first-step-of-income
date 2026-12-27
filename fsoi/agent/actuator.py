@@ -42,8 +42,21 @@ class Page:
     async def __aenter__(self) -> "Page":
         self.sid = await self.cdp.attach(self.target_id)
         if self.check_url:
-            assert_not_linkedin(await self.url())
+            try:
+                assert_not_linkedin(await self._first_url())
+            except BaseException:
+                await self.__aexit__()
+                raise
         return self
+
+    async def _first_url(self) -> str:
+        """Chrome puts long unused tabs to sleep: such a page answers nothing until its tab is brought to the front."""
+        ask = lambda t: self.cdp.evaluate(self.sid, "location.href", timeout=t)
+        try:
+            return await ask(5) or ""
+        except asyncio.TimeoutError:
+            await self.cdp.send("Target.activateTarget", {"targetId": self.target_id})
+            return await ask(20) or ""
 
     async def __aexit__(self, *exc) -> None:
         if self.sid:

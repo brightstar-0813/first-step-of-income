@@ -6,6 +6,7 @@ import pytest
 
 from fsoi.agent import orchestrator as orch_mod
 from fsoi.agent.answers import Answer, Answerer, Ask, Facts, ai_use_statement, clear_choice, degree_choice, norm
+from fsoi.agent.autopilot import RETRY_AFTER
 from fsoi.agent.guards import PersonPolicy
 from fsoi.agent.lock import OperatorLocks
 from fsoi.agent.orchestrator import Orchestrator, find_apply_target, posting
@@ -502,4 +503,23 @@ def test_other_tabs_of_a_sent_job_close_too(world):
         assert world.closed == ["copy"]
         await world.orch._close_copies(P, 5, "https://jobs.x.test/careers")
         assert world.closed == ["copy"]
+    asyncio.run(go())
+
+
+def test_a_row_the_batch_paused_on_is_tried_again(world):
+    async def go():
+        world.rows[5]["aside"] = False
+        world.batch, world.status = "paused", "Row 5: No application tab found. Batch paused"
+        world.orch.set_mode(P, "drive")
+        clock = [1000.0]
+        world.orch.auto.clock = lambda: clock[0]
+        await world.tick()
+        n = len([c for c in world.calls if c[0] == "drive"])
+        world.agent.tasks.add(person=P, kind="handoff", title="Row 5: agent error", detail="TimeoutError", options=ROW_OPTIONS,
+                              target="T5", row=5, key=f"{P}:5:form")
+        await world.tick()
+        assert n == 1 and len([c for c in world.calls if c[0] == "drive"]) == 1      # not at once
+        clock[0] += RETRY_AFTER
+        await world.tick()
+        assert len([c for c in world.calls if c[0] == "drive"]) == 2
     asyncio.run(go())

@@ -199,7 +199,10 @@ class Orchestrator:
         if batch != "paused":
             return
         key = f"{batch}:{status[:120]}"
-        if self.seen.get(person) == key:
+        on = re.match(r"Row\s+(\d+)\s*:", status)     # paused on this row: nothing goes on until it is done, so try it again
+        cards = self._cards(person, int(on.group(1))) if on and mode == "drive" else []
+        if self.seen.get(person) == key and not (cards and int(on.group(1)) not in aside
+                                                 and self.auto.retry_due(person, int(on.group(1)), 0, cards[0])):
             return
         if RATE_RE.search(status):
             self.seen[person] = key
@@ -218,6 +221,7 @@ class Orchestrator:
             self.seen[person] = key
             return
         self.seen[person] = key
+        self.auto.tried(person, row, 0)
         self._spawn(person, row, lambda: self.drive_row(person, row))
 
     def _clear_old(self, person: str, batch: str) -> None:
