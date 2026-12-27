@@ -91,7 +91,8 @@ import {
   isLinkedInUrl,
   landedOnOtherJobListing,
   simplyHiredHopState,
-  boardHopHandoff
+  boardHopHandoff,
+  JOBICY_CLICK_DETAIL
 } from "./job-board-apply.js";
 import {
   isHimalayasSignInBlock,
@@ -4206,6 +4207,12 @@ export async function startMultiStepApplyOnTab(
         // Only the person can pass it: the background parks the site and goes on with other jobs.
         summary.status = "needs_review";
         summary.detail = PHONE_CHECK_DETAIL;
+        summary.tabId = currentTabId;
+        return summary;
+      }
+      if (!pick?.url && board.id === "jobicy") {
+        summary.status = "needs_review";
+        summary.detail = JOBICY_CLICK_DETAIL;
         summary.tabId = currentTabId;
         return summary;
       }

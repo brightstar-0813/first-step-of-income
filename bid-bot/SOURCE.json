@@ -1,10 +1,10 @@
 {
   "repo": "https://github.com/brightstar-0813/brightstar-bid-bot.git",
   "ref": "develop",
-  "commit": "36e28dfc179932589f70103a5632167694194a71",
-  "commit_date": "2026-12-26T18:19:36-08:00",
-  "subject": "Recognise the current page script again, do not wait twice for a page with a stuck frame",
+  "commit": "76853de69711ce9268042fe7a5a43b994abe679b",
+  "commit_date": "2026-12-27T04:29:24-08:00",
+  "subject": "Jobicy: stop at its Apply Now button instead of filling the My Profile page",
   "version": "1.9.7",
   "files": 324,
-  "synced": "2026-12-27T02:19:55+00:00"
+  "synced": "2026-12-27T12:30:36+00:00"
 }

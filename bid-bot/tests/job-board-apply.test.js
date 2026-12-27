@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 import { jobBoardFromUrl, pickBoardApplyUrl, isLinkedInUrl, boardHopHandoff } from "../job-board-apply.js";
 
 // Fixture HTML → the anchor list content/autofill.js `listApplyAnchors` hands the runner
@@ -26,8 +27,18 @@ test("job boards are recognised by host", () => {
   assert.equal(jobBoardFromUrl("https://www.simplyhired.com/job/abc123")?.id, "simplyhired");
   assert.equal(jobBoardFromUrl("https://builtin.com/job/sf-dev/123")?.id, "builtin");
   assert.equal(jobBoardFromUrl("https://www.builtinnyc.com/job/x")?.id, undefined);
+  assert.equal(jobBoardFromUrl("https://jobicy.com/my-profile#general")?.id, "jobicy");
   assert.equal(jobBoardFromUrl("https://job-boards.greenhouse.io/everway/jobs/1"), null);
   assert.equal(jobBoardFromUrl("not a url"), null);
+});
+
+test("Jobicy: its own pages are never followed or filled as an application", () => {
+  const page = "https://jobicy.com/jobs/12-dev";
+  const html = `<a href="/my-profile">Apply with your profile</a><button>Apply Now</button>`;
+  assert.equal(pickBoardApplyUrl(page, anchorsFromHtml(html, page)), null);
+  const runner = readFileSync(new URL("../autofill-runner.js", import.meta.url), "utf8");
+  const stop = runner.indexOf('board.id === "jobicy"');
+  assert.ok(stop > 0 && stop < runner.indexOf("let probe = await getApplyActionFromTab(currentTabId)", stop));
 });
 
 test("SkipTheDrive: Apply for this position → employer Greenhouse URL", () => {

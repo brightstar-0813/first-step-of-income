@@ -19,8 +19,16 @@ import { applySiteFromUrl, applySiteLabel, isEmployerAtsSite } from "./ats/adapt
 const BOARDS = [
   { id: "skipthedrive", label: "SkipTheDrive", host: /(^|\.)skipthedrive\.com$/i },
   { id: "simplyhired", label: "SimplyHired", host: /(^|\.)simplyhired\.(com|ca|co\.uk|com\.au)$/i },
-  { id: "builtin", label: "Built In", host: /(^|\.)builtin\.com$/i }
+  { id: "builtin", label: "Built In", host: /(^|\.)builtin\.com$/i },
+  { id: "jobicy", label: "Jobicy", host: /(^|\.)jobicy\.com$/i }
 ];
+
+/**
+ * Jobicy draws its "Apply Now" as a button without an address in a closed part of the page; it answers only to a
+ * person's click. Nothing on Jobicy itself is an application: its My Profile page was filled as one (Cresta, 2026-12-26).
+ */
+export const JOBICY_CLICK_DETAIL =
+  "Jobicy opens the employer's form only through its Apply Now button — press it on the job page, then continue there.";
 
 /** Hosts a board apply link must never lead to. */
 const NEVER_FOLLOW_HOSTS = [/(^|\.)linkedin\.com$/i, /(^|\.)indeed\.com$/i, /(^|\.)lnkd\.in$/i];
