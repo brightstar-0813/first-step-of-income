@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  applyStallToSummary, FILL_STEP_LIMIT_MS, FillStalledError, limitPageFill, PAGE_FILL_LIMIT_MS, runFillStep
+  applyStallToSummary, FILL_STEP_LIMIT_MS, FillStalledError, injectAllFrames, limitPageFill, PAGE_FILL_LIMIT_MS, runFillStep
 } from "../fill-limit.js";
 
 const never = () => new Promise(() => {});
@@ -44,4 +44,27 @@ test("the runner uses both limits", () => {
   assert.match(src, /return runFillStep\(/);
   assert.match(src, /applyStallToSummary\(summary, err, currentTabId\)/);
   assert.ok(PAGE_FILL_LIMIT_MS < FILL_STEP_LIMIT_MS);
+});
+
+test("a frame that never loads does not hold the injection; loaded frames still get the script", async () => {
+  const calls = [];
+  const run = (stuck, frames) => {
+    calls.length = 0;
+    globalThis.chrome = { scripting: { executeScript: (d) => {
+      calls.push(d);
+      if (d.target.frameIds) return Promise.resolve(d.target.frameIds.map((frameId) => ({ frameId })));
+      if (d.injectImmediately) return Promise.resolve(frames);
+      return stuck ? never() : Promise.resolve([{ frameId: 0 }, { frameId: 4 }]);
+    } } };
+    return injectAllFrames(7, ["a.js"], 20);
+  };
+  assert.deepEqual(await run(false), [{ frameId: 0 }, { frameId: 4 }]);
+  assert.equal(calls.length, 1);
+  const frames = [{ frameId: 0, result: "complete" }, { frameId: 3, result: "loading" }, { frameId: 5, result: "interactive" }];
+  assert.deepEqual(await run(true, frames), [{ frameId: 0 }, { frameId: 5 }]);
+  assert.deepEqual(calls[2].files, ["a.js"]);
+  await assert.rejects(run(true, []), FillStalledError);
+  globalThis.chrome = { scripting: { executeScript: async () => { throw new Error("No tab"); } } };
+  await assert.rejects(injectAllFrames(7, ["a.js"], 20), /^Error: No tab$/);
+  delete globalThis.chrome;
 });

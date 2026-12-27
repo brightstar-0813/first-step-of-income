@@ -30,6 +30,23 @@ async function limited(promise, ms, message) {
   return out;
 }
 
+/** One embedded frame that never finishes loading (Built In, 2026-12-26) keeps an all-frames injection waiting for ever. */
+export const FRAME_WAIT_MS = 8000;
+
+/** Inject files into every frame; when that stalls, into the frames that have loaded. Rejects like executeScript otherwise. */
+export async function injectAllFrames(tabId, files, ms = FRAME_WAIT_MS) {
+  const run = (details) => limited(chrome.scripting.executeScript(details), ms, "The page's frames did not finish loading");
+  try {
+    return await run({ target: { tabId, allFrames: true }, files });
+  } catch (err) {
+    if (!(err instanceof FillStalledError)) throw err;
+  }
+  const seen = await run({ target: { tabId, allFrames: true }, injectImmediately: true, func: () => document.readyState });
+  const frameIds = (seen || []).filter((r) => r?.result && r.result !== "loading").map((r) => r.frameId);
+  if (!frameIds.length) throw new FillStalledError("The page's frames did not finish loading");
+  return run({ target: { tabId, frameIds }, injectImmediately: true, files });
+}
+
 export function limitPageFill(promise, ms = PAGE_FILL_LIMIT_MS) {
   return limited(promise, ms, `The form page did not respond for ${minutes(ms)}`);
 }

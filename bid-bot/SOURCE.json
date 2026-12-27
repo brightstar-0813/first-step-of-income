@@ -1,10 +1,10 @@
 {
   "repo": "https://github.com/brightstar-0813/brightstar-bid-bot.git",
   "ref": "develop",
-  "commit": "69e402982e632a797cfeef7ec76b97b73ce10456",
-  "commit_date": "2026-12-26T17:26:36-08:00",
-  "subject": "Park Built In while it wants a verified phone number, continue with other sites",
+  "commit": "7b619acd1dc6d3bf639c20dc53f5a75de7872fa2",
+  "commit_date": "2026-12-26T18:02:57-08:00",
+  "subject": "One frame that never loads no longer holds the autofill script injection",
   "version": "1.9.7",
   "files": 324,
-  "synced": "2026-12-27T01:27:11+00:00"
+  "synced": "2026-12-27T02:03:13+00:00"
 }

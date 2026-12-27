@@ -149,7 +149,7 @@ import {
 import { csvRowFromFolderName, folderFitsJob, folderSegment } from "./job-folder.js";
 import { skippedCoverFields } from "./resume-only-apply.js";
 import { PHONE_CHECK_DETAIL, tabStaysOnCheck, tabWantsPhone } from "./site-check.js";
-import { applyStallToSummary, limitPageFill, runFillStep } from "./fill-limit.js";
+import { applyStallToSummary, injectAllFrames, limitPageFill, runFillStep } from "./fill-limit.js";
 
 const LAST_DOCS_KEY = "last_generated_docs";
 const JOB_DOCS_KEY = "job_generated_docs";
@@ -1003,10 +1003,7 @@ async function ensureAutofillScript(tabId) {
   };
   if (await ping()) return;
   try {
-    await chrome.scripting.executeScript({
-      target: { tabId, allFrames: true },
-      files: ["content/ats-auth-hosts.js", "content/autofill.js"]
-    });
+    await injectAllFrames(tabId, ["content/ats-auth-hosts.js", "content/autofill.js"]);
   } catch {
     await chrome.scripting.executeScript({
       target: { tabId },
@@ -1039,10 +1036,7 @@ async function listTabFrameIds(tabId) {
   try {
     // Inject the real file rather than a `func` probe: enumerating frames this
     // way also guarantees the autofill script is present in each one.
-    const infos = await chrome.scripting.executeScript({
-      target: { tabId, allFrames: true },
-      files: ["content/ats-auth-hosts.js", "content/autofill.js"]
-    });
+    const infos = await injectAllFrames(tabId, ["content/ats-auth-hosts.js", "content/autofill.js"]);
     const ids = (infos || [])
       .map((row) => row.frameId)
       .filter((id) => typeof id === "number");
