@@ -19,7 +19,10 @@ async def no_wait(_s):
     ("https://jobicy.com/my-profile", "https://jobs.x.test/1", "T", [JOB, "https://jobs.x.test/1"], None),
     (JOB, "https://www.linkedin.com/jobs/1", "T", ["https://www.linkedin.com/jobs/1"], "linkedin"),
     (JOB, "https://other.test/", "someone else", [], "handoff"),
-    (JOB, "https://jobicy.com/sign-in", "T", [], "handoff")])
+    (JOB, "https://jobicy.com/sign-in", "T", [], "handoff"),
+    (JOB, "https://ads.test/?gclid=1", "T", [], "handoff"),                              # an advert is never opened as the form
+    (JOB, "https://stranger.test/1", "T", ["https://stranger.test/1", JOB], "handoff"),  # nor a page that does not name the company
+    (JOB + "#google_vignette", "https://jobs.x.test/1", "T", [JOB, "https://jobs.x.test/1"], None)])
 def test_jobicy_is_left_through_its_button(tmp_path, start, popup, opener, went, result):
     tabs, closed = [{"targetId": "T", "url": start}], []
 
@@ -35,6 +38,8 @@ def test_jobicy_is_left_through_its_button(tmp_path, start, popup, opener, went,
         at, gone = start, []
 
         async def run(self, name, *a):
+            if name == "page-text":
+                return {"text": "Join Acme as a Dev" if "x.test" in self.at else "Get the special report"}
             on = "jobicy.com" in self.at
             return {"board": {"site": "jobicy.com", "listing": "/jobs/" in self.at, "button": "#_w_12"}} if on else {}
 
@@ -53,7 +58,7 @@ def test_jobicy_is_left_through_its_button(tmp_path, start, popup, opener, went,
             return self.at
     p = Board()
     pb = Playbook(Cdp(), scripts=None, tasks=TaskStore(tmp_path / "t.json"), bot=None, answerer=None, person=P, row=1,
-                  job={"link": JOB}, target_id="T", submit_allowed=True, sleep=no_wait)
+                  job={"link": JOB, "company": "Acme, Inc."}, target_id="T", submit_allowed=True, sleep=no_wait)
     out = asyncio.run(pb._open_form(p))
     assert p.gone == went and (out and out.status) == result
     assert closed == (["N"] if opener == "T" else [])        # never a tab that something else opened

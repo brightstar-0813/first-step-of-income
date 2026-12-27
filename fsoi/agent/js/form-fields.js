@@ -14,7 +14,7 @@
   };
   walk(document, 0);
   const TEXT = new Set(['text', 'email', 'tel', 'url', 'number', 'date', 'search', 'month', '']);
-  const vis = e => e.offsetParent !== null || (e.type === 'file' && e.closest('label,div')?.offsetParent !== null);
+  const vis = e => e.offsetParent !== null || e.id === 'fileData-resume' && !!document.querySelector('#easyApplyForm') || (e.type === 'file' && e.closest('label,div')?.offsetParent !== null);
   const clean = t => (t || '').replace(/\s+/g, ' ').trim();
   const byId = (e, id) => { try { return e.getRootNode().getElementById?.(id) || e.ownerDocument.getElementById(id); } catch (x) { return null; } };
   // Ashby: the question and its "required" mark sit on the entry around the controls, not on the input.
@@ -163,6 +163,14 @@
     if (/_candidateSourceDescription$/.test(e.id)) f.question = 'How did you hear about this job? Additional Details';
     // Dayforce: Submit does not go on without this box, though nothing marks it as required.
     if (e.id === 'jobPostingApplication_userAcknowledged') f.required = true;
+    // Built In: the resume saved in the account is chosen already, its upload box is hidden, and the city comes from the account.
+    if (/(^|\.)builtin\.com$/i.test(location.hostname)) {
+      if (e.id === 'fileData-resume') { const said = clean(document.querySelector('#easyApplyForm input[name=resume]:checked')?.closest('label')?.innerText || document.querySelector('#easyApplyForm input[name=resume]:checked')?.closest('label')?.textContent);
+        Object.assign(f, { resume: '#fileData-resume', question: 'Resume/CV', required: true, swap: true, value: said,
+          fresh: [...document.querySelectorAll('#easyApplyForm label')].some(l => l.offsetParent && /^save this resume to my built in profile$/i.test(clean(l.innerText))),   // uploaded on this very page
+          empty: f.empty && !said }); }
+      if (e.id === 'locationDropdownInput-EasyApply') Object.assign(f, { town: true, value: e.value });
+    }
     // Dayforce refuses the slash of "N/A" in a name.
     if (/^jobPostingApplication_personalInfo_\w*name$/i.test(e.id)) Object.assign(f, { letters: true, empty: f.empty || e.value.includes('/') });
     // Breezy: the question stands above its controls; the chosen file's name stands on the Upload Resume button.
@@ -223,5 +231,5 @@
   }
   return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
     fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, full: f.full, required: f.required, empty: f.empty,
-      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, street: f.street, long: f.long, letters: f.letters, listed: f.listed, inputType: f.inputType })).slice(0, 120) };
+      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, street: f.street, long: f.long, letters: f.letters, swap: f.swap, fresh: f.fresh, town: f.town, listed: f.listed, inputType: f.inputType })).slice(0, 120) };
 }

@@ -1,7 +1,7 @@
 """Taleo's and Oracle's education / work lists, Oracle's address search and its questions."""
 from datetime import datetime
 
-from fsoi.agent.answers import Answer, Answerer, Ask, Facts, fully_remote, street_parts
+from fsoi.agent.answers import degree_choice, Answer, Answerer, Ask, Facts, fully_remote, street_parts
 from fsoi.agent.playbook import address_choice, row_posting
 
 JOBS = [{"company": "New Co", "title": "Lead", "start": "11/01/2024", "end": ""},
@@ -148,6 +148,18 @@ def test_embargo_countries_work_countries_pronouns_and_contact():
     assert a.lives_wrong({**p, "value": "male"}) and not a.lives_wrong({**p, "value": "he/him"}) and a.decide(p).value == "He/Him"
     c = {"kind": "checkbox", "label": "How should we communicate with you? *", "options": ["Email", "Phone Call", "WhatsApp"]}
     assert a.decide(c).option == 0
+
+
+def test_the_users_answer_and_the_real_degree_win_over_the_bots():
+    a = Answerer(Facts({"qa": [{"q": "highest degree", "a": "PhD, Computer Science"}]}, saved={"built an llm app": "1"}))
+    f = {"kind": "radio", "label": "Built an LLM app? *", "options": ["1", "2", "4"]}
+    assert a.entry_wrong({**f, "value": "4"}) and not a.entry_wrong({**f, "value": "1"}) and not a.entry_wrong({**f, "value": "4", "empty": True})
+    e = {"kind": "radio", "label": "What is your highest level of completed education? *",
+         "options": ["High School Diploma", "Associate Degree", "Bachelor's Degree", "Master's Degree or Higher"]}
+    if isinstance(a.decide(e), Answer):
+        assert a.decide(e).option == 3
+    assert degree_choice(e["options"], "PhD") == 3 and degree_choice(["Bachelor's Degree", "Master's Degree"], "PhD") is None
+    assert a.lives_wrong({**e, "value": "Bachelor's Degree"}) == isinstance(a.decide(e), Answer)
 
 
 def test_dayforce_choices_and_the_employer_of_an_imported_job():

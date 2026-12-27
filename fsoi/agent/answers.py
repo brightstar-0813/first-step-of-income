@@ -380,6 +380,9 @@ def degree_choice(options: list[str], value: str) -> int | None:
     level = lambda s: next((n for n, rx in enumerate(DEGREES) if rx.search(norm(s))), None)
     want = level(value)
     same = [i for i, o in enumerate(options or []) if want is not None and level(o) == want]
+    if not same and want in (0, 2, 3):               # "Master's Degree or Higher" holds a PhD as well
+        up = [(level(o), i) for i, o in enumerate(options or []) if level(o) is not None and level(o) >= want and re.search(r"\bor (higher|above)\b", o, re.I)]
+        return min(up)[1] if up else None
     return same[0] if len(same) == 1 else None
 
 
@@ -537,7 +540,7 @@ class Answerer:
         if f.get("kind") == "text":
             if not (WORK_COUNTRIES_RE.search(full) and said in ("yes", "no") or classify(full) == "pronouns" and said in ("male", "female", "man", "woman")):
                 return False
-        elif not (f.get("kind") == "radio" and IN_USA_RE.search(full) or f.get("kind") in ("radio", "select", "combobox") and EMBARGO_RE.search(full)):
+        elif not (f.get("kind") == "radio" and (IN_USA_RE.search(full) or re.search(r"\bhighest\b.{0,30}\b(education|degree)\b", full, re.I)) or f.get("kind") in ("radio", "select", "combobox") and EMBARGO_RE.search(full)):
             return False
         ans = self.decide(f)
         return isinstance(ans, Answer) and norm(ans.value) != norm(f["value"])
@@ -545,7 +548,7 @@ class Answerer:
     def entry_wrong(self, f: dict) -> bool:
         """Filled in, but not with the user's own answer to this very question, or not with what the resume says for this entry."""
         own = self.facts.saved.get(norm(f.get("label") or ""))
-        if own and f.get("kind") == "combobox" and f.get("value") and not f.get("near"):
+        if own and f.get("kind") in ("combobox", "radio") and f.get("value") and not f.get("empty") and not f.get("near"):
             return pick_option([f["value"]], own) is None
         what = re.sub(r"^.*?:\W*", "", f.get("label") or "")
         if not f.get("near") or not f.get("value") or not f["near"]["name"].lower().startswith("education"):

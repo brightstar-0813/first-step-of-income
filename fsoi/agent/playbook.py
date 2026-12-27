@@ -31,9 +31,21 @@ from .guards import GuardViolation, is_linkedin
 
 log = logging.getLogger("fsoi.playbook")
 
-NEXT_RE = r"^(next|continue|save (and|&) continue|save (and|&) next|next step|proceed|review( application)?|continue to next step)$"
+NEXT_RE = r"^(next|continue|continue to (contact information|resume|(employer |self identification )?questions|self identification|review)|save (and|&) continue|save (and|&) next|next step|proceed|review( (your )?application)?|continue to next step)$"
 SUBMIT_RE = r"^(submit( application| my application| your application)?|send( my)? application|finish|complete application)$"
 APPLY_RE = r"^apply( now)?$"         # only without a real Submit: on Greenhouse it is a link at the top that jumps to the form
+
+ATS_HOST_RE = re.compile(r"(^|\.)(greenhouse\.io|ashbyhq\.com|lever\.co|myworkdayjobs\.com|myworkdaysite\.com|workable\.com|applytojob\.com|icims\.com|smartrecruiters\.com|"
+                         r"bamboohr\.com|jobvite\.com|breezy\.hr|dayforcehcm\.com|taleo\.net|oraclecloud\.com|recruitee\.com|teamtailor\.com|rippling\.com|paylocity\.com|gem\.com)$", re.I)
+
+
+def is_advert(url: str) -> bool:
+    """The address of a bought click: a board's page can put an advert where its own button was."""
+    u = urlparse(url)
+    q = {k.lower(): v[0].lower() for k, v in parse_qs(u.query).items()}
+    return bool(re.search(r"(^|\.)(doubleclick\.net|googleadservices\.com|googlesyndication\.com)$", u.hostname or "", re.I)
+                or {"gclid", "gbraid", "wbraid", "dclid", "gad_source", "gad_campaignid"} & set(q) or q.get("utm_medium") in ("cpc", "ppc", "cpm", "display") and q.get("utm_source") in ("google", "bing", "facebook"))
+
 
 # Said on a page after sending, never in a posting (the check that runs without the user saying "Submitted").
 SENT_RE = re.compile(r"application (was |has been )?(successfully )?(received|submitted|sent)|"
@@ -166,6 +178,7 @@ class Playbook:
         self.panel = panel                       # False = the bot had its turn; only type the saved answers
         self.steps: list[str] = []
         self._old_code, self._code_used = "", False
+        self._own_resume = False
 
     def _label(self) -> str:
         return f"Row {self.row} · {self.job.get('company', '')} · {str(self.job.get('title', ''))[:60]}"
@@ -240,6 +253,20 @@ class Playbook:
                     tid = self._task("handoff", f"{site} needs an account",
                                      ACCOUNT_HELP, url=url)
                     return Outcome("handoff", "account needed", self.steps, tid)
+                if (urlparse(url).hostname or "") == "smartapply.indeed.com" and "/review" in urlparse(url).path:
+                    await p.front()                  # "Preparing review" ends only while the tab is seen
+                    for _ in range(15):
+                        if (await p.locate(text=SUBMIT_RE, css="button")).get("found"):
+                            break
+                        await self.sleep(2)
+                    if not self._own_resume:
+                        self._own_resume = await self._indeed_resume(p)
+                        if not self._own_resume:
+                            tid = self._task("handoff", "this row's resume could not be chosen on Indeed",
+                                             "Choose it on this tab (Edit beside Resume), then submit.", url=url)
+                            return Outcome("handoff", "no resume attached", self.steps, tid)
+                        panel_done = True            # back on the review, maybe by way of a page already filled in
+                        continue
                 left = await self._fill_rest(p, url)
                 if isinstance(left, Outcome):
                     return left
@@ -454,7 +481,22 @@ class Playbook:
             await self.sleep(5)
             board = (await p.run("form-summary") or {}).get("board") or {}
         if site == "jobicy.com":
-            board = {"link": await self._new_tab_link(p, board["button"])} if board.get("listing") and board.get("button") else {}
+            for _ in range(3):                       # a full-screen advert can lie over the button and take the click
+                if "google_vignette" in (at := await p.url()):
+                    await p.goto(at.split("#")[0])      # without the "#" part it loads anew
+                    await self.sleep(5)
+                    board = (await p.run("form-summary") or {}).get("board") or {}
+                if not (board.get("listing") and board.get("button")):
+                    board = {}
+                    break
+                if to := await self._new_tab_link(p, board["button"]):
+                    board = {"link": to}
+                    break
+                if "google_vignette" not in await p.url():
+                    board = {}
+                    break
+            else:
+                board = {}
         elif board.get("listing") and not board.get("link"):
             await p.click(css="button", text=r"^apply( now)?$")      # signed out it is a link to the sign-up page: left alone
             await self.sleep(3)
@@ -467,9 +509,24 @@ class Playbook:
             if is_linkedin(url):
                 return self._to_linkedin()
             if not (urlparse(url).hostname or "").endswith(site):
-                return None
+                if site != "jobicy.com" or await self._employers_page(p, url):
+                    return None
+                await p.goto(link)                   # nothing of the person is typed on a stranger's page
+                tid = self._task("handoff", "the job board led to a page of someone else", f"It opened {urlparse(url).hostname}: nothing was filled in there.", url=link)
+                return Outcome("handoff", "not the employer's page", self.steps, tid)
         tid = self._task("handoff", "the job board did not open the employer's form", url=await p.url())
         return Outcome("handoff", "no employer form", self.steps, tid)
+
+    async def _employers_page(self, p: Page, url: str) -> bool:
+        """A known form site, or a page whose address or text names this row's company."""
+        host = urlparse(url).hostname or ""
+        if is_advert(url):
+            return False
+        name = [w for w in norm(self.job.get("company") or "").split() if w not in ("inc", "llc", "ltd", "corp", "the", "co")]
+        if ATS_HOST_RE.search(host) or not name:
+            return bool(ATS_HOST_RE.search(host))    # a row without a company cannot be checked
+        text = norm(str((await p.run("page-text", 8000) or {}).get("text") or ""))
+        return "".join(name) in re.sub(r"[^a-z0-9]", "", url.split("?")[0].lower()) or re.search(rf"\b{re.escape(' '.join(name))}\b", text) is not None
 
     async def _new_tab_link(self, p: Page, css: str) -> str:
         """Press a button that opens the employer's page in a new tab; take its address and close that tab again, because
@@ -483,7 +540,7 @@ class Playbook:
             mine = next((t for t in await self.cdp.targets() if t["targetId"] not in old and t.get("openerId") == self.target_id), {})
             url = mine.get("url") or ""
             if url.startswith("https://") and not (urlparse(url).hostname or "").endswith("jobicy.com"):
-                link = url
+                link = "" if is_advert(url) else url
                 break
         if mine:
             await self.cdp.send("Target.closeTarget", {"targetId": mine["targetId"]})
@@ -668,6 +725,30 @@ class Playbook:
                 now = next((x for x in (await p.fields()).get("fields", []) if x.get("cover")), {})
                 ok = norm(now.get("value") or "") == norm(Path(letter).name)
                 self.steps.append("replaced the file in the cover letter box" if ok else "FAILED to replace the cover letter")
+        path = row_resume(self.job)
+        if path and (f := next((f for f in info.get("fields", []) if f.get("swap") and f.get("resume")), None)) \
+                and not (f.get("fresh") and norm(f.get("value") or "") == norm(Path(path).name)):     # every job's file has the same name
+            await p.choose_file(f["resume"], path)   # the account's own resume is not the one written for this job
+            for _ in range(8):
+                await self.sleep(2)
+                info = await p.fields()
+                if done := any(x.get("fresh") and norm(x.get("value") or "") == norm(Path(path).name) for x in info.get("fields", [])):
+                    break
+            self.steps.append("chose this row's resume" if done else "FAILED to choose this row's resume")
+            if not done:
+                tid = self._task("handoff", "this row's resume could not be chosen", "Choose it on this tab, then answer Submitted once it is sent.", url=url)
+                return Outcome("handoff", "no resume attached", self.steps, tid)
+        if keep := next((f for f in info.get("fields", []) if not f.get("empty") and re.match(r"save this resume to my", (f.get("options") or [""])[0], re.I)), None):
+            await p.click_field(keep["i"], 0)        # else the next job there would find this one's resume chosen
+            info = await p.fields()
+        if (f := next((f for f in info.get("fields", []) if f.get("town")), None)) and self.answerer.facts.place().get("city") \
+                and location_choice([f.get("value") or ""], self.answerer.facts.place()) is None:
+            ok = await self._town(p, f)
+            self.steps.append(f"{'chose' if ok else 'FAILED to choose'} the person's own city")
+            if not ok:
+                tid = self._task("handoff", "the city on the form is not the person's", f"It says {f.get('value') or 'nothing'}.", url=url)
+                return Outcome("handoff", "wrong city", self.steps, tid)
+            info = await p.fields()
         empty = missing(info.get("fields", []))
         if not self.held:
             empty += [f for f in info.get("fields", []) if f["kind"] == "text" and f.get("empty") and not f.get("required")
@@ -819,6 +900,48 @@ class Playbook:
         if f.get("search") and f.get("near"):        # a search with one hit is chosen by the site itself: is it the right one?
             return bool(now) and norm(now.get("value") or "") == norm(ans.value)
         return bool(now) and not now.get("empty")
+
+    async def _indeed_resume(self, p: Page) -> bool:
+        """Indeed sends the resume saved in the account; the user wants the one written for this job (2026-12-27).
+        Every job's file has the same name, so it is uploaded once in each run, whatever name stands there."""
+        path = row_resume(self.job)
+        if not path or not (await p.click(css="button", text=r"^edit resume$", settle=5)).get("clicked"):
+            return False
+        await p.click(css="button", text=r"^(use|upload) a different resume$", settle=3)
+        if not (await p.locate(css="[role=dialog]", text="choose a resume")).get("found"):
+            self.steps.append("no upload box for the resume")
+            return False
+        await p.choose_file('input[type=file][accept*=".pdf"]', path)
+        await self.sleep(4)
+        for _ in range(12):
+            await self.sleep(2)
+            text = str((await p.run("page-text", 3000) or {}).get("text") or "")
+            if re.search(rf"(?<![\w-]){re.escape(Path(path).name)}\s+Uploaded (just now|today|on {datetime.now():%b} {datetime.now().day}, {datetime.now().year})", text, re.I) \
+                    and not (await p.locate(css="[role=dialog]")).get("found"):
+                ok = await self._advance(p)
+                await self.sleep(5)
+                self.steps.append("chose this row's resume" if ok else "FAILED to go on after the resume")
+                return bool(ok)
+        self.steps.append("FAILED to choose this row's resume")
+        return False
+
+    async def _town(self, p: Page, f: dict) -> bool:
+        """Built In's city box: type the city and choose it from the list."""
+        at = self.answerer.facts.place()
+        if not await p.click_field(f["i"]):
+            return False
+        await p.select_all()
+        await p.type_text(at["city"])
+        for _ in range(4):
+            await self.sleep(1.5)
+            opts = (await p.run("menu-options") or {}).get("options") or []
+            idx = location_choice([o["text"] for o in opts], at)
+            if idx is not None and opts[idx]["inView"]:
+                await p.click_at(opts[idx]["x"], opts[idx]["y"])
+                await self.sleep(1.5)
+                now = next((x for x in (await p.fields()).get("fields", []) if x.get("town")), {})
+                return location_choice([now.get("value") or ""], at) is not None
+        return False
 
     async def _suggestion(self, p: Page, value: str, street: bool = False) -> bool:
         """Type a postal code (or street) and choose the suggestion with that code in the person's own country and state."""
