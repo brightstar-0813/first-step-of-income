@@ -619,7 +619,7 @@ class Playbook:
         empty = missing(info.get("fields", []))
         if not self.held:
             empty += [f for f in info.get("fields", []) if f["kind"] == "text" and f.get("empty") and not f.get("required")
-                      and norm(f["label"]) == "linkedin" and (self.answerer.facts.data.get("profile") or {}).get("linkedin")]
+                      and re.fullmatch(r"(your )?linkedin( profile)?( url| link)?", norm(f["label"])) and (self.answerer.facts.data.get("profile") or {}).get("linkedin")]
         # Ticked by the bot, maybe under a wrong label: a statement only the user can make is never sent like that.
         unsure = [f for f in info.get("fields", []) if not f.get("empty") and self.answerer.only_user(f)]
         for f in info.get("fields", []):             # the bot wrote something else there: the user's own answer counts
