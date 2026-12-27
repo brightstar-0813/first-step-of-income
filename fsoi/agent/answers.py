@@ -117,6 +117,13 @@ def applying_means(text: str) -> str | None:
     return "accept" if NDA_RE.search(text) and not ("?" in text and BOUND_RE.search(text)) else None
 
 
+_FORCES = r"\b(armed forces?|military|uniformed services?|public health service|service ?member)\b"
+OWN_FACTS = [(k, re.compile(p, re.I)) for k, p in (       # facts-file key, the yes / no question it answers
+    ("military_spouse", r"^\W*are you\b.{0,60}\b(spouse|partner)\b.*" + _FORCES),
+    ("military_service", r"^\W*(have|did) you (ever |previously )?serv(ed?|ing)\b.*" + _FORCES),
+    ("former_nda", r"^\W*are you (currently |presently )?(bound|subject|(a )?party)\b.*(\bnon.?disclosure\b|\bNDA\b|\bconfidentiality agreement)"))]
+
+
 def signs_by_name(label: str, full: str = "") -> bool:
     """A text box that is signed by typing one's name (the user's standing decision: the agent signs with the person's name).
     Not meant: the date beside it, initials, someone else's signature, or a question about signature products."""
@@ -478,6 +485,11 @@ class Answerer:
         cat, full = classify(label), f.get("full") or label
         if "?" not in full and cat != "sms" and AGREEMENT_RE.search(full):
             cat = "agreement"                        # said further down in a long statement
+        key = next((k for k, rx in OWN_FACTS if rx.search(full)), None)
+        if key and (own := self.facts.get(key)) and self.facts.saved.get(norm(label)) is None:
+            idx = pick_option(options, own) if options else None
+            if idx is not None or not options and kind != "checkbox":
+                return Answer(options[idx] if options else own, "facts", idx)
         means = applying_means(full) if self.facts.data.get("accept_agreements") is True and self.facts.saved.get(norm(label)) is None else None
         if means and options and (kind != "checkbox" or len(options) == 1):
             idx = pick_option(options, "No") if means == "no" else 0 if kind == "checkbox" else accept_choice(options)

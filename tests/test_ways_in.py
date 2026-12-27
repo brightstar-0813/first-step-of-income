@@ -238,3 +238,17 @@ def test_pay_ranges():
     from fsoi.agent.answers import range_choice
     assert [range_choice(PAY, v) for v in ("15000", "150000", "400000", "145000", "290000")] == [0, 2, 4, 2, None]
     assert range_choice(["$140k - $150k", "$150k - $160k"], "150000") == 1
+
+
+@pytest.mark.parametrize("label,options,key", [
+    ("Have you ever served in the Armed Force of the United States or United States Public Health Service? *",
+     ["Armed Forces of the United States", "USPHS", "No, I have not served"], "military_service"),
+    ("Are you a current spouse/domestic partner of a member of the US Armed Forces? *",
+     ["Yes - Active Duty Spouse/Partner", "Yes - Reservist Spouse/Partner", "No"], "military_spouse"),
+    ("Are you bound by a non-disclosure agreement with a former employer?", ["Yes", "No"], "former_nda")])
+def test_service_spouse_and_former_nda_come_from_the_facts(label, options, key):
+    from fsoi.agent.answers import Answer, Answerer, Ask, Facts
+    f = {"i": 0, "kind": "combobox", "label": label, "options": options, "required": True}
+    got = Answerer(Facts({key: "No"})).decide(f)
+    assert isinstance(got, Answer) and got.option == len(options) - 1
+    assert isinstance(Answerer(Facts({"accept_agreements": True})).decide(f), Ask)
