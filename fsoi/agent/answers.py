@@ -322,7 +322,7 @@ def pick_option(options: list[str], value: str, *, allow_any: bool = False) -> i
                 if re.match(r"i (do not |don t )?(consent|agree)\b", norm(o))}      # "I consent" / "I do not consent"
         if len(said) == len(cands) and list(said.values()).count(yesno) == 1:
             return next(i for i, x in said.items() if x == yesno)
-    starts = [i for i, o in cands if norm(o).startswith(v) or v.startswith(norm(o))]
+    starts = [i for i, o in cands if norm(o).startswith(v) or f"{v} ".startswith(f"{norm(o)} ")]        # "New York" is not "NE"
     if len(starts) == 1:
         return starts[0]
     word = [i for i, o in cands if re.search(rf"\b{re.escape(v)}\b", norm(o))]
@@ -381,6 +381,23 @@ def degree_choice(options: list[str], value: str) -> int | None:
     want = level(value)
     same = [i for i, o in enumerate(options or []) if want is not None and level(o) == want]
     return same[0] if len(same) == 1 else None
+
+
+def street_parts(address: str) -> tuple[str, str]:
+    """"12 Main St Apt 4B" -> street and unit, for forms that keep them in two boxes."""
+    m = re.match(r"(.*?)[\s,]+((?:apt|apartment|suite|ste|unit)\b.*|#.*)$", (address or "").strip(), re.I)
+    return (m.group(1), m.group(2)) if m and m.group(1) else ((address or "").strip(), "")
+
+
+REFERRED_RE = re.compile(r"^\W*were you referred\b", re.I)
+WORK_PLACE_RE = re.compile(r"\bable to meet the work.?location expectations?\b", re.I)
+
+
+def fully_remote(jd: str) -> bool:
+    """The posting itself says the job is remote, and nothing in its head says hybrid or on site."""
+    head = "\n".join((jd or "").splitlines()[:12])
+    said = re.search(r"\b(title|location|workplace( type)?|work(ing)? (type|arrangement))\b[^\n]*\bremote\b", head, re.I)
+    return bool(said) and not re.search(r"\bhybrid\b|\bon.?site\b", head, re.I)
 
 
 def range_choice(options: list[str], value: str) -> int | None:
@@ -460,6 +477,37 @@ class Answerer:
                                     (r"degree", "degree"), (r"field of study|major", "major")) if re.match(rx, what, re.I)), None)
         return same[0].get(key) or None if len(same) == 1 and key else None
 
+    def listed(self, f: dict, today: datetime | None = None) -> str | None:
+        """Taleo's lists start empty, so entry N is the Nth job or school of the resume, the newest first. None = not known;
+        "" = belongs empty (the end of the current job)."""
+        pr, at, today = self.facts.data.get("profile") or {}, f["listed"], today or datetime.now()
+        n, part = int(re.search(r"\d+$", at["name"])[0]), at["part"]
+        work = at["name"].startswith("Work")
+        rows = (pr.get("jobs") if work else pr.get("schools")) or []
+        if n > len(rows):
+            return None
+        x = rows[n - 1]
+        if part.endswith((".month", ".year")):
+            day = x.get("start" if part.startswith("Begin") else "end") or ""
+            if not day:
+                return "" if part.startswith("End") else None
+            when = datetime.strptime(day, "%m/%d/%Y")
+            return when.strftime("%b") if part.endswith(".month") else str(when.year)
+        if work:
+            return {"CurrentEmployer": "" if x.get("end") else "Yes", "Employer": x.get("company"), "JobFunction": x.get("title")}.get(part)
+        if part == "StudyLevel":
+            idx = degree_choice(f.get("options") or [], x.get("degree") or "")
+            return None if idx is None else f["options"][idx]
+        if part.startswith("UDFEducation_Did"):
+            return "Yes" if x.get("end") and datetime.strptime(x["end"], "%m/%d/%Y").year < today.year else None
+        return {"Institution": x.get("school"), "Program": (x.get("major") or "")[:50] or None}.get(part)
+
+    def tile_degree(self, text: str) -> str | None:
+        """The degree of the one school of the resume that this entry ("... New York University 01/2005 - 12/2009") is about."""
+        same = [x for x in (self.facts.data.get("profile") or {}).get("schools") or [] if norm(x["school"]) in norm(text)
+                and re.search(rf"\b{x['start'][-4:]}\b.*\b{x['end'][-4:]}\b", text)]
+        return same[0].get("degree") or None if len(same) == 1 else None
+
     def entry_wrong(self, f: dict) -> bool:
         """Filled in, but not with the user's own answer to this very question, or not with what the resume says for this entry."""
         own = self.facts.saved.get(norm(f.get("label") or ""))
@@ -487,6 +535,8 @@ class Answerer:
         cat, full = classify(label), f.get("full") or label
         if "?" not in full and cat != "sms" and AGREEMENT_RE.search(full):
             cat = "agreement"                        # said further down in a long statement
+        if cat == "unknown" and kind == "radio" and re.match(r"\W*are you (currently )?(subject to|bound by)\b", full, re.I) and classify(full) == "noncompete":
+            cat = "noncompete"                       # its example "(a non-compete ...)" stands at the end
         key = next((k for k, rx in OWN_FACTS if rx.search(full)), None)
         if key and (own := self.facts.get(key)) and self.facts.saved.get(norm(label)) is None:
             idx = pick_option(options, own) if options else None
@@ -538,6 +588,10 @@ class Answerer:
                 return Answer(options[same[0]], source, same[0])
         else:
             value = self.facts.qa(label)
+        if value is None and REFERRED_RE.search(label) and re.search(r"job board", self.facts.get("how_heard") or "", re.I):
+            value = "No"                             # found on a job board: nobody referred the person
+        if value is None and WORK_PLACE_RE.search(label) and norm(self.facts.get("work_arrangement") or "") == "remote" and fully_remote(jd_text):
+            value = "Yes"
         if value is None and re.search(r"\bphone (device )?type\b", label, re.I):
             idx = pick_option(options, "Mobile")
             return Answer(options[idx], "standard", idx) if idx is not None else Ask("which kind of phone", cat)
@@ -597,6 +651,8 @@ class Answerer:
             what = "EEO / self-ID" if cat in EEO else cat
             return Ask(f"{what} answer not in the person's facts", cat)
         if value is not None:
+            if options and cat == "identity" and norm(value) == norm(self.facts.place().get("state") or "") and self.facts.place()["abbr"] in options:
+                value = self.facts.place()["abbr"]      # a list of two-letter states
             if options:
                 idx = (relocate_choice(options, value) if cat == "relocate"
                        else location_choice(options, self.facts.place()) if cat == "location" and source != "you"

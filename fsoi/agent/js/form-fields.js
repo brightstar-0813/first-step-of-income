@@ -63,8 +63,16 @@
     }
     return '';
   };
+  // Taleo: a red star picture in the label is the only "required" mark, and the id names the entry and the field.
+  const taleo = /(^|\.)taleo\.net$/i.test(location.hostname);
+  const starred = e => { const id = e.id.replace(/\.(month|year)$/, '');
+    if ([...document.querySelectorAll('label .mandatory-img,label .requiredimg')].some(i => i.closest('label').htmlFor === id)) return true;
+    for (let s = e.closest('fieldset'), n = 0; s && n < 3; s = s.parentElement?.closest('fieldset'), n++) if (s.querySelector(':scope > legend .mandatory-img,:scope > legend .requiredimg')) return true;
+    return false; };
+  const listed = e => { const m = /-(\d+)-frm[-:]dv_cs_(education|experience)_(\w+?)(?:\.(month|year))?$/.exec(e.id);
+    return m && { name: `${m[2] === 'education' ? 'Education' : 'Work Experience'} ${+m[1] + 1}`, part: m[3] + (m[4] ? '.' + m[4] : '') }; };
   const fields = [], seen = new Set();
-  for (const r of roots) for (const e of r.querySelectorAll('input,select,textarea,spl-radio-group,[role=combobox],[data-automation-id^="formField"] button[aria-haspopup=listbox]')) {
+  for (const r of roots) for (const e of r.querySelectorAll('input,select,textarea,spl-radio-group,[role=combobox],ul.cx-select-pills-container[role=radiogroup],[data-automation-id^="formField"] button[aria-haspopup=listbox]')) {
     const choice = e.type === 'checkbox' && [...(entry(e)?.querySelectorAll('button[class*="_option_"]') || [])].some(vis);   // Ashby hides the box behind Yes / No
     if (seen.has(e) || !(vis(e) || choice)) continue;
     // react-select's own "required" helper; but Workable hides the real radio behind its YES / NO the same way
@@ -80,6 +88,11 @@
       const els = [...e.querySelectorAll('spl-radio')], box = e.closest('[data-test="question-container"]');
       if (els.length) f = { kind: 'radio', question: clean(box?.innerText).replace(/\s*\(definitions\)$/, '').slice(0, 1500), options: els.map(o => clean(o.getAttribute('label') || o.innerText)),
         empty: !els.some(o => o.checked || o.getAttribute('aria-checked') === 'true'), els, required: e.hasAttribute('required') };
+    }
+    else if (tag === 'ul') {                   // Oracle Recruiting: one button per answer
+      const els = [...e.querySelectorAll('button[role=radio]')];
+      if (els.length) f = { kind: 'radio', question: clean(e.getAttribute('aria-label')), options: els.map(o => clean(o.innerText)), els,
+        empty: !els.some(o => o.getAttribute('aria-checked') === 'true'), required: !!e.closest('.input-row')?.querySelector('.input-row__label--required') };
     }
     else if (tag === 'select') f = { kind: 'select', options: [...e.options].map(o => clean(o.text)).filter(Boolean).slice(0, 60),
       empty: !e.value || e.selectedIndex <= 0 && /select|choose|--/i.test(e.options[0]?.text || ''), els: [e] };
@@ -136,6 +149,16 @@
       if (isCombo && ac?.tagName === 'SPL-AUTOCOMPLETE' && /^location-/.test(ac.getAttribute('data-sr-id') || '')) Object.assign(f, { suggest: true, empty: !e.value || ac.classList.contains('ng-invalid') });
     }
     if (!f) continue;
+    // Oracle Recruiting's address: one of its suggestions has to be chosen, and that fills city, state and postal code.
+    if (e.closest('.geo-hierarchy-form-element') && /^(addressLine1|city|region2|postalCode)$/.test(e.name)) Object.assign(f, { required: true, ...(e.name === 'addressLine1' ? { suggest: true, street: true, empty: !e.value || !document.querySelector('.address-form input[name=city]')?.value } : {}) });
+    if (taleo) {
+      if (tag === 'select') f.empty = !e.value || e.value === '-1';
+      f.required = required || starred(e);
+      f.listed = listed(e) || undefined;
+      f.question = (f.question || labelOf(e)).replace(/\s*\.\s*Required$/i, '');
+      if (f.listed) Object.assign(f, { question: `${f.listed.name}: ${f.listed.part.startsWith('CurrentEmployer') ? 'Current Job' : /\./.test(f.listed.part) ? f.listed.part.replace(/^(Begin|End)Date\./, '$1 date ') : f.question}`,
+        value: f.empty ? '' : tag === 'select' ? clean(e.selectedOptions[0]?.text) : e.type === 'checkbox' ? 'Yes' : e.value });
+    }
     // SmartRecruiters' menu for several choices: the input stays empty, each choice is a tag beside it.
     for (let h = e.getRootNode().host, i = 0; h && i < 4 && f.kind === 'combobox'; h = h.getRootNode().host, i++) if (h.tagName === 'SPL-MULTISELECT-AUTOCOMPLETE') {
       const tags = [...(h.shadowRoot?.querySelectorAll('spl-tags-list') || [])].flatMap(l => [...(l.shadowRoot?.querySelectorAll('spl-tag[label]') || [])]).map(t => clean(t.getAttribute('label')));
@@ -179,5 +202,5 @@
   }
   return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
     fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, full: f.full, required: f.required, empty: f.empty,
-      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, inputType: f.inputType })).slice(0, 120) };
+      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, street: f.street, listed: f.listed, inputType: f.inputType })).slice(0, 120) };
 }

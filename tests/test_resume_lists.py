@@ -1,0 +1,117 @@
+"""Taleo's and Oracle's education / work lists, Oracle's address search and its questions."""
+from datetime import datetime
+
+from fsoi.agent.answers import Answer, Answerer, Ask, Facts, fully_remote, street_parts
+from fsoi.agent.playbook import address_choice, row_posting
+
+JOBS = [{"company": "New Co", "title": "Lead", "start": "11/01/2024", "end": ""},
+        {"company": "Old Co", "title": "Dev", "start": "09/01/2013", "end": "11/01/2024"}]
+SCHOOLS = [{"school": "State University", "degree": "PhD", "major": "Physics", "start": "01/01/2005", "end": "01/01/2009"},
+           {"school": "City College", "degree": "BS", "major": "Math", "start": "01/01/2000", "end": "01/01/2004"},
+           {"school": "City College", "degree": "MEng", "major": "Math", "start": "01/01/2004", "end": "01/01/2005"}]
+
+
+def who(**kw):
+    return Answerer(Facts({"profile": {"jobs": JOBS, "schools": SCHOOLS}, **kw}))
+
+
+def said(name, part, options=None):
+    return who().listed({"listed": {"name": name, "part": part}, "options": options}, datetime(2026, 1, 1))
+
+
+def test_taleo_entries_come_from_the_resume_in_order():
+    assert said("Education 1", "Institution") == "State University"
+    levels = ["Not Specified", "Bachelor's Degree", "Master's Degree", "Doctorate Degree"]
+    assert said("Education 1", "StudyLevel", levels) == "Doctorate Degree"
+    assert said("Education 2", "StudyLevel", levels) == "Bachelor's Degree"
+    assert said("Work Experience 1", "CurrentEmployer") == "Yes" and said("Work Experience 1", "EndDate.year") == ""
+    assert said("Work Experience 2", "CurrentEmployer") == "" and said("Work Experience 2", "EndDate.month") == "Nov"
+    assert said("Work Experience 2", "BeginDate.month") == "Sep" and said("Work Experience 2", "BeginDate.year") == "2013"
+    assert said("Work Experience 3", "Employer") is None
+
+
+def test_oracle_entry_is_matched_by_school_and_years():
+    assert who().tile_degree("Physics State University 01/2005 - 12/2009") == "PhD"
+    assert who().tile_degree("Math City College 01/2004 - 12/2005") == "MEng"
+    assert who().tile_degree("Math City College 01/1990 - 12/1994") is None
+
+
+def test_address_suggestion_must_be_in_the_same_state_and_postal_code():
+    opts = ["12 MAIN ST, LIBBY, MONTANA", "12 MAIN ST, AUSTIN, TEXAS, 78701", "12 MAIN ST CT, AUSTIN, TEXAS, 78701"]
+    at = {"state": "Texas", "abbr": "TX"}
+    assert street_parts("12 Main St Apt 4B") == ("12 Main St", "Apt 4B") and street_parts("12 Main St") == ("12 Main St", "")
+    assert address_choice(opts, "12 Main St", at, "78701") == 1
+    assert address_choice(opts, "12 Main St", at, "78702") is None and address_choice(opts, "12 Main St", at, "") is None
+
+
+def test_referral_place_and_restriction_questions():
+    yn = {"kind": "radio", "options": ["Yes", "No"]}
+    a = who(how_heard="Job board", work_arrangement="Remote", noncompete="No")
+    place = {**yn, "label": "Are you able to meet the work-location expectations stated in the job posting?"}
+    assert a.decide({**yn, "label": "Were you referred to by a current Acme employee?"}).value == "No"
+    assert isinstance(who(how_heard="Referral").decide({**yn, "label": "Were you referred to by a current Acme employee?"}), Ask)
+    assert a.decide(place, jd_text="Workplace: Remote\nDo things").value == "Yes"
+    assert isinstance(a.decide(place, jd_text="Do things, partly remote"), Ask)
+    assert not fully_remote("Title: Dev - Remote\nLocation: hybrid")
+    full = "Are you subject to any agreement or other restriction that may affect your work here (for example, a non-compete agreement)?"
+    assert a.decide({**yn, "label": full[:60], "full": full}) == Answer("No", "facts", 1)
+
+
+def test_saved_posting_is_read_only_from_the_rows_own_folder(tmp_path):
+    d = tmp_path / "X" / "7_1_Acme-Dev"
+    d.mkdir(parents=True)
+    (d / "jd.txt").write_text("Pay $1", encoding="utf-8")
+    job = {"csvRow": 7, "company": "Acme", "jobDir": "X/7_1_Acme-Dev", "link": "https://himalayas.app/x"}
+    assert row_posting(job, tmp_path) == "Workplace: Remote\nPay $1"
+    assert row_posting({**job, "csvRow": 8}, tmp_path) == ""
+
+
+def test_a_state_is_never_taken_for_another_ones_abbreviation():
+    a = Answerer(Facts({"state": "New York", "profile": {"location": "New York, United States"}}))
+    f = {"kind": "combobox", "label": "State"}
+    assert a.decide({**f, "options": ["NE", "NJ", "NY"]}).value == "NY"
+    assert isinstance(a.decide({**f, "options": ["NE", "NJ"]}), Ask)
+
+
+def test_taleo_gets_the_resume_beside_the_cover_letter(tmp_path, monkeypatch):
+    import asyncio
+
+    from fsoi.agent import playbook as pb
+    monkeypatch.setattr(pb, "row_resume", lambda job, **kw: str(tmp_path / "My_Resume.pdf"))
+    did = []
+
+    class Page:
+        files = [{"name": "My_Cover.pdf", "box": "#c0", "resume": False}]
+
+        async def run(self, name, *a):
+            if name == "page-text":
+                return {"text": "Relevant Files\n" + "\n".join(f["name"] for f in self.files)}
+            return {"input": "#file", "attach": "#attach", "files": [dict(f) for f in self.files]}
+
+        async def choose_file(self, css, path):
+            did.append((css, path[-13:]))
+
+        async def click(self, css, settle=0):
+            did.append(css)
+            if css == "#attach":
+                self.files = [*self.files, {"name": "My_Resume.pdf", "box": "#c1", "resume": False}]
+            elif css == "#c1":
+                self.files[1]["resume"] = True
+
+    async def go():
+        p, me = Page(), pb.Playbook(None, scripts=None, tasks=None, bot=None, answerer=None, person="x", row=1, job={},
+                                    target_id="T", submit_allowed=True)
+        url = "https://a.taleo.net/x"
+        assert await me._taleo_resume_missing(p, url) and not await me._taleo_resume_missing(p, "https://other.test/")
+        await me._taleo_files(p, await p.run("attached-files"))
+        assert me.steps == ["attached the resume"] and not await me._taleo_resume_missing(p, url)
+        await me._taleo_files(p, await p.run("attached-files"))          # a second visit changes nothing
+    asyncio.run(go())
+    assert did == [("#file", "My_Resume.pdf"), "#attach", "#c1"]
+
+
+def test_taleo_and_oracle_confirmations_count_as_sent():
+    from fsoi.agent.playbook import SENT_RE
+    assert SENT_RE.search("Thank you for your online job submission and for your interest")
+    assert SENT_RE.search("Application submitted: You're all set, Test!")
+    assert not SENT_RE.search("Review and Submit. Thank you for your interest")

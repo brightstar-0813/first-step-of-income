@@ -1,9 +1,14 @@
 async () => { // re-reads for up to ~4 s: Workday's "Application Submitted" dialog loads late (2026-11-29)
   // Ashby "Your application was successfully submitted" / "We have successfully received your application", Breezy "Application Submitted", Manatal "Thank you for your application!", Dice "on its way" + /wizard/success
   // Never a bare "thank you": Jobicy's menu has a "Thank You Email Generator" (2026-12-25).
-  const re = /.{0,80}((thank you|thanks) for (applying|submitting|your (application|interest|submission))|application (was |has been )?(successfully )?(received|submitted|sent)|we.ve received your application|we have received|successfully (submitted|received)|your application is on its way).{0,80}/i;
+  const re = /.{0,80}((thank you|thanks) for (applying|submitting|your ((online )?job )?(application|interest|submission))|application (was |has been )?(successfully )?(received|submitted|sent)|we.ve received your application|we have received|successfully (submitted|received)|your application is on its way).{0,80}/i;
   const urlOk = /\/wizard\/success(?:[/?#]|$)/i.test(location.href);
+  // Oracle Recruiting: "You're all set, <name>!", then the person's own page with the one application made today.
+  const oracle = () => { if (!/(^|\.)oraclecloud\.com$/i.test(location.hostname)) return null;
+    const t = document.body.innerText, set = t.match(/you.re all set, [^!\n]{1,60}!/i);
+    const today = new Date().toLocaleDateString('en-US'), on = [...t.matchAll(/applied on (\d{1,2}\/\d{1,2}\/\d{4})/gi)].filter(x => x[1] === today);
+    return set ? ['Application submitted: ' + set[0]] : /\/my-profile/i.test(location.pathname) && on.length === 1 ? ['Application submitted: ' + on[0][0]] : null; };
   let m = null;
-  for (let i = 0; i < 9 && !m && !urlOk; i++) { if (i) await new Promise((r) => setTimeout(r, 500)); m = document.body.innerText.match(re); }
+  for (let i = 0; i < 9 && !m && !urlOk; i++) { if (i) await new Promise((r) => setTimeout(r, 500)); m = document.body.innerText.match(re) || oracle(); }
   if (urlOk && !m) m = document.body.innerText.match(re);
   return { url: location.href.slice(0, 150), confirmed: urlOk || !!m, text: m?.[0] || (urlOk ? 'Dice /wizard/success' : undefined) }; }

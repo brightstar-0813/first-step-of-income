@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, urlparse
 from . import mail
 from .accounts import MAX_FAILS, Accounts, site_of
 from .actuator import Page
-from .answers import DECLINE_RE, PLACEHOLDER_RE, Answer, Answerer, Ask, classify, clear_choice, location_choice, norm
+from .answers import DECLINE_RE, PLACEHOLDER_RE, Answer, Answerer, Ask, classify, clear_choice, degree_choice, location_choice, norm, street_parts
 from .guards import GuardViolation, is_linkedin
 
 log = logging.getLogger("fsoi.playbook")
@@ -37,7 +37,7 @@ APPLY_RE = r"^apply( now)?$"         # only without a real Submit: on Greenhouse
 
 # Said on a page after sending, never in a posting (the check that runs without the user saying "Submitted").
 SENT_RE = re.compile(r"application (was |has been )?(successfully )?(received|submitted|sent)|"
-                     r"(thank you|thanks) for (applying|your application|submitting)|received your application|"
+                     r"(thank you|thanks) for (applying|your application|submitting)|received your application|(thank you|thanks) for your (online )?job (application|submission)|"
                      r"successfully submitted|/wizard/success", re.I)
 
 # What the user can do with a row's card. Every row has at most one open card (key ``row_key``).
@@ -74,19 +74,43 @@ def suggestion_choice(options: list[str], code: str, place: dict | None) -> int 
     return None
 
 
-def row_resume(job: dict, downloads: Path | None = None, what: str = "resume") -> str:
+def address_choice(options: list[str], address: str, place: dict | None, code: str) -> int | None:
+    """"12 MAIN ST, NEW YORK, NEW YORK, 11223": the same street exists in many towns, so state and postal code must fit."""
+    names = {norm(str((place or {}).get(k) or "")) for k in ("state", "abbr")} - {""}
+    same = [i for i, t in enumerate(options) for parts in [[norm(x) for x in t.split(",")]]
+            if parts[0] == norm(address) and code and norm(code) in parts[1:] and names & set(parts[1:])]
+    return same[0] if len(same) == 1 else None
+
+
+def row_folder(job: dict, downloads: Path | None = None) -> Path | None:
     """The resume the bot made for this very row. Row numbers repeat with every new list, so the folder comes from the bot's
     own link and must carry the row's number and company; anything unclear = no file."""
     rel = str(job.get("jobDir") or "").replace("\\", "/")
     name = rel.rsplit("/", 1)[-1]
     company = norm(str(job.get("company") or "")).split()
     if not rel or ".." in rel.split("/") or Path(rel).is_absolute() or not company:
-        return ""
+        return None
     if not re.match(rf"{re.escape(str(job.get('csvRow') or 'x'))}_", name) or company[0] not in norm(name).split():
-        return ""
+        return None
     folder = (downloads or Path.home() / "Downloads") / rel
-    files = [f for f in folder.glob("*.pdf") if re.search(what, f.name, re.I)] if folder.is_dir() else []
+    return folder if folder.is_dir() else None
+
+
+def row_resume(job: dict, downloads: Path | None = None, what: str = "resume") -> str:
+    folder = row_folder(job, downloads)
+    files = [f for f in folder.glob("*.pdf") if re.search(what, f.name, re.I)] if folder else []
     return str(files[0]) if len(files) == 1 else ""
+
+
+def row_posting(job: dict, downloads: Path | None = None) -> str:
+    """The job description the bot saved for this row: a form's own page often does not show pay or place."""
+    folder = row_folder(job, downloads)
+    try:
+        text = (folder / "jd.txt").read_text(encoding="utf-8", errors="replace")[:20000] if folder else ""
+    except OSError:
+        return ""
+    board = (urlparse(str(job.get("link") or "")).hostname or "").removeprefix("www.")
+    return f"Workplace: Remote\n{text}" if text and board == "himalayas.app" else text       # it lists remote jobs only
 
 
 def date_parts(value: str, parts: list[str]) -> list[str]:
@@ -177,7 +201,7 @@ class Playbook:
             opened = await self._open_form(p)
             if opened is not None:
                 return opened
-            panel_done, refused = not self.panel, 0
+            panel_done, refused, went_back = not self.panel, 0, False
             for step in range(self.max_steps):
                 summ = await p.run("form-summary") or {}
                 url = self.form_url = summ.get("url", "")
@@ -196,6 +220,8 @@ class Playbook:
                     return code
                 if summ.get("captchaSolved") and not missing((await p.fields()).get("fields", [])):
                     panel_done = True                # filled in before; the solved CAPTCHA is only good for two minutes
+                if (urlparse(url).hostname or "").endswith(".taleo.net") and await p.run("attached-files"):
+                    panel_done = True                # the agent does this page itself: the same file twice makes the site ask
                 if not panel_done and not summ.get("account"):       # never fill a sign-up or login page
                     await self._panel(p)
                     panel_done = True
@@ -233,6 +259,13 @@ class Playbook:
                         return Outcome("handoff", "Next refused: " + "; ".join(said)[:200], self.steps, tid)
                     panel_done = False           # new wizard page: let the bot fill it first
                     continue
+                if await self._taleo_resume_missing(p, url):
+                    if not went_back and (await p.click(css='a[title$="section: Attachments"]', settle=4)).get("clicked"):
+                        went_back = True
+                        self.steps.append("back to Attachments: the resume is missing")
+                        continue
+                    tid = self._task("handoff", "the resume could not be attached", "Attach it on this tab, then answer Retry row.", url=url)
+                    return Outcome("handoff", "no resume attached", self.steps, tid)
                 return await self._submit(p, url)
             tid = self._task("handoff", f"wizard did not end after {self.max_steps} steps", url=await p.url())
             return Outcome("handoff", "too many steps", self.steps, tid)
@@ -483,7 +516,90 @@ class Playbook:
         await p.click_panel("collapseBtn")           # it would cover the form's own buttons
         await self.sleep(0.5)
 
+    async def _entries(self, p: Page, url: str) -> None:
+        """Education and work lists that want the resume typed in: Taleo's empty ones, and Oracle's with "Fields to fix".
+        What stays open is found by the check that follows, or refused by the site."""
+        site = urlparse(url).hostname or ""
+        if site.endswith(".oraclecloud.com"):
+            for tile in await p.run("entry-tiles") or []:
+                degree = self.answerer.tile_degree(tile["text"])
+                if not degree or not (await p.click(css=tile["edit"], settle=2)).get("clicked"):
+                    self.steps.append(f"FAILED entry {tile['text'][:50]}")
+                    continue
+                f = next((x for x in (await p.fields()).get("fields", []) if x["label"] == "Degree" and x["kind"] == "radio"), None)
+                idx = degree_choice(f["options"], degree) if f else None
+                ok = idx is not None and await p.click_field(f["i"], idx)
+                await p.click(css="button.save-btn" if ok else "button.cancel-btn", settle=2)
+                left = [x["id"] for x in await p.run("entry-tiles") or []]
+                self.steps.append(f"{'filled' if ok and tile['id'] not in left else 'FAILED'} entry {tile['text'][:50]}")
+            return
+        if not site.endswith(".taleo.net"):
+            return
+        if at := await p.run("attached-files"):
+            return await self._taleo_files(p, at)
+        rows = lambda fs: {f["listed"]["name"] for f in fs if f.get("listed") and f["listed"]["name"].startswith("Work")}
+        fs = (await p.fields()).get("fields", [])
+        text = str((await p.run("page-text", 20000) or {}).get("text") or "") if rows(fs) else ""
+        want = re.search(r"\blist (\d) consecutive work", text, re.I)
+        jobs = len((self.answerer.facts.data.get("profile") or {}).get("jobs") or [])
+        for _ in range(min(int(want.group(1)) if want else 1, jobs) - len(rows(fs))):
+            n = len(rows(fs))
+            await p.click(text=r"^add work experience$", css="a,button,input[type=button]", settle=3)
+            fs = (await p.fields()).get("fields", [])
+            if len(rows(fs)) == n:
+                break
+        await self._shut(p, [x["label"] for x in fs if x.get("listed") and x["kind"] == "text" and x.get("value")][::-1])
+        for f in [x for x in fs if x.get("listed")]:
+            said = self.answerer.listed(f)
+            now = next((x for x in (await p.fields()).get("fields", []) if x["label"] == f["label"]), None)
+            if not said or not now or norm(now.get("value") or "") == norm(said):       # "End date" goes when the job is the current one
+                continue
+            ok = await self._apply(p, now, Answer(said, "facts", 0 if now["kind"] == "checkbox" else None))
+            if now["kind"] == "text":
+                await self.sleep(1.5)                # its suggestions come late, and leaving the box closes only a list that is there
+                await p.key("Tab")
+                await self.sleep(0.5)
+                await self._shut(p, [f["label"]] * 2)
+            await self.sleep(1.5 if now["kind"] == "checkbox" else 0.3)
+            now = next((x for x in (await p.fields()).get("fields", []) if x["label"] == f["label"]), {})
+            self.steps.append(f"{'filled' if ok and norm(now.get('value') or '') == norm(said) else 'FAILED'} {f['label'][:50]}")
+
+    async def _taleo_files(self, p: Page, at: dict) -> None:
+        """Attach this row's resume and mark it as the resume; the bot leaves only the cover letter there."""
+        path = row_resume(self.job)
+        name = Path(path).name
+        find = lambda a: next((f for f in (a or {}).get("files") or [] if path and f["name"] == name), None)
+        if path and not find(at):
+            await p.choose_file(at["input"], path)
+            await p.click(css=at["attach"], settle=5)
+            at = await p.run("attached-files")
+        mine = find(at)
+        if mine and not mine["resume"]:
+            await p.click(css=mine["box"], settle=2)
+            mine = find(await p.run("attached-files"))
+        self.steps.append("attached the resume" if mine and mine["resume"] else "FAILED to attach the resume")
+
+    async def _taleo_resume_missing(self, p: Page, url: str) -> bool:
+        """Taleo's last page lists what will be sent."""
+        name = Path(row_resume(self.job)).name
+        if not (urlparse(url).hostname or "").endswith(".taleo.net"):
+            return False
+        text = str((await p.run("page-text", 20000) or {}).get("text") or "")
+        return "Relevant Files" in text and (not name or name not in text)
+
+    async def _shut(self, p: Page, labels: list[str]) -> None:
+        """Close a list of suggestions that came after its box was left: go back into the box and leave it again."""
+        for label in labels:
+            if not (await p.run("menu-options") or {}).get("open"):
+                return
+            f = next((x for x in (await p.fields()).get("fields", []) if x["label"] == label), None)
+            if f and await p.click_field(f["i"]):
+                await self.sleep(1.5)
+                await p.key("Tab")
+                await self.sleep(0.5)
+
     async def _fill_rest(self, p: Page, url: str) -> Outcome | None:
+        await self._entries(p, url)
         info = await p.fields()
         # On a tab the bot does not hold nobody else attaches it, so there an optional box counts as well.
         if box := next((f["resume"] for f in info.get("fields", []) if f.get("resume") and f.get("empty")
@@ -514,9 +630,9 @@ class Playbook:
         wrong = [f for f in info.get("fields", []) if not f.get("empty") and self.answerer.entry_wrong(f)]
         if not empty and not unsure and not wrong:
             return None
-        jd = ""
+        jd = row_posting(self.job)
         try:
-            jd = (await p.run("page-text", 6000) or {}).get("text", "")
+            jd = jd or (await p.run("page-text", 6000) or {}).get("text", "")
         except Exception:  # noqa: BLE001
             pass
         asks = [f"{f['label'][:90]} — already answered on the page, but only you can answer this one" for f in unsure]
@@ -629,7 +745,7 @@ class Playbook:
             await p.type_keys(ans.value[:30])
             await p.key("Enter")
         elif f.get("suggest"):
-            if not await self._suggestion(p, ans.value):
+            if not await self._suggestion(p, ans.value, street=bool(f.get("street"))):
                 return False
         elif kind == "combobox":
             at = self.answerer.facts.place() if classify(f["label"]) == "location" and ans.source != "you" else None
@@ -645,8 +761,11 @@ class Playbook:
             return bool(now) and norm(now.get("value") or "") == norm(ans.value)
         return bool(now) and not now.get("empty")
 
-    async def _suggestion(self, p: Page, value: str) -> bool:
-        """Type a postal code and choose the suggestion with that code in the person's own country and state."""
+    async def _suggestion(self, p: Page, value: str, street: bool = False) -> bool:
+        """Type a postal code (or street) and choose the suggestion with that code in the person's own country and state."""
+        unit = ""
+        if street:
+            value, unit = street_parts(value)
         await p.select_all()
         await p.key("Backspace")               # the same text again would start no new search
         await self.sleep(1)
@@ -654,10 +773,15 @@ class Playbook:
         for _ in range(5):
             await self.sleep(1.5)
             opts = (await p.run("menu-options") or {}).get("options") or []
-            idx = suggestion_choice([o["text"] for o in opts], value, self.answerer.facts.place())
+            texts, at = [o["text"] for o in opts], self.answerer.facts.place()
+            idx = address_choice(texts, value, at, str((self.answerer.facts.data.get("profile") or {}).get("zip") or "")) if street \
+                else suggestion_choice(texts, value, at)
             if idx is not None and opts[idx]["inView"]:
                 await p.click_at(opts[idx]["x"], opts[idx]["y"])
                 await self.sleep(1)
+                two = next((x for x in (await p.fields()).get("fields", []) if norm(x["label"]) == "address line 2"), None) if unit else None
+                if two and two.get("empty") and await p.click_field(two["i"]):
+                    await p.type_text(unit)
                 return True
         await self._close_menu(p)
         return False
