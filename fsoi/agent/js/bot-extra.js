@@ -7,6 +7,7 @@ async (row) => {
   const m = status.match(/^Row\s+(\d+)\s*:/);
   const want = row ?? (m ? m[1] : null);
   const j = want == null ? null : (d.job_queue || []).find(x => String(x.csvRow) === String(want));
+  const firm = x => String(x?.company || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/ (inc|llc|ltd|corp|corporation|co|gmbh|plc)\b.*$/, '').trim();
   const tabs = [], otherHeld = [];
   for (const [id, h] of Object.entries(d.held_apply_tabs || {})) {
     if (want != null && String(h?.csvRow) !== String(want)) {
@@ -22,6 +23,8 @@ async (row) => {
     mode: d.batch_run_mode || (document.querySelector('#batchModeApply')?.getAttribute('aria-pressed') === 'true' ? 'apply' : 'generate'),
     batch: typeof d.batch_state === 'object' ? d.batch_state?.state : (d.batch_state || 'idle'),
     status, statusRow: m ? Number(m[1]) : null, heldTabs: tabs, otherHeld,
+    // Other jobs of this company that were sent or wait: one mail must not count for both.
+    siblings: j ? (d.job_queue || []).filter(x => x !== j && firm(x) === firm(j) && (x.applied || x.setAside)).length : 0,
     row: j && { csvRow: j.csvRow, company: j.company || '', title: String(j.title || '').slice(0, 120),
       link: j.jdLink || '', status: j.status, applied: !!j.applied, hand: !!j.skippedByHand, aside: !!j.setAside,
       error: j.error ? String(j.error).slice(0, 300) : '', jobDir: j.jobDir || '' } };

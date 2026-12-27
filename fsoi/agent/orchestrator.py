@@ -370,9 +370,11 @@ class Orchestrator:
             ctx = next((t.get("browserContextId") for t in targets if t["targetId"] == tid), None)
             mails = await mail.inbox(self.agent.cdp, self.agent.scripts, ctx)
             for row in rows if mails else []:
-                job = (await bot.extra(person, row)).get("row") or {}
+                extra = await bot.extra(person, row)
+                job = extra.get("row") or {}
                 if job and not job.get("applied"):
-                    waiting.append({"row": row, "company": job.get("company"), "title": job.get("title"), "at": at[row]})
+                    waiting.append({"row": row, "company": job.get("company"), "title": job.get("title"), "at": at[row],
+                                    "siblings": extra.get("siblings") or 0})
         except Exception as e:  # noqa: BLE001 — no mail tab, or it does not answer: the cards stay
             log.info("inbox not read: %s", type(e).__name__)
             return False

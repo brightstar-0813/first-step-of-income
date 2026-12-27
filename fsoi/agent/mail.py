@@ -138,7 +138,8 @@ FIRM_RE = re.compile(r"[,.]?\s*\b(inc|llc|ltd|corp|corporation|co|gmbh|plc|u s a
 
 def sent_rows(mails: list[dict], waiting: list[dict]) -> list[int]:
     """Waiting rows ({row, company, title, at}) an employer has confirmed by mail since the form was filled in: the person sent it.
-    The company must stand in the sender or the subject; with two waiting rows of one company the title decides."""
+    The company must stand in the sender or the subject; with another row of the same company, waiting or already sent,
+    the title decides: that row's mail says nothing about this one."""
     plain = lambda s: " ".join(re.sub(r"[^a-z0-9]+", " ", str(s or "").lower()).split())
     out = []
     for w in waiting:
@@ -148,7 +149,7 @@ def sent_rows(mails: list[dict], waiting: list[dict]) -> list[int]:
             head = plain(f"{m.get('from', '')} {m.get('subject', '')}")
             text = f"{m.get('subject', '')} {m.get('preview', '')}"
             if (m.get("when") or 0) > w["at"] and re.search(rf"\b{re.escape(firm)}\b", head) and SENT_RE.search(text) \
-                    and not NEGATIVE.search(text) and (len(twins) == 1 or plain(w.get("title")) in plain(text)):
+                    and not NEGATIVE.search(text) and (len(twins) == 1 and not w.get("siblings") or plain(w.get("title")) in plain(text)):
                 out.append(int(w["row"]))
                 break
     return out

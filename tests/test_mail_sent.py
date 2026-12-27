@@ -47,3 +47,9 @@ def test_account_link_takes_the_new_mail_not_the_old_one(monkeypatch):
 
     async def now(s): pass
     assert asyncio.run(mail.account_link(Cdp(), None, "acme.wd5.myworkdayjobs.com", None, old="old", sleep=now)) == "new"
+
+
+def test_a_mail_for_a_sent_job_does_not_count_for_the_next_one_at_that_company():
+    left = {**ROW, "siblings": 1}                    # the other job was sent: only this one still waits
+    assert mail.sent_rows([m("Thank you for applying to Red Hawk Technologies")], [left]) == []
+    assert mail.sent_rows([m("Thank you for applying to Red Hawk Technologies", preview="AI Engineer: we received your application")], [left]) == [32]
