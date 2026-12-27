@@ -183,7 +183,13 @@ FREE = ("I understand that the information I provide must be complete and accura
     ("Are you willing to sign our NDA?", "radio", ["Yes", "No"], "Yes"),
     ("Are you currently under contract with any other company?", "radio", ["Yes", "No"], "No"),
     ("Are you bound by a non-disclosure agreement with a former employer?", "radio", ["Yes", "No"], None),
-    ("I accept the NDA and authorize a criminal background check", "checkbox", ["I agree"], None)])
+    ("I agree that I am bound by my former employer's non-disclosure agreement", "checkbox", ["I agree"], "I agree"),
+    ("I accept the NDA and authorize a criminal background check", "checkbox", ["I agree"], "I agree"),
+    ("I consent to a credit check and a drug test", "checkbox", ["I agree"], "I agree"),
+    ("Are you willing to undergo a background check?", "radio", ["Yes", "No"], "Yes"),
+    ("Have you ever failed or refused to submit to a drug test?", "radio", ["Yes", "No"], None),
+    ("I do not consent to a background check", "checkbox", ["I agree"], None),
+    ("You declare that you have read and agree to the privacy notice of Acme. *", "checkbox", ["I agree"], "I agree")])
 def test_applying_means_the_nda_is_accepted_and_no_other_contract(label, kind, options, said):
     from fsoi.agent.answers import Answer, Answerer, Ask, Facts
     f = {"i": 0, "kind": kind, "label": label, "options": options, "required": True, "empty": True}
@@ -207,3 +213,28 @@ def test_the_agent_signs_with_the_persons_name(label, said):
     assert isinstance(Answerer(Facts({})).decide(f), Ask)
     near = {**f, "label": "Favorite color", "full": "Favorite color. This form takes an electronic signature"}
     assert isinstance(Answerer(Facts({"profile": {"name": "Test Person"}})).decide(near), Ask)
+
+
+PAY = ["Below $20,000/yr", "$131,000 - $140,000/yr", "$141,000 - $150,000/yr", "$151,000 - $175,000/yr", "$300k+/yr"]
+
+
+@pytest.mark.parametrize("label,options,said", [
+    ("Are you a current Acme, Beta or Gamma employee? *", ["Acme", "Beta", "No, I am not a current employee"], "No, I am not a current employee"),
+    ("Are you a current Acme or Oldplace employee? *", ["Acme", "Oldplace", "No, I am not a current employee"], None),
+    ("What is your total annual compensation expectation, including bonuses? *", PAY, "$141,000 - $150,000/yr"),
+    ("Do you have attachments to upload or links/URLs of your portfolios or work samples? *", ["Yes", "No"], "No"),
+    ("Gender *", ["Man", "Woman", "Non-Binary"], "Man"),
+    ("Where did you first see/hear about the vacancy? *", ["Expo 2019", "CreativeHeads Job Board", "Other Job Board"], "Other Job Board"),
+    ("Are you a current spouse/domestic partner of a member of the US Armed Forces? *", ["Yes - Active Duty", "No"], None)])
+def test_known_facts_in_the_words_of_the_menu(label, options, said):
+    from fsoi.agent.answers import Answer, Answerer, Facts
+    facts = Facts({"gender": "Male", "portfolio": "N/A", "salary_year": 150000, "how_heard": "Job board",
+                   "veteran": "I am not a protected veteran", "profile": {"name": "Test Person", "employer": "Oldplace"}})
+    got = Answerer(facts).decide({"i": 0, "kind": "combobox", "label": label, "options": options, "required": True}, company="Acme")
+    assert (got.value if isinstance(got, Answer) else None) == said
+
+
+def test_pay_ranges():
+    from fsoi.agent.answers import range_choice
+    assert [range_choice(PAY, v) for v in ("15000", "150000", "400000", "145000", "290000")] == [0, 2, 4, 2, None]
+    assert range_choice(["$140k - $150k", "$150k - $160k"], "150000") == 1

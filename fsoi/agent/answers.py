@@ -56,12 +56,12 @@ CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in
     ("veteran", r"veteran|military|armed forces|protected vet"),
     ("disability", r"disabilit"),
     ("orientation", r"sexual orientation|lgbt|transgender"),
-    ("applied_before", r"(previously|ever|before|past).{0,40}(appl|employ|contracted|work(ed)? ((full|part)[- ]?time )?(for|at|here|with))|"
+    ("applied_before", r"^\W*are you (a |an )?(current|existing) .{0,120}\bemployee\b|(previously|ever|before|past).{0,40}(appl|employ|contracted|work(ed)? ((full|part)[- ]?time )?(for|at|here|with))|"
                        r"(appl|employ|work(ed)?).{0,30}(before|previously|in the past)|former employee"),
     ("relatives", r"relative|family member|related to (any|an) (employee|someone)"),
     ("noncompete", r"non.?compete|non.?solicit|restrictive covenant"),
     ("client", r"(employed|work(ing)?) (by|for) (a |any )?(client|partner|customer|vendor)"),
-    ("how_heard", r"how did you (hear|find|learn)|where did you (hear|find|see)|referral source|source of (this )?application"),
+    ("how_heard", r"how did you (first )?(hear|find|learn)|where did you (first )?(hear|find|see)|referral source|source of (this )?application"),
     ("start_date", r"start date|when can you start|available to start|earliest (start|availability)|notice period|availability"),
     ("salary", r"salary|compensation|pay (expectation|requirement)|desired (pay|rate|wage)|expected (pay|rate)|rate expectation"),
     ("years", r"\byears?\b.{0,30}(experience|exp\b)|how (many|long).{0,30}(experience|worked|used)"),
@@ -98,18 +98,22 @@ STORY_RE = re.compile(r"\b(tell (us|me)|describe|share|walk (us|me) through|give
 NDA_RE = re.compile(r"\bnon.?disclosure\b|\bNDA\b|\bconfidentiality agreement", re.I)
 BOUND_RE = re.compile(r"\b(bound|subject|signed|existing|previous|former|current employer|party to|have you|violate|breach)\b", re.I)
 CONTRACT_RE = re.compile(r"\bunder (a |any )?contract (with|to) (any |an)?other\b", re.I)
-CHECKS_RE = re.compile(r"\b(background|credit|criminal)\b.{0,30}\b(check|report|record|histor|investigat)|\bdrug\b|\bmedical\b", re.I)
+CHECKS_RE = re.compile(r"\b(background|credit|criminal|reference)\b.{0,30}\b(check|report|screen|investigation)|\bdrug\b.{0,20}\b(test|screen)", re.I)
+CONSENT_RE = re.compile(r"\b(consent|agree|authori[sz]e|accept|willing|acknowledge|understand|submit to|undergo)\b", re.I)
+PRIVACY_RE = re.compile(r"\b(read|agree|accept|acknowledge|consent)\b.{0,80}\bprivacy (notice|policy|statement)\b", re.I)
 
 
 def applying_means(text: str) -> str | None:
-    """"accept" for the employer's NDA or a "not under contract with any other company" statement, "no" for the question
-    whether the person is under such a contract; None = neither, or mixed with a consent to checks."""
-    if CHECKS_RE.search(text):
-        return None
+    """"accept" for the employer's NDA, a consent to a background / credit / drug check, the privacy notice or a "not under
+    contract with any other company" statement; "no" for the question whether the person is under such a contract; None =
+    neither. What happened before ("have you ever failed a drug test?") is a fact, not a consent."""
     if m := CONTRACT_RE.search(text):
         if re.search(r"\bnot\b.{0,20}$", text[:m.start()], re.I) and "?" not in text:
             return "accept"
         return "no" if re.match(r"\W*are you (currently |presently )?$", text[:m.start()], re.I) else None
+    if (CHECKS_RE.search(text) and CONSENT_RE.search(text) or PRIVACY_RE.search(text)) and not re.search(
+            r"\b(have|has|did|were) you\b|\bever\b|\bnot (consent|agree|authori[sz]e|accept|willing)\b", text, re.I):
+        return "accept"
     return "accept" if NDA_RE.search(text) and not ("?" in text and BOUND_RE.search(text)) else None
 
 
@@ -370,6 +374,21 @@ def degree_choice(options: list[str], value: str) -> int | None:
     return same[0] if len(same) == 1 else None
 
 
+def range_choice(options: list[str], value: str) -> int | None:
+    """The yearly pay range the amount falls in ("$141,000 - $150,000/yr"); at a border, the range that starts there."""
+    if not re.fullmatch(r"\d{5,7}", value or ""):
+        return None
+    v, fits = int(value), []
+    for i, o in enumerate(options or []):
+        n = [float(a.replace(",", "")) * (1000 if k else 1) for a, k in re.findall(r"(\d[\d,]*(?:\.\d+)?)\s*(k)?", o, re.I)]
+        if len(n) == 2 and n[0] >= 1000 and n[0] <= v <= n[1]:
+            fits.append((n[0] != v, i))
+        elif len(n) == 1 and n[0] >= 1000 and (re.search(r"\+|\b(above|over|more)\b", o, re.I) and v >= n[0]
+                                               or re.search(r"\b(below|under|less|up to)\b", o, re.I) and v < n[0]):
+            fits.append((n[0] != v, i))
+    return min(fits)[1] if fits else None
+
+
 def language_choice(label: str, options: list[str], known: str) -> list[int]:
     """The person's programming languages (their resume's order) among the boxes, at most "up to N"."""
     names = [norm(o) for o in options or []]
@@ -550,6 +569,9 @@ class Answerer:
         if value is None and cat == "applied_before":
             was = norm(str((self.facts.data.get("profile") or {}).get("employer") or ""))
             here = next((w for w in norm(company).split() if len(w) > 3), "")
+            now = re.match(r"\W*are you (a |an )?(current|existing)\b", label, re.I)
+            if now and (not was or any(re.search(rf"\b{re.escape(w)}\b", norm(label)) for w in was.split() if len(w) > 3)):
+                return Ask("whether the person works there now", cat)
             if here and re.search(rf"\b{re.escape(here)}\b", was):
                 return Ask("the person's profile names this employer", cat)
         if value is None and cat not in BACKBONE:
@@ -562,9 +584,16 @@ class Answerer:
                 idx = (relocate_choice(options, value) if cat == "relocate"
                        else location_choice(options, self.facts.place()) if cat == "location" and source != "you"
                        else clear_choice(options, value) if source == "you"
+                       else pick_option(options, f"Other {value}") if cat == "how_heard" and norm(f"Other {value}") in map(norm, options)
                        else pick_option(options, value, allow_any=(cat == "how_heard")))
                 if idx is None and cat == "education" and re.search(r"\bdegree\b", label, re.I):
                     idx = degree_choice(options, value)
+                if idx is None and cat == "salary":
+                    idx = range_choice(options, value)
+                if idx is None and cat == "gender":
+                    idx = pick_option(options, {"male": "Man", "female": "Woman"}.get(norm(value), ""))
+                if idx is None and value == "N/A" and re.match(r"\W*do you have\b.*\b(portfolio|website|work samples)", label, re.I):
+                    idx = pick_option(options, "No")
                 if idx is None:
                     return Ask(f"no option fits {value!r}", cat, value)
                 return Answer(options[idx], source, idx)

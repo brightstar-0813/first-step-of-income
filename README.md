@@ -207,7 +207,7 @@ a = "Immediately"
 ```
 
 Contact details, address, school and employer come from the person's own profile in the bot. Optional one-time
-decisions in this file: `pronouns = "…"`, `portfolio = "N/A"`, `salary_year = 150000` and `accept_agreements = true` (also accepts the employer's NDA and "not under contract with any other company")
+decisions in this file: `pronouns = "…"`, `portfolio = "N/A"`, `salary_year = 150000` and `accept_agreements = true` (also accepts NDAs, privacy notices, background / credit / drug checks and "not under contract with any other company")
 (arbitration agreements and "I certify this is true" boxes; without it they are always asked).
 
 A job site that shows a bot check is parked by the bot before any document is written: one card and one open tab per
