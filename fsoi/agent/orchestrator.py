@@ -86,7 +86,8 @@ def find_apply_target(targets: list[dict], extra: dict, extension_id: str) -> st
     title, firm = " ".join(str(job.get("title") or "").lower().split()), str(job.get("company") or "").lower().split()
     if job.get("aside") and len(title) > 12 and firm:
         same = [t for t in pages if t.get("url") not in (extra.get("otherHeld") or [])
-                and title in " ".join(str(t.get("title") or "").lower().split()) and re.sub(r"\W", "", firm[0]) in str(t.get("title") or "").lower()]
+                and title in " ".join(str(t.get("title") or "").lower().split())
+                and re.sub(r"\W", "", firm[0]) in f"{t.get('title') or ''} {urlparse(t.get('url') or '').path}".lower()]
         if len(same) == 1:
             return same[0]["targetId"]
     return None

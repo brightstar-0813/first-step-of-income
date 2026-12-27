@@ -266,6 +266,9 @@ def test_a_form_closed_for_inactivity_is_found_again_by_its_title():
             for n in ("Mural", "Velocity")]
     row = {"title": "Staff Engineer - Velocity", "company": "Acme", "aside": True, "link": "https://himalayas.app/x"}
     assert find_apply_target(tabs, {"row": row, "heldTabs": [], "otherHeld": []}, "ext") == "Velocity"
+    tabs[1]["title"] = "Easy apply - Staff Engineer - Velocity - A Brand Of It"       # the employer is named in the address only
+    assert find_apply_target(tabs, {"row": row, "heldTabs": [], "otherHeld": []}, "ext") == "Velocity"
+    assert find_apply_target(tabs, {"row": {**row, "company": "Other"}, "heldTabs": [], "otherHeld": []}, "ext") is None
 
 
 @pytest.mark.parametrize("held,required,path,stops", [(False, False, "", True), (True, False, "", False), (False, False, "cv.pdf", False)])

@@ -51,14 +51,14 @@
   // SmartRecruiters: the question's words are spread over the shadow parts of the box around the control.
   const words = n => {
     if (n.nodeType === 3) return n.data;
-    if (n.nodeType !== 1 && n.nodeType !== 11 || /^(STYLE|SCRIPT|SVG|SPL-SELECT-OPTION|SPL-ICON|SPL-BUTTON)$/i.test(n.tagName || '') || n.getAttribute?.('role') === 'alert') return '';
+    if (n.nodeType !== 1 && n.nodeType !== 11 || /^(STYLE|SCRIPT|SVG|SPL-SELECT-OPTION|SPL-ICON|SPL-BUTTON|SPL-TAGS-LIST)$/i.test(n.tagName || '') || n.getAttribute?.('role') === 'alert') return '';
     if (n.tagName === 'SLOT' && n.assignedNodes().length) return n.assignedNodes().map(words).join(' ');
     return [...(n.shadowRoot || n).childNodes].map(words).join(' ');
   };
   const srQ = e => {
     for (let n = e.getRootNode().host, i = 0; n && i < 8; i++) {
       const box = n.closest('spl-checkbox,[data-test="question-container"]');
-      if (box) return clean(words(box)).replace(/\s*\d+ \/ \d+$/, '').slice(0, 1500);
+      if (box) return clean(words(box)).replace(/\s*(\d+ \/ \d+|Unselect all values)$/, '').slice(0, 1500);
       n = n.getRootNode().host;
     }
     return '';
@@ -123,6 +123,11 @@
       if (isCombo && ac?.tagName === 'SPL-AUTOCOMPLETE' && /^location-/.test(ac.getAttribute('data-sr-id') || '')) Object.assign(f, { suggest: true, empty: !e.value || ac.classList.contains('ng-invalid') });
     }
     if (!f) continue;
+    // SmartRecruiters' menu for several choices: the input stays empty, each choice is a tag beside it.
+    for (let h = e.getRootNode().host, i = 0; h && i < 4 && f.kind === 'combobox'; h = h.getRootNode().host, i++) if (h.tagName === 'SPL-MULTISELECT-AUTOCOMPLETE') {
+      const tags = [...(h.shadowRoot?.querySelectorAll('spl-tags-list') || [])].flatMap(l => [...(l.shadowRoot?.querySelectorAll('spl-tag[label]') || [])]).map(t => clean(t.getAttribute('label')));
+      Object.assign(f, { empty: !tags.length, value: tags.join(' | ') });
+    }
     seen.add(e);
     f.label = f.question || labelOf(e);
     if (tag === 'button' && f.kind === 'combobox') Object.assign(f, { value: f.empty ? '' : clean(e.innerText) });
