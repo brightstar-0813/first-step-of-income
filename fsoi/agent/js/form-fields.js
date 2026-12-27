@@ -24,6 +24,15 @@
   const marked = e => { const l = lead(e); return !!l && (l === e || (!!e.name && l.name === e.name)) && /(^|_|\s)required/i.test(title(e)?.className || ''); };
   // Workday: the question is the legend or label of the field around the control ("Select One Required" is the button's own).
   const wdQ = e => { const w = e.closest('[data-automation-id^="formField"]'); return clean(w?.querySelector('legend,label')?.innerText); };
+  // Workday: one entry of a list ("Education 2"). Which job or school it is says which answers belong there.
+  const entryOf = e => {
+    const g = e.closest('[role=group][aria-labelledby]:not([data-automation-id="dateInputWrapper"])');
+    const name = clean(byId(e, g?.getAttribute('aria-labelledby') || '')?.innerText);
+    if (!/^(work experience|education|languages?) ?\d+$/i.test(name)) return undefined;
+    const part = n => { const w = g.querySelector(`[data-automation-id="formField-${n}"]`);
+      return clean(w?.querySelector('[data-automation-id="selectedItem"]')?.innerText || [...(w?.querySelectorAll('input') || [])].map(x => x.value).find(Boolean)); };
+    return { name, title: part('jobTitle'), company: part('companyName'), school: part('school') || part('schoolName') };
+  };
   const labelOf = e => {
     const lb = e.getAttribute('aria-labelledby');
     const cands = [e.labels?.[0]?.innerText, lb && lb.split(/\s+/).map(id => byId(e, id)?.innerText || '').join(' '),
@@ -57,11 +66,7 @@
       // Workday date: Month / Day / Year boxes that are one answer.
       const all = [...e.closest('[data-automation-id="dateInputWrapper"]').querySelectorAll('input[role=spinbutton]')];
       all.forEach(x => seen.add(x));
-      // One entry of a list ("Work Experience 2"): which job or school it is says which dates belong there.
-      const g = e.closest('[role=group][aria-labelledby]:not([data-automation-id="dateInputWrapper"])'), nr = clean(byId(e, g?.getAttribute('aria-labelledby') || '')?.innerText);
-      const part = n => clean(g.querySelector(`[data-automation-id="formField-${n}"] input`)?.value || g.querySelector(`[data-automation-id="formField-${n}"] button, [data-automation-id="formField-${n}"] [data-automation-id="selectedItem"]`)?.innerText);
-      const near = /\d$/.test(nr) ? { title: part('jobTitle'), company: part('companyName'), school: part('school') || part('schoolName') } : undefined;
-      f = { kind: 'date', near, question: (near ? nr + ': ' : '') + (wdQ(e) || labelOf(e)), els: all, parts: all.map(x => clean(x.getAttribute('aria-label'))),
+      f = { kind: 'date', question: wdQ(e) || labelOf(e), els: all, parts: all.map(x => clean(x.getAttribute('aria-label'))),
         empty: all.some(x => !x.value && !/\d/.test(x.getAttribute('aria-valuetext') || '')), required: required || all.some(x => x.getAttribute('aria-required') === 'true') };
     }
     else if (tag === 'textarea') f = { kind: 'textarea', empty: !e.value, els: [e] };
@@ -87,6 +92,13 @@
     if (!f) continue;
     seen.add(e);
     f.label = f.question || labelOf(e);
+    const near = entryOf(e);
+    if (near) {
+      f.near = near; f.label = `${near.name}: ${f.label}`;
+      const w = e.closest('[data-automation-id^="formField"]');
+      if (tag === 'button') Object.assign(f, { value: f.empty ? '' : clean(e.innerText) });
+      if (w?.querySelector('[data-automation-id="multiSelectContainer"]')) Object.assign(f, { search: true, value: clean(w.querySelector('[data-automation-id="selectedItem"]')?.innerText) });
+    }
     f.required = f.required ?? required;
     if (!f.required && /\*\s*$/.test(f.label)) f.required = true;
     if (f.label.length > 160) { f.full = f.label; f.label = f.label.slice(0, 160); }   // what a long statement says at its end matters
@@ -107,5 +119,5 @@
   }
   return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
     fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, full: f.full, required: f.required, empty: f.empty,
-      options: f.options, parts: f.parts, near: f.near, inputType: f.inputType })).slice(0, 120) };
+      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, inputType: f.inputType })).slice(0, 120) };
 }

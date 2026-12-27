@@ -92,15 +92,29 @@ def test_disability_boxes_under_a_plain_heading():
     assert pick_option(["I do not want to answer"], "", allow_any=True) is None
 
 
-def test_dates_of_a_job_come_from_the_resume_entry_with_the_same_name():
+def test_entries_of_a_list_are_answered_from_their_own_resume_entry():
     jobs = [{"company": "Acme", "title": "Engineer", "start": "09/01/2009", "end": "10/01/2013"},
             {"company": "Acme", "title": "Director", "start": "10/01/2013", "end": ""}]
-    a = Answerer(Facts({"profile": {"jobs": jobs, "schools": [{"school": "MIT", "start": "01/01/2000", "end": "01/01/2001"},
-                                                              {"school": "MIT", "start": "01/01/1996", "end": "01/01/2000"}]}}))
-    ask = lambda label, **near: a.decide({"label": label, "kind": "date", "near": near})
+    schools = [{"school": "NYU", "degree": "PhD", "major": "CS", "start": "01/01/2005", "end": "01/01/2009"},
+               {"school": "MIT", "degree": "MEng", "major": "EE", "start": "01/01/2000", "end": "01/01/2001"},
+               {"school": "MIT", "degree": "BS", "major": "CS", "start": "01/01/1996", "end": "01/01/2000"}]
+    a = Answerer(Facts({"english": "fluent", "profile": {"jobs": jobs, "schools": schools, "school": "NYU", "degree": "PhD"}}))
+
+    def ask(label, kind="date", options=None, **near):
+        return a.decide({"label": label, "kind": kind, "options": options, "near": {"name": label.split(":")[0], **near}})
     assert ask("Work Experience 2: From*", company="Acme", title="Engineer").value == "09/01/2009"
     assert ask("Work Experience 2: To*", company="Acme", title="Engineer").value == "10/01/2013"
     assert ask("Work Experience 1: From*", company="Acme", title="Director").value == "10/01/2013"
     assert isinstance(ask("Work Experience 1: To*", company="Acme", title="Director"), Ask)      # still there
     assert isinstance(ask("Work Experience 3: From*", company="Acme", title="Manager"), Ask)
-    assert isinstance(ask("Education 1: From", school="MIT"), Ask)                                # two of them: unclear
+    degrees = ["Select One", "Associates", "Bachelors", "Certificate", "Doctorate", "JD", "Masters", "MBA", "Other"]
+    got = [ask(f"Education {n}: Degree*", "combobox", degrees).value for n in (1, 2, 3)]
+    assert got == ["Doctorate", "Masters", "Bachelors"]               # never the highest one for every school
+    assert [ask(f"Education {n}: School or University*", "combobox").value for n in (1, 2, 3)] == ["NYU", "MIT", "MIT"]
+    assert isinstance(ask("Education 4: Degree*", "combobox", degrees), Ask) and isinstance(ask("Education 1: Degree*", "combobox", degrees, school="MIT"), Ask)
+    levels = ["Select One", "Basic", "Fluent", "Intermediate"]
+    assert ask("Language 1: Read*", "combobox", levels).value == "Fluent" and ask("Language 1: Language*", "combobox", ["Akan", "English"]).value == "English"
+    assert isinstance(ask("Language 2: Read*", "combobox", levels), Ask)
+    wrong = lambda label, value: a.entry_wrong({"label": label, "value": value, "near": {"name": label.split(":")[0]}})
+    assert wrong("Education 2: Degree*", "Doctorate") and not wrong("Education 2: Degree*", "Masters")
+    assert wrong("Education 2: School*", "NYU") and not wrong("Education 3: School*", "MIT") and not wrong("Education 1: Degree*", "")

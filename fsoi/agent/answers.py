@@ -377,17 +377,37 @@ class Answerer:
         full = f.get("full") or f.get("label") or ""
         return ai_use_statement(" ".join([full, *(f.get("options") or [])])) or bool(STORY_RE.search(full))
 
-    def entry_date(self, f: dict) -> str | None:
-        """From / To of one job or school of the form's list, from the resume: only when exactly one entry there is the same."""
+    def entry(self, f: dict) -> str | None:
+        """The resume's answer for one field of "Work Experience 2", "Education 3" or "Language 1". A job is the one with the same
+        company and title; schools stand in the resume's order (two degrees of one school look alike). None = not clear."""
         near, pr = f["near"], self.facts.data.get("profile") or {}
-        if near.get("company"):
-            same = [x for x in pr.get("jobs") or [] if norm(x["company"]) == norm(near["company"]) and norm(x["title"]) == norm(near.get("title") or "")]
+        what, n = re.sub(r"^.*?:\W*", "", f.get("label") or ""), int(re.search(r"\d+$", near["name"])[0])
+        if near["name"].lower().startswith("language"):
+            if n != 1 or norm(self.facts.get("english") or "") != "fluent":
+                return None
+            return "English" if re.match(r"language", what, re.I) else "Fluent" if re.match(r"(read|speak|writ|overall|compre)", what, re.I) else None
+        if near["name"].lower().startswith("work"):
+            same = [x for x in pr.get("jobs") or [] if norm(x["company"]) == norm(near.get("company") or "")
+                    and norm(x["title"]) == norm(near.get("title") or "")]
         else:
-            same = [x for x in pr.get("schools") or [] if near.get("school") and norm(x["school"]) == norm(near["school"])]
-        part = re.search(r":\W*(from|start|first|to|end|last)\b", f.get("label") or "", re.I)
-        if len(same) != 1 or not part:
-            return None
-        return same[0]["start" if part.group(1).lower() in ("from", "start", "first") else "end"] or None
+            same = (pr.get("schools") or [])[n - 1:n]
+            if same and near.get("school") and norm(same[0]["school"]) != norm(near["school"]):
+                return None
+        key = next((k for rx, k in ((r"(from|start|first)\b", "start"), (r"(to|end|last)\b", "end"), (r"school|university|college", "school"),
+                                    (r"degree", "degree"), (r"field of study|major", "major")) if re.match(rx, what, re.I)), None)
+        return same[0].get(key) or None if len(same) == 1 and key else None
+
+    def entry_wrong(self, f: dict) -> bool:
+        """A degree or school that is filled in, but is not what the resume says for this entry."""
+        what = re.sub(r"^.*?:\W*", "", f.get("label") or "")
+        if not f.get("near") or not f.get("value") or not f["near"]["name"].lower().startswith("education"):
+            return False
+        if re.match(r"degree", what, re.I):
+            said = self.entry(f)
+            return said is None or degree_choice([f["value"]], said) is None
+        schools = (self.facts.data.get("profile") or {}).get("schools") or []
+        n = int(re.search(r"\d+$", f["near"]["name"])[0])
+        return bool(re.match(r"school", what, re.I)) and (n > len(schools) or norm(schools[n - 1]["school"]) != norm(f["value"]))
 
     def only_user(self, f: dict) -> bool:
         """``personal``, and the user has not answered it yet."""
@@ -441,9 +461,14 @@ class Answerer:
             value = self.facts.get("citizenship")    # "What is your current visa status?" wants a status, not a yes / no
             if value is None:
                 return Ask("visa / citizenship status not in the person's facts", "authorization")
-        if value is None and kind == "date" and f.get("near"):
-            when = self.entry_date(f)
-            return Answer(when, "facts") if when else Ask("the resume does not say when (MM/DD/YYYY)", "date")
+        if value is None and f.get("near"):
+            said, what = self.entry(f), re.sub(r"^.*?:\W*", "", label)
+            if said is None:
+                return Ask("the resume does not say when (MM/DD/YYYY)" if kind == "date" else "not clear from the resume", "date" if kind == "date" else cat)
+            if not options or kind == "date":
+                return Answer(said, "facts")
+            idx = degree_choice(options, said) if re.match(r"degree", what, re.I) else pick_option(options, said)
+            return Answer(options[idx], "facts", idx) if idx is not None else Ask(f"no option fits {said!r}", cat, said)
         if value is None and kind == "date":
             if cat == "start_date" or re.fullmatch(r"\W*(today s |current |signature )?date\W*", norm(label)):
                 return Answer(datetime.now().strftime("%m/%d/%Y"), "standard")

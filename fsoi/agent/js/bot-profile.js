@@ -13,8 +13,8 @@ async () => {
     return n >= 0 && n % 3 === 0 ? `${String(n / 3 + 1).padStart(2, '0')}/01/${x[2]}` : ''; };
   const jobs = text.split('\n').map(l => /^\W*(.+?)\s+[\u2014\u2013]\s+(.+?)\s*\|\s*([a-z]+\.? \d{4})\s*[-\u2013\u2014]\s*([a-z]+\.? \d{4}|present|current)\s*$/i.exec(l)).filter(Boolean)
     .map(x => ({ company: x[1], title: x[2], start: month(x[3]), end: month(x[4]) }));
-  const schools = text.split('\n').map(l => /^\W*([^|]+?)\s*\|[^|]+\|\s*(\d{4})\s*[-\u2013\u2014]\s*(\d{4})\s*$/.exec(l)).filter(Boolean)
-    .map(x => ({ school: x[1], start: `01/01/${x[2]}`, end: `01/01/${x[3]}` }));
+  const schools = text.split('\n').map(l => /^\W*([^|]+?)\s*\|\s*([^|]+?)\s*\|\s*(\d{4})\s*[-\u2013\u2014]\s*(\d{4})\s*$/.exec(l)).filter(Boolean)
+    .map(x => ({ school: x[1], degree: x[2].split(',')[0].trim(), major: x[2].split(',').slice(1).join(',').trim(), start: `01/01/${x[3]}`, end: `01/01/${x[4]}` }));
   const langs = (text.match(/^\W*(?:programming )languages\s*:\s*(.+)$/im) || [])[1] || '';
   return { person: p.id, jobs, schools, schoolStart: yrs ? yrs[1] : '', schoolEnd: yrs ? yrs[2] : '', languages: langs.replace(/\.\s*$/, ''), name: p.name || '', email: p.email || '', phone: p.phone || '', linkedin: p.linkedin || '',
     portfolio: p.portfolio || '', location: p.location || '', address: p.address || '', zip: p.zip || '',

@@ -380,7 +380,8 @@ class Playbook:
                 ans = self.answerer.decide(f)
                 if isinstance(ans, Answer) and not await self._apply(p, f, ans):
                     unsure.append(f)
-        if not empty and not unsure:
+        wrong = [f for f in info.get("fields", []) if not f.get("empty") and self.answerer.entry_wrong(f)]
+        if not empty and not unsure and not wrong:
             return None
         jd = ""
         try:
@@ -392,11 +393,15 @@ class Playbook:
         labels = [x.get("label") or "" for x in info.get("fields", [])]
         school = any(re.match(r"\W*school\b", x, re.I) for x in labels) and not any(
             re.match(r"\W*(company|employer)\b", x, re.I) for x in labels)        # whose "Start date year" it is
-        for f in empty:
-            f = await self._find(p, f)
+        for f in [*empty, *wrong]:
+            f = await self._find(p, f, filled=f in wrong)
             if f is None:                            # gone, or answered by another field
                 continue
-            if f["kind"] == "combobox" and not f.get("options"):
+            if f in wrong and f.get("search"):
+                asks.append(f"{f['label'][:90]} — not what the resume says for this entry")
+                open_fields.append(f)
+                continue
+            if f["kind"] == "combobox" and not f.get("options") and not (f.get("search") and f.get("near")):
                 f = {**f, "options": await self._menu(p, f)}           # what the dropdown really offers
             if school:
                 f = {**f, "section": "education"}
@@ -458,7 +463,7 @@ class Playbook:
             await p.key("Enter")
         elif kind == "combobox":
             at = self.answerer.facts.place() if classify(f["label"]) == "location" and ans.source != "you" else None
-            if not await self._pick(p, ans.value, at, other=classify(f["label"]) == "how_heard"):
+            if not await self._pick(p, ans.value, at, other=classify(f["label"]) == "how_heard") and not f.get("search"):
                 return False
         else:
             await p.select_all()
@@ -466,13 +471,15 @@ class Playbook:
         await self.sleep(0.4)
         cur = (await p.fields()).get("fields", [])
         now = next((x for x in cur if x["kind"] == kind and x["label"] == f["label"]), None)
+        if f.get("search") and f.get("near"):        # a search with one hit is chosen by the site itself: is it the right one?
+            return bool(now) and norm(now.get("value") or "") == norm(ans.value)
         return bool(now) and not now.get("empty")
 
     @staticmethod
-    async def _find(p: Page, f: dict) -> dict | None:
+    async def _find(p: Page, f: dict, filled: bool = False) -> dict | None:
         """The same, still empty field as the page lists it now: an answer can add or remove questions above it."""
         return next((x for x in (await p.fields()).get("fields", []) if x["label"] == f["label"] and x["kind"] == f["kind"]
-                     and x.get("empty")), None)
+                     and (x.get("empty") or filled)), None)
 
     async def _close_menu(self, p: Page) -> None:
         """No menu may stay open: the next click would land on one of its options."""
@@ -543,7 +550,7 @@ class Playbook:
                 await p.type_text(typed)
                 await self.sleep(1.2)
             menu = await p.run("menu-options") or {}
-            if typed and not menu.get("options"):    # Workday's search box looks only after Enter
+            if typed and all(norm(o["text"]) == "no items" for o in menu.get("options") or []):   # Workday's search box looks only after Enter
                 await p.key("Enter")
                 await self.sleep(2)
                 menu = await p.run("menu-options") or {}

@@ -91,6 +91,7 @@ class Orchestrator:
         self.turn: dict[str, asyncio.Lock] = {}      # one form at a time per person
         self.urls: dict[str, str] = {}               # apply tab -> last seen address
         self.auto = Autopilot(agent.cfg.home)
+        self.passed: set[tuple[str, int]] = set()    # rows the batch was sent past
         self.clear: dict[str, int] = {}              # CAPTCHA card -> looks in a row without its challenge
 
     def _load(self) -> dict:
@@ -373,7 +374,7 @@ class Orchestrator:
                 continue
             async with Page(self.agent.cdp, c["target"], scripts=self.agent.scripts) as p:
                 s = await p.run("form-summary") or {}
-            self.clear[c["id"]] = 0 if not s or s.get("captcha") or s.get("captchaLikely") else self.clear.get(c["id"], 0) + 1
+            self.clear[c["id"]] = 0 if not s or s.get("captcha") or s.get("captchaLikely") or s.get("phoneCheck") else self.clear.get(c["id"], 0) + 1
             if self.clear[c["id"]] < 2:              # one look can fall between two challenges
                 continue
             self.clear.pop(c["id"])
@@ -449,7 +450,8 @@ class Orchestrator:
                 self.auto.final(person, row)
             if out.detail == "phone check":          # the site's one card says it; the row's own would only repeat it
                 self._close_cards(person, row, "phone check")
-                if self.auto.paused_on(person) == row and not self.auto.held(person):
+                if self.auto.paused_on(person) == row and not self.auto.held(person) and (person, row) not in self.passed:
+                    self.passed.add((person, row))   # once: when the bot comes back to this very row, it stays paused
                     await self._resume(person)
             if out.status == "applied":
                 self._close_cards(person, row, "applied")
