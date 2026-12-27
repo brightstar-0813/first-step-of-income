@@ -1,0 +1,100 @@
+"""Jobicy's Apply Now opens a new tab; Workday's resume box is filled with the row's own file only."""
+import asyncio
+
+import pytest
+
+from fsoi.agent.playbook import Playbook, row_resume
+from fsoi.agent.tasks import TaskStore
+
+P = "test-person"
+JOB = "https://jobicy.com/jobs/12-dev"
+
+
+async def no_wait(_s):
+    return None
+
+
+@pytest.mark.parametrize("start,popup,opener,went,result", [
+    (JOB, "https://jobs.x.test/1", "T", ["https://jobs.x.test/1"], None),
+    ("https://jobicy.com/my-profile", "https://jobs.x.test/1", "T", [JOB, "https://jobs.x.test/1"], None),
+    (JOB, "https://www.linkedin.com/jobs/1", "T", ["https://www.linkedin.com/jobs/1"], "linkedin"),
+    (JOB, "https://other.test/", "someone else", [], "handoff"),
+    (JOB, "https://jobicy.com/sign-in", "T", [], "handoff")])
+def test_jobicy_is_left_through_its_button(tmp_path, start, popup, opener, went, result):
+    tabs, closed = [{"targetId": "T", "url": start}], []
+
+    class Cdp:
+        async def targets(self):
+            return list(tabs)
+
+        async def send(self, method, params):
+            assert method == "Target.closeTarget"
+            closed.append(params["targetId"])
+
+    class Board:
+        at, gone = start, []
+
+        async def run(self, name, *a):
+            on = "jobicy.com" in self.at
+            return {"board": {"site": "jobicy.com", "listing": "/jobs/" in self.at, "button": "#_w_12"}} if on else {}
+
+        async def goto(self, url):
+            self.gone, self.at = [*self.gone, url], url
+
+        async def click(self, css):
+            assert css == "#_w_12"
+            tabs.append({"targetId": "N", "url": popup, "openerId": opener})
+            return {"clicked": True}
+
+        async def front(self):
+            pass
+
+        async def url(self):
+            return self.at
+    p = Board()
+    pb = Playbook(Cdp(), scripts=None, tasks=TaskStore(tmp_path / "t.json"), bot=None, answerer=None, person=P, row=1,
+                  job={"link": JOB}, target_id="T", submit_allowed=True, sleep=no_wait)
+    out = asyncio.run(pb._open_form(p))
+    assert p.gone == went and (out and out.status) == result
+    assert closed == (["N"] if opener == "T" else [])        # never a tab that something else opened
+
+
+def test_only_the_rows_own_resume_is_used(tmp_path):
+    for d, files in {"37_12-14_Other Co-Dev": ["A_Resume.pdf"], "37_12-25_Acme-Dev": ["A_Resume.pdf", "A_Cover Letter.pdf"],
+                     "38_12-25_Acme-Dev": ["A_Resume.pdf", "B_Resume.pdf"], "39_12-25_Acme-Dev": ["A_Cover Letter.pdf"]}.items():
+        (tmp_path / "out" / d).mkdir(parents=True)
+        for f in files:
+            (tmp_path / "out" / d / f).write_bytes(b"x")
+
+    def pick(row, folder, company="Acme, Inc."):
+        return row_resume({"csvRow": row, "company": company, "jobDir": folder}, tmp_path)
+    assert pick(37, "out/37_12-25_Acme-Dev") == str(tmp_path / "out/37_12-25_Acme-Dev/A_Resume.pdf")
+    assert not pick(37, "out/37_12-14_Other Co-Dev")         # an earlier list used the same number
+    assert not pick(3, "out/37_12-25_Acme-Dev")
+    assert not pick(38, "out/38_12-25_Acme-Dev")             # two resumes: unclear
+    assert not pick(39, "out/39_12-25_Acme-Dev")
+    assert not pick(37, "") and not pick(37, "../37_12-25_Acme-Dev") and not pick(37, "out/37_12-25_Acme-Dev", "")
+
+
+@pytest.mark.parametrize("takes", [True, False])
+def test_an_empty_resume_box_gets_the_file(tmp_path, monkeypatch, takes):
+    monkeypatch.setattr("fsoi.agent.playbook.row_resume", lambda job: "R.pdf")
+
+    class Form:
+        chosen = []
+
+        async def fields(self):
+            return {"fields": [{"i": 0, "kind": "file", "resume": True, "label": "Resume/CV", "required": True,
+                                "empty": not (takes and self.chosen)}]}
+
+        async def choose_file(self, css, path):
+            self.chosen = [*self.chosen, path]
+
+        async def run(self, name, *a):
+            return {}
+    from fsoi.agent.answers import Answerer, Facts
+    p, tasks = Form(), TaskStore(tmp_path / "t.json")
+    pb = Playbook(None, scripts=None, tasks=tasks, bot=None, answerer=Answerer(Facts({})), person=P, row=1,
+                  job={}, target_id="T", submit_allowed=True, sleep=no_wait)
+    out = asyncio.run(pb._fill_rest(p, "https://x.test/"))
+    assert p.chosen == ["R.pdf"] and (out is None) == takes

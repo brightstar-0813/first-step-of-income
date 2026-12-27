@@ -80,7 +80,13 @@
       grp.forEach(g => seen.add(g));
       f = { kind: type, question: grp.length > 1 && wd && wdQ(e) || groupQ(e), options: grp.map(optLabel), empty: !grp.some(g => g.checked), els: grp,
         required: required || grp.some(g => g.required || g.getAttribute('aria-required') === 'true') };
-    } else if (type === 'file') f = { kind: 'file', empty: !(e.files && e.files.length), els: [e] };
+    } else if (type === 'file') {
+      f = { kind: 'file', empty: !(e.files && e.files.length), els: [e] };
+      // Workday empties the input again after the upload; the file then shows as a row in the same field.
+      const cv = e.closest('[data-automation-id^="formField"][data-fkit-id="resumeAttachments--attachments"]');
+      if (cv) Object.assign(f, { resume: true, question: 'Resume/CV', required: /\*/.test(cv.querySelector('label')?.textContent || ''),
+        empty: f.empty && !cv.querySelector('[data-automation-id="file-upload-item"],[data-automation-id="delete-file"]') && !/\.(pdf|docx?)\b/i.test(cv.innerText) });
+    }
     else if (tag === 'button') f = { kind: 'combobox', empty: !clean(e.innerText) || /^select one$/i.test(clean(e.innerText)), els: [e],     // Workday
       required: required || /\brequired$/i.test(e.getAttribute('aria-label') || '') };
     else if (e.closest('[data-automation-id="multiSelectContainer"]')) f = { kind: 'combobox', els: [e], inputType: type || 'text',
@@ -120,5 +126,5 @@
   }
   return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
     fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, full: f.full, required: f.required, empty: f.empty,
-      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, inputType: f.inputType })).slice(0, 120) };
+      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, inputType: f.inputType })).slice(0, 120) };
 }

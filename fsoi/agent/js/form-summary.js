@@ -64,9 +64,13 @@
     (inputs.length > 0 && inputs.length <= 8 && all('button,input[type=submit]').some(b => vis(b) &&
       /^(create (an |my |your )?account|sign up|register)$/i.test((b.innerText || b.value || '').trim()))) || undefined;
   // Himalayas is a job board: its job page only leads to the employer's form ("I'm ready to apply", after Apply now).
-  const board = /(^|\.)himalayas\.app$/i.test(location.hostname) ? {
+  // Jobicy draws its "Apply Now" inside a closed part of the page: only the box around it can be seen.
+  const jobicy = /^(www\.)?jobicy\.com$/i.test(location.hostname) && { site: 'jobicy.com', listing: /^\/jobs\/\d+/.test(location.pathname),
+    button: all('#job-application [id^="_w_"],[id^="_w_"][data-t="Apply Now"]').filter(vis).map(e => '#' + CSS.escape(e.id))[0] || '' };
+  const board = jobicy || (/(^|\.)himalayas\.app$/i.test(location.hostname) ? {
+    site: 'himalayas.app',
     listing: /^\/companies\/[^/]+\/jobs\/[^/]+\/?$/i.test(location.pathname),
-    link: all('a[href*="/apply/"]').map(a => a.href).find(h => /^https:\/\/himalayas\.app\/apply\/[^/]/i.test(h)) || '' } : undefined;
+    link: all('a[href*="/apply/"]').map(a => a.href).find(h => /^https:\/\/himalayas\.app\/apply\/[^/]/i.test(h)) || '' } : undefined);
   // A job page without a form of its own: where its Apply leads. An embedded Greenhouse form has its own address;
   // a board or careers page links to the employer's form. Two different targets = unclear, unless one is a known ATS.
   const follow = (() => {

@@ -20,6 +20,7 @@ import logging
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import mail
@@ -58,6 +59,21 @@ def row_key(person: str, row: int) -> str:
 
 def missing(fields: list[dict]) -> list[dict]:
     return [f for f in fields if f.get("required") and f.get("empty")]
+
+
+def row_resume(job: dict, downloads: Path | None = None) -> str:
+    """The resume the bot made for this very row. Row numbers repeat with every new list, so the folder comes from the bot's
+    own link and must carry the row's number and company; anything unclear = no file."""
+    rel = str(job.get("jobDir") or "").replace("\\", "/")
+    name = rel.rsplit("/", 1)[-1]
+    company = norm(str(job.get("company") or "")).split()
+    if not rel or ".." in rel.split("/") or Path(rel).is_absolute() or not company:
+        return ""
+    if not re.match(rf"{re.escape(str(job.get('csvRow') or 'x'))}_", name) or company[0] not in norm(name).split():
+        return ""
+    folder = (downloads or Path.home() / "Downloads") / rel
+    files = [f for f in folder.glob("*.pdf") if re.search(r"resume", f.name, re.I)] if folder.is_dir() else []
+    return str(files[0]) if len(files) == 1 else ""
 
 
 def date_parts(value: str, parts: list[str]) -> list[str]:
@@ -364,16 +380,18 @@ class Playbook:
         return Outcome("linkedin", "the apply link leads to LinkedIn", self.steps, self._task("handoff", "leads to LinkedIn: skip it"))
 
     async def _leave_board(self, p: Page) -> Outcome | None:
-        """Himalayas: its "I'm ready to apply" link shows only after Apply now."""
+        """Himalayas: its "I'm ready to apply" link shows only after Apply now. Jobicy: its button opens a new tab."""
         board = (await p.run("form-summary") or {}).get("board")
         if not board:
             return None
-        link = str(self.job.get("link") or "")
-        if not board.get("listing") and (urlparse(link).hostname or "").endswith("himalayas.app"):
+        link, site = str(self.job.get("link") or ""), board.get("site") or "himalayas.app"
+        if not board.get("listing") and (urlparse(link).hostname or "").endswith(site):
             await p.goto(link)                       # the tab wandered off to another page of the board
             await self.sleep(5)
             board = (await p.run("form-summary") or {}).get("board") or {}
-        if board.get("listing") and not board.get("link"):
+        if site == "jobicy.com":
+            board = {"link": await self._new_tab_link(p, board["button"])} if board.get("listing") and board.get("button") else {}
+        elif board.get("listing") and not board.get("link"):
             await p.click(css="button", text=r"^apply( now)?$")      # signed out it is a link to the sign-up page: left alone
             await self.sleep(3)
             board = (await p.run("form-summary") or {}).get("board") or {}
@@ -384,10 +402,29 @@ class Playbook:
             self.steps.append("opened the employer's form")
             if is_linkedin(url):
                 return self._to_linkedin()
-            if not (urlparse(url).hostname or "").endswith("himalayas.app"):
+            if not (urlparse(url).hostname or "").endswith(site):
                 return None
         tid = self._task("handoff", "the job board did not open the employer's form", url=await p.url())
         return Outcome("handoff", "no employer form", self.steps, tid)
+
+    async def _new_tab_link(self, p: Page, css: str) -> str:
+        """Press a button that opens the employer's page in a new tab; take its address and close that tab again, because
+        the bot holds only this one for the row."""
+        old = {t["targetId"] for t in await self.cdp.targets()}
+        if not (await p.click(css=css)).get("clicked"):
+            return ""
+        link, mine = "", {}
+        for _ in range(10):
+            await self.sleep(1)
+            mine = next((t for t in await self.cdp.targets() if t["targetId"] not in old and t.get("openerId") == self.target_id), {})
+            url = mine.get("url") or ""
+            if url.startswith("https://") and not (urlparse(url).hostname or "").endswith("jobicy.com"):
+                link = url
+                break
+        if mine:
+            await self.cdp.send("Target.closeTarget", {"targetId": mine["targetId"]})
+            await p.front()
+        return link
 
     async def _panel(self, p: Page, again: bool = False) -> None:
         """The bot's own Autofill (contact, history, resume), pressed like the user would. Only on a tab the bot holds for
@@ -421,6 +458,9 @@ class Playbook:
 
     async def _fill_rest(self, p: Page, url: str) -> Outcome | None:
         info = await p.fields()
+        if any(f.get("resume") for f in missing(info.get("fields", []))):
+            await self._attach_resume(p)
+            info = await p.fields()
         empty = missing(info.get("fields", []))
         # Ticked by the bot, maybe under a wrong label: a statement only the user can make is never sent like that.
         unsure = [f for f in info.get("fields", []) if not f.get("empty") and self.answerer.only_user(f)]
@@ -490,6 +530,21 @@ class Playbook:
                              fields=card_fields(left))
             return Outcome("handoff", "fields still empty", self.steps, tid)
         return None
+
+    async def _attach_resume(self, p: Page) -> None:
+        """Workday's required Resume/CV box, when the bot left it empty."""
+        path = row_resume(self.job)
+        if not path:
+            self.steps.append("no resume file found for this row")
+            return
+        await p.choose_file('[data-fkit-id="resumeAttachments--attachments"] input[type=file]', path)
+        for _ in range(10):
+            await self.sleep(2)
+            if not any(f.get("resume") for f in missing((await p.fields()).get("fields", []))):
+                await self.sleep(2)                  # the upload itself ends a moment after the name shows
+                self.steps.append("attached the resume")
+                return
+        self.steps.append("FAILED to attach the resume")
 
     async def _assist(self, f: dict, draft: bool) -> str:
         """Ask the bot's Apply Assist. A draft that already waits on this form's card is kept."""
