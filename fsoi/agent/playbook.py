@@ -44,6 +44,7 @@ SENT_RE = re.compile(r"application (was |has been )?(successfully )?(received|su
 ROW_OPTIONS = ["Submitted", "Retry row", "Skip row"]
 
 
+GUEST_RE = r"^(apply|continue) (without (an )?account|as (a )?guest)$"
 ACCOUNT_HELP = ("Create the account or sign in on this tab, then open the application form again. "
                 "The agent never makes accounts or types passwords.")
 
@@ -222,6 +223,8 @@ class Playbook:
                     panel_done = True                # filled in before; the solved CAPTCHA is only good for two minutes
                 if (urlparse(url).hostname or "").endswith(".taleo.net") and await p.run("attached-files"):
                     panel_done = True                # the agent does this page itself: the same file twice makes the site ask
+                if await self._dayforce_page(p, url):
+                    panel_done = True                # a second upload would list every job twice
                 if not panel_done and not summ.get("account"):       # never fill a sign-up or login page
                     await self._panel(p)
                     panel_done = True
@@ -246,6 +249,7 @@ class Playbook:
                     tid = self._task("captcha", "filled in, only the CAPTCHA is left", f"Open the screen and solve it. {does}",
                                      ["Solved", "Skip row"], url)
                     return Outcome("captcha", "form filled", self.steps, tid)
+                await self._dayforce_update(p, url)
                 was = await self._look(p)
                 if await self._advance(p):
                     self.steps.append(f"step {step + 1}: next")
@@ -410,7 +414,12 @@ class Playbook:
             return out
         seen: set[str] = set()
         for _ in range(3):                           # board -> careers page -> form
-            link = str((await p.run("form-summary") or {}).get("follow") or "")
+            summ = await p.run("form-summary") or {}
+            if summ.get("asGuest") and (await p.click(text=GUEST_RE, css="button,a,[role=button]", settle=1)).get("clicked"):
+                await self._loaded(p)
+                self.steps.append("applies without an account")
+                summ = await p.run("form-summary") or {}
+            link = str(summ.get("follow") or "")
             if not link or link in seen:
                 return None
             seen.add(link)
@@ -426,7 +435,7 @@ class Playbook:
         await self.sleep(4)
         for _ in range(9):
             s = await p.run("form-summary") or {}
-            if s.get("inputs") or s.get("follow") or s.get("account") or s.get("captcha"):
+            if s.get("inputs") or s.get("follow") or s.get("account") or s.get("captcha") or s.get("asGuest"):
                 break
             await self.sleep(3)
         await self.sleep(2)
@@ -533,6 +542,8 @@ class Playbook:
                 left = [x["id"] for x in await p.run("entry-tiles") or []]
                 self.steps.append(f"{'filled' if ok and tile['id'] not in left else 'FAILED'} entry {tile['text'][:50]}")
             return
+        if await self._dayforce_page(p, url):
+            return await self._dayforce_import(p)
         if not site.endswith(".taleo.net"):
             return
         if at := await p.run("attached-files"):
@@ -563,6 +574,47 @@ class Playbook:
             await self.sleep(1.5 if now["kind"] == "checkbox" else 0.3)
             now = next((x for x in (await p.fields()).get("fields", []) if x["label"] == f["label"]), {})
             self.steps.append(f"{'filled' if ok and norm(now.get('value') or '') == norm(said) else 'FAILED'} {f['label'][:50]}")
+
+    @staticmethod
+    async def _dayforce_page(p: Page, url: str) -> bool:
+        return (urlparse(url).hostname or "").endswith(".dayforcehcm.com") and bool(await p.run("entry-records"))
+
+    async def _dayforce_import(self, p: Page) -> None:
+        """Dayforce reads schools and jobs from the uploaded resume, but may give every job the newest employer."""
+        at = await p.run("entry-records")
+        box = lambda n: f'[test-id="{n}-upload-section"] input[type=file]'
+        if not at["resume"] and (path := row_resume(self.job)):
+            await p.choose_file(box("resume"), path)
+            seen = -1
+            for _ in range(10):                      # until the list of jobs no longer grows
+                await self.sleep(3)
+                at = await p.run("entry-records")
+                if at["resume"] and len(at["jobs"]) == seen and seen:
+                    break
+                seen = len(at["jobs"])
+            self.steps.append(f"attached the resume, {len(at['jobs'])} jobs read" if at["resume"] else "FAILED to attach the resume")
+        if not at["cover"] and (letter := row_resume(self.job, what=r"cover.?letter")):
+            await p.choose_file(box("cover-letter"), letter)
+            await self.sleep(4)
+        for job in at["jobs"]:
+            right = self.answerer.job_company(job["title"], job["dates"])
+            if not right or norm(right) == norm(job["company"]) or norm(re.sub(r"\(.*?\)", "", right)) == norm(job["company"]):
+                continue
+            await p.click(css=job["edit"], settle=1.5)
+            f = next((x for x in (await p.fields()).get("fields", []) if x["label"] == "Employer Name"), None)
+            if f and await p.click_field(f["i"]):
+                await p.select_all()
+                await p.type_text(right)
+            await p.click(css='[test-id="workHistory-update-button"]', settle=2)
+            now = next((x for x in (await p.run("entry-records"))["jobs"] if (x["title"], x["dates"]) == (job["title"], job["dates"])), {})
+            self.steps.append(f"{'corrected' if norm(now.get('company') or '') == norm(right) else 'FAILED to correct'} the employer of {job['title'][:40]}")
+
+    async def _dayforce_update(self, p: Page, url: str) -> None:
+        """Each open part of the page has to be closed with its own Update."""
+        if await self._dayforce_page(p, url):
+            for name in (await p.run("entry-records"))["open"]:
+                await p.click(css=f'[test-id="{name}"]', settle=2)
+                self.steps.append(name.split("-")[0] + ": Update")
 
     async def _taleo_files(self, p: Page, at: dict) -> None:
         """Attach this row's resume and mark it as the resume; the bot leaves only the cover letter there."""
@@ -661,7 +713,7 @@ class Playbook:
                 f = {**f, "section": "education"}
             ans = await asyncio.to_thread(self.answerer.decide, f, jd_text=jd, company=self.job.get("company", ""),
                                           title=self.job.get("title", ""))
-            if isinstance(ans, Ask) and ans.value and f["kind"] == "combobox" and len(f.get("options") or []) >= 30:
+            if isinstance(ans, Ask) and ans.value and f["kind"] == "combobox" and (len(f.get("options") or []) >= 30 or f.get("long")):
                 more = await self._menu(p, f, ans.value)               # a long list shows only its first part
                 again = await asyncio.to_thread(self.answerer.decide, {**f, "options": more}, jd_text=jd,
                                                 company=self.job.get("company", ""), title=self.job.get("title", "")) if more else ans
@@ -760,7 +812,7 @@ class Playbook:
                 return False
         else:
             await p.select_all()
-            await p.type_text(ans.value)             # no Tab: it opens the next dropdown on Greenhouse
+            await p.type_text(ans.value.replace("/", "") if f.get("letters") else ans.value)             # no Tab: it opens the next dropdown on Greenhouse
         await self.sleep(0.4)
         cur = (await p.fields()).get("fields", [])
         now = next((x for x in cur if x["kind"] == kind and x["label"] == f["label"]), None)
@@ -881,6 +933,14 @@ class Playbook:
                 if hit.get("clicked"):
                     await self._close_menu(p)
                     return True
+            for _ in range(12):                      # further down in a list that scrolls
+                seen = next((o for o in opts if o["inView"]), None)
+                if idx is None or opts[idx]["inView"] or not seen or not menu.get("wheel"):
+                    break
+                await p.wheel(seen["x"], seen["y"], 100 if opts[idx]["y"] > seen["y"] else -100)
+                await self.sleep(0.4)
+                want, opts = opts[idx]["text"], (await p.run("menu-options") or {}).get("options") or []
+                idx = next((i for i, o in enumerate(opts) if o["text"] == want), None)
             if idx is not None and opts[idx]["inView"]:
                 await p.click_at(opts[idx]["x"], opts[idx]["y"])
                 await self.sleep(0.4)

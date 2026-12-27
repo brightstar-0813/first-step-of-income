@@ -22,7 +22,9 @@
   const txt = e => srcs(e).join(' | ');
   const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
   const hits = scope.flatMap(r => [...r.querySelectorAll(sel)]).filter(e => vis(e) && (!re || srcs(e).some(t => re.test(t))));
-  const el = hits[q.nth || 0];
+  // Dayforce: the step list has a disabled "Submit" of its own above the real button.
+  const off = e => !!(e.disabled || e.getAttribute('aria-disabled') === 'true');
+  const el = q.nth == null && hits[0] && off(hits[0]) && hits.find(e => !off(e) && txt(e) === txt(hits[0])) || hits[q.nth || 0];
   if (!el) return { found: false, count: 0 };
   el.scrollIntoView({ block: 'center', inline: 'center' });
   let { x, y, width, height } = el.getBoundingClientRect();

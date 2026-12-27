@@ -44,7 +44,9 @@
     return (bare && wdQ(e) || own).slice(0, 1500);
   };
   const optLabel = e => clean(e.labels?.[0]?.innerText || e.getAttribute('aria-label') || e.value).slice(0, 100);
-  const groupQ = e => clean(title(e) && lead(e)?.name === e.name && title(e).innerText || e.closest('fieldset')?.querySelector('legend')?.innerText ||
+  // Ant Design (Dayforce): the label of the form item around the buttons is the question.
+  const antQ = e => e.closest('.ant-radio-group,.ant-checkbox-group')?.closest('.ant-form-item')?.querySelector('.ant-form-item-label label')?.innerText;
+  const groupQ = e => clean(antQ(e) || title(e) && lead(e)?.name === e.name && title(e).innerText || e.closest('fieldset')?.querySelector('legend')?.innerText ||
     e.closest('[role=radiogroup],[role=group]')?.getAttribute('aria-label') ||
     byId(e, e.closest('[role=radiogroup],[role=group]')?.getAttribute('aria-labelledby') || '')?.innerText ||
     e.closest('fieldset,[role=radiogroup],[role=group],.field,.form-group,li,div')?.querySelector('label,legend,p,span')?.innerText || e.name).slice(0, 1500);
@@ -108,7 +110,7 @@
       // Ashby: a "select up to 5" list gives every box its own name; the entry around them is the question.
       // Workday's tick boxes have no name at all; the field around them is the question.
       const wd = e.closest('[data-automation-id^="formField"]');
-      const boxes = type === 'checkbox' ? [...((entry(e) || wd)?.querySelectorAll('input[type=checkbox]') || [])] : [];
+      const boxes = type === 'checkbox' ? [...((entry(e) || wd || e.closest('.ant-checkbox-group'))?.querySelectorAll('input[type=checkbox]') || [])] : [];
       const grp = boxes.length > 1 ? boxes : e.name ? [...e.getRootNode().querySelectorAll(`input[name="${CSS.escape(e.name)}"]`)] : [e];
       grp.forEach(g => seen.add(g));
       f = { kind: type, question: grp.length > 1 && wd && wdQ(e) || groupQ(e), options: grp.map(optLabel), empty: !grp.some(g => g.checked), els: grp, value: type === 'radio' ? optLabel(grp.find(g => g.checked) || grp[0]) : undefined,
@@ -151,6 +153,15 @@
     if (!f) continue;
     // Oracle Recruiting's address: one of its suggestions has to be chosen, and that fills city, state and postal code.
     if (e.closest('.geo-hierarchy-form-element') && /^(addressLine1|city|region2|postalCode)$/.test(e.name)) Object.assign(f, { required: true, ...(e.name === 'addressLine1' ? { suggest: true, street: true, empty: !e.value || !document.querySelector('.address-form input[name=city]')?.value } : {}) });
+    // Ant Design (Dayforce): the choice stands beside its search box, which stays empty.
+    const ant = f.kind === 'combobox' && e.closest('.ant-select');
+    if (ant) { const said = clean(ant.querySelector('.ant-select-selection-item')?.innerText); Object.assign(f, { empty: !said, value: said, long: ant.classList.contains('ant-select-show-search') || undefined }); }
+    // Dayforce: "Additional Details" belongs to the source chosen above it.
+    if (/_candidateSourceDescription$/.test(e.id)) f.question = 'How did you hear about this job? Additional Details';
+    // Dayforce: Submit does not go on without this box, though nothing marks it as required.
+    if (e.id === 'jobPostingApplication_userAcknowledged') f.required = true;
+    // Dayforce refuses the slash of "N/A" in a name.
+    if (/^jobPostingApplication_personalInfo_\w*name$/i.test(e.id)) Object.assign(f, { letters: true, empty: f.empty || e.value.includes('/') });
     // Breezy: the question stands above its controls; the chosen file's name stands on the Upload Resume button.
     if (/\.breezy\.hr$/i.test(location.hostname)) {
       const q = clean(e.closest('li.question')?.querySelector('h3')?.innerText);
@@ -209,5 +220,5 @@
   }
   return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
     fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, full: f.full, required: f.required, empty: f.empty,
-      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, street: f.street, listed: f.listed, inputType: f.inputType })).slice(0, 120) };
+      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, street: f.street, long: f.long, letters: f.letters, listed: f.listed, inputType: f.inputType })).slice(0, 120) };
 }

@@ -38,7 +38,7 @@ DEFAULT_SALARY_MONTH = 12_500
 CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in [
     ("sms", r"\b(sms|text messages?|texts?)\b.*\b(consent|opt|receive|agree)|\bopt.?in\b.*\btext|"
             r"\b(agree|consent|permission|may|sign up)\b.*\b(sms|whatsapp|text messages?)\b"),
-    ("agreement", r"\barbitrat|\b(certify|attest|affirm|declare)\b.{0,220}\b(true|accurate|complete|correct|withheld|misrepresent\w*|"
+    ("agreement", r"\barbitrat|^\W*I agree to the (candidate|applicant) (acknowledge?ment|certification|statement)\b|\b(certify|attest|affirm|declare)\b.{0,220}\b(true|accurate|complete|correct|withheld|misrepresent\w*|"
                   r"falsif\w*|omission|omitted)\b|\brel(y|ies) on my answers\b|"
                   r"\bif any (answer|information|statement)s?\b.{0,40}\b(inaccurate|incomplete|false|untrue)\b"),
     ("adult", r"^(?!.*\b(under|below|younger)\b).*(\b(over|at least|above|older than)\b.{0,20}\b18\b(?!.{0,12}(experience|months))|\b18 (years )?(of age|or older)|\bage of (18|majority)\b)"),
@@ -455,6 +455,13 @@ class Answerer:
         return None
 
     @staticmethod
+    def _heard(options: list[str], value: str) -> int | None:
+        """The place itself, else "Other": naming some other source would not be true. Without an "Other" any choice has to do."""
+        idx = pick_option(options, value)
+        other = [i for i, o in enumerate(options) if re.match(r"other\b", norm(o))]
+        return idx if idx is not None else other[0] if other else pick_option(options, value, allow_any=True)
+
+    @staticmethod
     def personal(f: dict) -> bool:
         """Only the person can answer it: a statement about AI in this very application, or a true story of theirs."""
         full = f.get("full") or f.get("label") or ""
@@ -505,6 +512,12 @@ class Answerer:
             return "Yes" if x.get("end") and datetime.strptime(x["end"], "%m/%d/%Y").year < today.year else None
         return {"Institution": x.get("school"), "Program": (x.get("major") or "")[:50] or None}.get(part)
 
+    def job_company(self, title: str, dates: str) -> str | None:
+        """The employer of the one job of the resume with this title and start ("Sep 2009 - Oct 2013")."""
+        same = [x for x in (self.facts.data.get("profile") or {}).get("jobs") or [] if norm(x["title"]) == norm(title) and x.get("start")
+                and dates.startswith(datetime.strptime(x["start"], "%m/%d/%Y").strftime("%b %Y"))]
+        return same[0]["company"] if len(same) == 1 else None
+
     def tile_degree(self, text: str) -> str | None:
         """The degree of the one school of the resume that this entry ("... New York University 01/2005 - 12/2009") is about."""
         same = [x for x in (self.facts.data.get("profile") or {}).get("schools") or [] if norm(x["school"]) in norm(text)
@@ -545,7 +558,7 @@ class Answerer:
         cat, full = classify(label), f.get("full") or label
         if "?" not in full and cat != "sms" and AGREEMENT_RE.search(full):
             cat = "agreement"                        # said further down in a long statement
-        if cat == "unknown" and kind == "radio" and re.match(r"\W*are you (currently )?(subject to|bound by)\b", full, re.I) and classify(full) == "noncompete":
+        if cat == "unknown" and kind == "radio" and re.match(r"\W*(are you (currently )?(subject to|bound by)|do you have an(y)? agreements? in place)\b", full, re.I) and classify(full) == "noncompete":
             cat = "noncompete"                       # its example "(a non-compete ...)" stands at the end
         key = next((k for k, rx in OWN_FACTS if rx.search(full)), None)
         if key and (own := self.facts.get(key)) and self.facts.saved.get(norm(label)) is None:
@@ -583,6 +596,10 @@ class Answerer:
         if cat == "location" and not options and self.facts.saved.get(norm(label)) is None and re.search(r"example\W+[A-Z][a-z. ]+, [A-Z]{2}\b", full, re.I) \
                 and (at := self.facts.place()).get("abbr"):
             return Answer(f"{at['city']}, {at['abbr']}", "facts")      # Example: "Chicago, IL"
+        if re.search(r"\bpreferred (contact method|method of (contact|communication))\b", label, re.I) and self.facts.saved.get(norm(label)) is None:
+            idx = pick_option(options, "Email") if options else None
+            if idx is not None or not options:
+                return Answer(options[idx] if options else "Email", "standard", idx)
         many = kind == "checkbox" and len(options) > 1
         value = self.facts.saved.get(norm(label))
         if many:                                     # the user ticked several boxes on the card
@@ -675,7 +692,7 @@ class Answerer:
                        else location_choice(options, self.facts.place()) if cat == "location" and source != "you"
                        else clear_choice(options, value) if source == "you"
                        else pick_option(options, f"Other {value}") if cat == "how_heard" and norm(f"Other {value}") in map(norm, options)
-                       else pick_option(options, value, allow_any=(cat == "how_heard")))
+                       else self._heard(options, value) if cat == "how_heard" else pick_option(options, value))
                 if idx is None and cat == "education" and re.search(r"\bdegree\b", label, re.I):
                     idx = degree_choice(options, value)
                 if idx is None and cat == "salary":

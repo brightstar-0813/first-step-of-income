@@ -58,6 +58,7 @@
   const inputs = all('input,select,textarea').filter(e => vis(e) && !/^(hidden|submit|button)$/.test(e.type));
   const says = (b, re) => vis(b) && re.test((b.innerText || b.value || '').trim());
   const guest = all('a,button').some(b => says(b, /\b(as (a )?guest|without (an account|(signing|logging) in|registering))\b/i));
+  const asGuest = (!inputs.length && all('button,a,[role=button]').some(b => says(b, /^(apply|continue) (without (an )?account|as (a )?guest)$/i))) || undefined;
   const login = !guest && inputs.length > 0 && inputs.length <= 4 && all('form').some(f =>
     inputs.some(e => f.contains(e)) && [...f.querySelectorAll('button,input[type=submit]')].some(b => says(b, /^(log ?in|sign ?in)$/i)));
   const account = login || /\/(sign-?up|register|registration|create-?account|onboarding|my-profile)(\/|$)/i.test(location.pathname) ||
@@ -108,7 +109,7 @@
   // Built In: its Apply button only asks for a code sent to the person's phone.
   const phoneCheck = all('button,a').some(b => vis(b) && /verify your phone( number)? to apply/i.test(`${b.getAttribute('aria-label') || ''} ${b.innerText || ''}`)) || undefined;
   const errors = [...new Set(all('[role=alert]').filter(e => e.getClientRects().length).map(e => (e.innerText || '').replace(/\s+/g, ' ').trim()).filter(t => t.length > 3 && t.length < 2000).map(t => t.slice(0, 300)))].slice(0, 8);
-  return { errors, url: location.href.slice(0, 150), inputs: inputs.length, account, phoneCheck, board, follow, title: document.title.slice(0, 80),
+  return { errors, url: location.href.slice(0, 150), inputs: inputs.length, asGuest, account, phoneCheck, board, follow, title: document.title.slice(0, 80),
     emptyRequired: [...new Set(empty.map(lab))].slice(0, 30),
     panel: document.querySelector('[data-brightstar-autofill-panel]')?.innerText.slice(0, 800),
     captcha: kinds.length > 0, captchaSolved: solved.length > 0 || undefined,

@@ -55,6 +55,9 @@ def test_referral_place_and_restriction_questions():
     assert not fully_remote("Title: Dev - Remote\nLocation: hybrid")
     full = "Are you subject to any agreement or other restriction that may affect your work here (for example, a non-compete agreement)?"
     assert a.decide({**yn, "label": full[:60], "full": full}) == Answer("No", "facts", 1)
+    full = "Do you have an agreement in place or any other type of prohibition or restriction which may prevent you from working at Acme? " \
+           "This includes any agreement which contains a provision on non-competition, non-solicitation, confidentiality or trade secrets."
+    assert a.decide({**yn, "label": full[:160], "full": full}) == Answer("No", "facts", 1)
 
 
 def test_saved_posting_is_read_only_from_the_rows_own_folder(tmp_path):
@@ -128,3 +131,17 @@ def test_breezy_asks_where_the_person_lives():
     assert a.lives_wrong({**q, "empty": False, "value": q["options"][2]}) and not a.lives_wrong({**q, "empty": False, "value": q["options"][0]})
     assert not a.lives_wrong({**q, "empty": True, "value": q["options"][0]})
     assert not a.lives_wrong({**q, "label": "Are you willing to relocate?", "empty": False, "value": q["options"][2]})
+
+
+def test_dayforce_choices_and_the_employer_of_an_imported_job():
+    a = who(how_heard="Job board")
+    f = {"kind": "combobox", "label": "How did you hear about this job?"}
+    assert a.decide({**f, "options": ["Agent Referral", "Indeed", "Other"]}).value == "Other"
+    assert a.decide({**f, "options": ["Agent Referral", "Online Job Board", "Other"]}).value == "Online Job Board"
+    assert a.decide({"kind": "combobox", "label": "Preferred Contact Method", "options": ["Mobile Phone", "Email"]}).value == "Email"
+    assert a.decide({"kind": "text", "label": f["label"] + " Additional Details"}).value == "Job board"
+    box = "I agree to the Candidate Acknowledgement"
+    assert who(accept_agreements=True).decide({"kind": "checkbox", "label": box, "options": [box]}).option == 0
+    assert isinstance(a.decide({"kind": "checkbox", "label": box, "options": [box]}), Ask)
+    assert a.job_company("Dev", "Sep 2013 - Nov 2024 • 11 years") == "Old Co"
+    assert a.job_company("Dev", "Sep 2012 - Nov 2024") is None and a.job_company("Chef", "Sep 2013") is None
