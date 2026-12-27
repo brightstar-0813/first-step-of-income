@@ -440,6 +440,8 @@ class Answerer:
             cat = "disability"                       # "Please check one of the boxes below"
         if kind == "file":
             return Ask("file upload the bot did not fill", "file")
+        if not options and re.search(r"\b(electronic|digital|e) ?-?signature\b", full, re.I) and self.facts.saved.get(norm(label)) is None:
+            return Ask("signs a document in your name: read it first, then type your name yourself", "signature")
         if self.only_user(f) and STORY_RE.search(full):
             return Ask("asks for a true story of yours: the agent does not make one up", "story")
         if self.only_user(f):

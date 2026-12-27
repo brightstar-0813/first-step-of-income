@@ -48,6 +48,21 @@
     e.closest('[role=radiogroup],[role=group]')?.getAttribute('aria-label') ||
     byId(e, e.closest('[role=radiogroup],[role=group]')?.getAttribute('aria-labelledby') || '')?.innerText ||
     e.closest('fieldset,[role=radiogroup],[role=group],.field,.form-group,li,div')?.querySelector('label,legend,p,span')?.innerText || e.name).slice(0, 1500);
+  // SmartRecruiters: the question's words are spread over the shadow parts of the box around the control.
+  const words = n => {
+    if (n.nodeType === 3) return n.data;
+    if (n.nodeType !== 1 && n.nodeType !== 11 || /^(STYLE|SCRIPT|SVG|SPL-SELECT-OPTION|SPL-ICON|SPL-BUTTON)$/i.test(n.tagName || '') || n.getAttribute?.('role') === 'alert') return '';
+    if (n.tagName === 'SLOT' && n.assignedNodes().length) return n.assignedNodes().map(words).join(' ');
+    return [...(n.shadowRoot || n).childNodes].map(words).join(' ');
+  };
+  const srQ = e => {
+    for (let n = e.getRootNode().host, i = 0; n && i < 8; i++) {
+      const box = n.closest('spl-checkbox,[data-test="question-container"]');
+      if (box) return clean(words(box)).replace(/\s*\d+ \/ \d+$/, '').slice(0, 1500);
+      n = n.getRootNode().host;
+    }
+    return '';
+  };
   const fields = [], seen = new Set();
   for (const r of roots) for (const e of r.querySelectorAll('input,select,textarea,[role=combobox],[data-automation-id^="formField"] button[aria-haspopup=listbox]')) {
     const choice = e.type === 'checkbox' && [...(entry(e)?.querySelectorAll('button[class*="_option_"]') || [])].some(vis);   // Ashby hides the box behind Yes / No
@@ -101,12 +116,16 @@
       f = { kind: isCombo ? 'combobox' : 'text', empty: !e.value && !picked, els: [e], inputType: type || 'text' };
       // SmartRecruiters' postal code: typed text alone is refused, one of its suggestions has to be chosen.
       const ac = e.getRootNode().host?.getRootNode().host;
-      if (isCombo && ac?.tagName === 'SPL-AUTOCOMPLETE') Object.assign(f, { suggest: true, empty: !e.value || ac.classList.contains('ng-invalid') });
+      if (isCombo && ac?.tagName === 'SPL-AUTOCOMPLETE' && /^location-/.test(ac.getAttribute('data-sr-id') || '')) Object.assign(f, { suggest: true, empty: !e.value || ac.classList.contains('ng-invalid') });
     }
     if (!f) continue;
     seen.add(e);
     f.label = f.question || labelOf(e);
     if (tag === 'button' && f.kind === 'combobox') Object.assign(f, { value: f.empty ? '' : clean(e.innerText) });
+    if (/^(question_|spl-form-element_)/.test(f.label)) {
+      f.label = srQ(e) || f.label;
+      if (f.options?.length === 1 && !/\w/.test(f.options[0])) Object.assign(f, { options: ['I agree'] });
+    }
     const near = entryOf(e);
     if (near) {
       f.near = near; f.label = `${near.name}: ${f.label}`;

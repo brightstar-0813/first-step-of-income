@@ -171,3 +171,15 @@ def test_two_tabs_with_the_same_address_are_not_guessed():
     extra = {"row": {"link": "https://jobs.x.test/jobs/1", "aside": True}, "heldTabs": [{"url": url}]}
     assert find_apply_target(tabs[:1], extra, "ext") == "A"
     assert find_apply_target(tabs, extra, "ext") is None
+
+
+@pytest.mark.parametrize("label,kind,options", [
+    ("Electronic Signature Full Name (FName LName) *", "text", None),
+    ("I acknowledge that I have received and reviewed the enclosed Non-Disclosure Agreement. *", "checkbox", ["I agree"]),
+    ("I understand that the information I provide must be complete and accurate to the best of my knowledge. I am not currently "
+     "under contract with any other company or bound by any legal obligation that would prevent me from accepting a new role. *",
+     "checkbox", ["I agree"])])
+def test_only_the_person_signs_or_says_that_no_contract_binds_them(label, kind, options):
+    from fsoi.agent.answers import Answerer, Ask, Facts
+    f = Facts({"accept_agreements": True, "noncompete": "No", "profile": {"name": "Test Person"}})
+    assert isinstance(Answerer(f).decide({"i": 0, "kind": kind, "label": label, "options": options, "required": True, "empty": True}), Ask)
