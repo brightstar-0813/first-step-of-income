@@ -421,3 +421,47 @@ def test_the_mailed_code_is_typed_and_sent(tmp_path, monkeypatch, code, done):
     out = asyncio.run(pb._mailed_code(Form(), "https://job-boards.greenhouse.io/acme/jobs/1"))
     assert asked == [("Acme", "before")] and (out.status == "applied") == done and typed == ([code] if code else [])
     assert code == "" or code not in " ".join(pb.steps)
+
+
+def test_the_code_mail_is_found_under_other_and_an_old_one_is_not_taken(monkeypatch):
+    from fsoi.agent import mail
+    state = {"tab": "focused", "open": False, "url": "https://outlook.live.com/mail/id/1"}
+
+    class Box:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            pass
+
+        async def front(self):
+            pass
+
+        async def url(self):
+            return state["url"]
+
+        async def goto(self, url):
+            state["url"] = url
+
+        async def click(self, css, text):
+            state["tab"] = text.strip("^$")
+            return {"clicked": True}
+
+        async def click_at(self, x, y):
+            state["open"] = True
+
+        async def run(self, name, company):
+            if state["tab"] != "other" or company != "Acme":
+                return {"list": True, "key": "", "row": None, "code": ""}
+            return {"list": True, "key": "k2", "row": {"x": 1, "y": 1}, "code": "AbC123xY" if state["open"] else ""}
+
+    class Cdp:
+        async def targets(self):
+            return [{"targetId": "M", "type": "page", "url": "https://outlook.live.com/mail/id/1"}]
+    monkeypatch.setattr(mail, "Page", Box)
+    get = lambda company, old: asyncio.run(mail.security_code(Cdp(), None, company, None, old=old, tries=2, sleep=no_wait))
+    assert get("Acme", "k1") == "AbC123xY" and state["tab"] == "focused" and state["url"].endswith("/mail/inbox")
+    assert get("Acme", "k2") == "" and get("Other", "") == ""

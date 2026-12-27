@@ -74,14 +74,24 @@ async def account_link(cdp, scripts, site: str, context_id: str | None, *, old: 
     return ""
 
 
-async def _code_page(p: Page, company: str, sleep) -> dict:
-    at = urlparse(await p.url())
-    got = await p.run("code-mail", company) or {}
-    if not at.path.startswith("/mail/inbox") or not got.get("list"):       # another folder, a search, or one open mail
-        await p.goto(f"https://{at.hostname}/mail/inbox")
-        await sleep(6)
+async def _code_look(p: Page, company: str, old: str, sleep) -> dict:
+    """The newest code mail in Outlook's Focused or Other list; {} = none but ``old``. Its list stays open."""
+    for tab in ("", "other", "focused"):             # "" = the list on screen now
+        if tab:
+            if not (await p.click(css="[role=tab]", text=f"^{tab}$")).get("clicked"):
+                continue
+            await sleep(2)
         got = await p.run("code-mail", company) or {}
-    return got
+        if got.get("key") and got["key"] != old:
+            return got
+    return {}
+
+
+async def _code_inbox(p: Page, company: str, sleep) -> None:
+    at = urlparse(await p.url())
+    if not re.match(r"/mail/(inbox/?)?$", at.path) or not (await p.run("code-mail", company) or {}).get("list"):
+        await p.goto(f"https://{at.hostname}/mail/inbox")      # it was another folder, a search, or one open mail
+        await sleep(6)
 
 
 async def code_mail(cdp, scripts, company: str, context_id: str | None, *, sleep=asyncio.sleep) -> str:
@@ -90,31 +100,35 @@ async def code_mail(cdp, scripts, company: str, context_id: str | None, *, sleep
     if not tids:
         return ""
     async with Page(cdp, tids[0], scripts=scripts) as p:
-        return str((await _code_page(p, company, sleep)).get("key") or "")
+        await p.front()
+        await _code_inbox(p, company, sleep)
+        return str((await _code_look(p, company, "", sleep)).get("key") or "")
 
 
-async def security_code(cdp, scripts, company: str, context_id: str | None, *, old: str = "", tries: int = 15, sleep=asyncio.sleep) -> str:
+async def security_code(cdp, scripts, company: str, context_id: str | None, *, old: str = "", tries: int = 12, sleep=asyncio.sleep) -> str:
     """The code in the newest such mail that is not ``old``; "" = none came. Never logged."""
     tids = outlook_targets(await cdp.targets(), context_id)
     if not tids:
         return ""
+    code = ""
     async with Page(cdp, tids[0], scripts=scripts) as p:
-        await _code_page(p, company, sleep)
+        await p.front()
+        await _code_inbox(p, company, sleep)
         for n in range(tries):
             if n:
                 await sleep(5)
-            got = await p.run("code-mail", company) or {}
-            if not got.get("row") or got.get("key") == old:
+            got = await _code_look(p, company, old, sleep)
+            if not got:
                 continue
-            await p.front()
-            got = await p.run("code-mail", company) or {}
-            if not got.get("code") and got.get("row"):
+            if not got.get("code"):
                 await p.click_at(got["row"]["x"], got["row"]["y"])
                 await sleep(3)
-                got = await p.run("code-mail", company) or {}
-            if got.get("code") and got.get("key") != old:
-                return str(got["code"])
-    return ""
+                now = await p.run("code-mail", company) or {}
+                got = now if now.get("key") == got["key"] else {}
+            if code := str(got.get("code") or ""):
+                break
+        await p.click(css="[role=tab]", text="^focused$")      # as it was: the other scans read this list
+    return code
 
 
 SENT_RE = re.compile(r"thank(s| you) for (applying|your (application|interest))|(received|got) your application|"
