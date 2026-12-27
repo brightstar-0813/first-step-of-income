@@ -23,10 +23,13 @@ from urllib.parse import parse_qsl, urlparse
 from . import mail
 from .actuator import Page
 from .accounts import Accounts
-from .answers import Answerer, Facts
+from .answers import Answerer, Facts, norm
 from .autopilot import Autopilot
 from .guards import is_linkedin
+from .helped import Helped
 from .lock import LockHeld
+from .parked import Parked
+from .selffix import SelfFix
 from .playbook import ACCOUNT_HELP, CODE_RE, ROW_OPTIONS, SENT_RE, Playbook, card_fields, missing, row_key
 
 log = logging.getLogger("fsoi.orchestrator")
@@ -108,6 +111,8 @@ class Orchestrator:
         self.agent = agent
         self.file = Path(agent.cfg.home) / "orchestrator.json"
         self.modes: dict[str, str] = self._load()
+        self.parked, self.helped = Parked(agent.cfg.home), Helped(agent.cfg.home)
+        self.driving: dict[str, tuple[int, str, str]] = {}      # person -> row, tab and label of the form the agent fills in now
         self.seen: dict[str, str] = {}               # person -> last handled event key
         self.last_batch: dict[str, str] = {}
         self.running: dict[str, asyncio.Task] = {}
@@ -146,7 +151,7 @@ class Orchestrator:
         return {"person": person, "mode": mode}
 
     def status(self) -> dict:
-        return {p: {"mode": self.mode(p), "busy": p in self.running and not self.running[p].done()}
+        return {p: {"mode": self.mode(p), "busy": p in self.running and not self.running[p].done(), "help": self.helped.status(p), "parked": len(self.parked.of(p))}
                 for p in sorted(self.agent.policy.enabled)}
 
     async def tick(self, state: dict) -> None:
@@ -189,6 +194,7 @@ class Orchestrator:
         prev = self.last_batch.get(person)
         self.last_batch[person] = batch
         self.auto.look(person, st)
+        self.helped.look(person, st.get("applied"))
         if mode == "off":
             return
         tasks = self.agent.tasks
@@ -198,6 +204,9 @@ class Orchestrator:
         self._clear_old(person, batch)
         await self._site_cards(person, st.get("sites") or [])
         if self._busy(person):
+            return
+        held = self.agent.locks.holder(person) if getattr(self.agent, "locks", None) else None
+        if held and held.get("owner") != "fsoi-agent":        # someone else has the forms now: no try is spent, no card is made
             return
         if batch == "running" and mode == "drive" and not self.auto.updating(person) \
                 and getattr(getattr(self.agent, "keeper", None), "waiting", False):
@@ -225,6 +234,9 @@ class Orchestrator:
             cards = self._cards(person, row)
             again = mode == "drive" and bool(cards) and (self.auto.retry_due(person, row, at, cards[0])
                                                          or await self._waits_for_code(person, row, cards[0]))
+            if mode == "drive" and cards and not again and self.auto.spent(person, row, at, cards[0]):
+                self._spawn(person, row, lambda row=row, card=cards[0]: self._park(person, row, "gap", detail=f"{card['title']}\n{card['detail']}"))
+                return
             if (person, row, at) in self.handled and not again:
                 continue
             if again or (mode == "drive" and not cards):
@@ -236,6 +248,8 @@ class Orchestrator:
             self.handled.add((person, row, at))
         if mode == "drive" and batch != "running" and self.auto.load_first(
                 person, getattr(getattr(self.agent, "keeper", None), "waiting", False)):
+            return
+        if mode == "drive" and batch != "running" and await self._unpark(person):
             return
         if mode == "drive" and self.auto.start_due(person, st):
             self.auto.started(person, st)
@@ -514,6 +528,22 @@ class Orchestrator:
                 await asyncio.sleep(1)
         return n
 
+    async def current(self) -> tuple[str, str] | None:
+        """(tab, label) of the application being worked on: the agent's own form, else the running batch's row."""
+        for person, (row, target, label) in list(self.driving.items()):
+            return target, label
+        for person in self.agent.cfg.enabled_persons:
+            bot = self.agent.botcontrol()
+            now = await bot.extra(person)
+            row = now.get("statusRow")
+            if now.get("batch") != "running" or not row:
+                continue
+            extra = await bot.extra(person, int(row))
+            target, job = find_apply_target(await self.agent.cdp.targets(), extra, self.agent.cfg.extension_id), extra.get("row") or {}
+            if target:
+                return target, f"Row {row} · {job.get('company', '')} · {str(job.get('title', ''))[:60]} (bot)"
+        return None
+
     async def drive_row(self, person: str, row: int, *, panel: bool = True) -> dict:
         ag = self.agent
         try:
@@ -551,7 +581,11 @@ class Orchestrator:
                           person=person, row=row, job=job, target_id=target, submit_allowed=bool(extra.get("submit")),
                           panel=panel, held=bool(extra.get("heldTabs")),
                           accounts=Accounts(ag.cfg.home, person) if facts.data.get("create_accounts") is True else None)
-            out = await pb.run()
+            self.driving[person] = (row, target, f"Row {row} · {job.get('company', '')} · {str(job.get('title', ''))[:60]} (agent)")
+            try:
+                out = await pb.run()
+            finally:
+                self.driving.pop(person, None)
             ag.event("playbook", f"{person} row {row}: {out.status} {out.detail[:120]}")
             if out.detail in ("no confirmation", "after submit"):
                 self.auto.final(person, row)
@@ -560,6 +594,13 @@ class Orchestrator:
                 if self.auto.paused_on(person) == row and not self.auto.held(person) and (person, row) not in self.passed:
                     self.passed.add((person, row))   # once: when the bot comes back to this very row, it stays paused
                     await self._resume(person)
+            if out.status == "question" and self.mode(person) == "drive" and job.get("aside"):
+                fields = next((c.get("fields") for c in self._cards(person, row)), None)
+                known = Facts.load(ag.cfg.home, person).saved
+                if fields and all(norm(f["label"]) in known for f in fields):      # answered before, and still it does not go in
+                    await self._park(person, row, "gap", detail=f"Row {row}: an answer that is known could not be set\n{out.detail}")
+                elif fields:
+                    await self._park(person, row, "question", fields=fields)
             if out.status == "applied":
                 self._close_cards(person, row, "applied")
                 await self._close_copies(person, row, getattr(pb, "form_url", ""))
@@ -574,6 +615,14 @@ class Orchestrator:
         person, row, ans = task.get("person"), task.get("row"), str(task.get("answer") or "").lower()
         if not person or self.mode(person) == "off":
             return
+        if row is None and task.get("key") == f"{person}:facts":
+            if not ans.startswith("skip"):
+                self.helped.by_user(person, *(f"{r['row']}|{r['link']}" for r in self.parked.of(person, "question")))
+            if ans.startswith("skip"):
+                for rec in self.parked.of(person, "question"):
+                    self.parked.drop(person, rec)
+            self._questions_card(person)             # what is still open; the next look puts the finished ones back
+            return
         if row is None:
             site = ":site:" in str(task.get("key") or "") and self.last_batch.get(person) != "running"
             if (task["kind"] == "notice" and ans.startswith("resume")) or site:
@@ -582,6 +631,8 @@ class Orchestrator:
         row = int(row)
         if task["kind"] not in ("captcha", "question", "handoff"):
             return
+        if not ans.startswith("skip"):
+            self.helped.by_user(person, f"{row}|{task.get('title')}")
         if ans.startswith("skip"):
             self._spawn(person, row, lambda: self._skip(person, row))
         elif ans.startswith("submitted"):
@@ -590,6 +641,63 @@ class Orchestrator:
             self._spawn(person, row, lambda: self.drive_row(person, row, panel=False))
         elif ans.startswith(("retry", "solved")):
             self._spawn(person, row, lambda: self.drive_row(person, row))
+
+    async def _park(self, person: str, row: int, why: str, *, fields: list[dict] | None = None, detail: str = "") -> None:
+        """Take the job out of the queue for now (``parked``): the batch goes on, and the job comes back when it can be finished."""
+        bot = self.agent.botcontrol()
+        extra = await bot.extra(person, row)
+        job = extra.get("row") or {}
+        if not job or job.get("applied") or job.get("hand"):
+            return
+        target = find_apply_target(await self.agent.cdp.targets(), extra, self.agent.cfg.extension_id)
+        if why == "gap" and target:
+            try:                                     # what the form looks like, for whoever teaches the agent: no value, no name
+                async with Page(self.agent.cdp, target, scripts=self.agent.scripts) as p:
+                    seen = await p.run("page-outline") or {}
+                    reason = re.sub(r"[\w.+-]+@[\w.-]+|\+?\d[\d ()-]{7,}", "…", detail)
+                    SelfFix(self.agent.cfg.home).save_gap(row, host=seen.get("host"), detail=reason[:600], outline=seen.get("lines"))
+            except Exception as e:  # noqa: BLE001
+                log.info("outline of row %s not saved: %s", row, type(e).__name__)
+        self.parked.add(person, job, why, fields=fields, detail=detail, ver=self.auto.ver)      # first: a lost record would lose the job
+        try:
+            await bot.mark_skipped(person, row, "waits for an answer" if why == "question" else "waits for a better agent")
+        except Exception:
+            self.parked.drop(person, {"link": job.get("link", "")})
+            raise
+        self._close_cards(person, row, "on the list of open questions" if why == "question" else "set aside until the agent can do this form")
+        self.agent.event("park", f"{person} row {row}: out of the queue for now ({why})")
+        if target:
+            async with Page(self.agent.cdp, target, scripts=self.agent.scripts) as p:
+                await p.close()
+        self._questions_card(person)
+        if self._paused_here(extra, row):
+            await self._resume(person)
+
+    def _questions_card(self, person: str) -> None:
+        key, known = f"{person}:facts", Facts.load(self.agent.cfg.home, person).saved
+        asks, jobs = self.parked.questions(person, known), self.parked.of(person, "question")
+        if asks:
+            names = "\n".join(f"Row {r['row']} · {r['company']} · {r['title'][:60]}" for r in jobs[-25:])
+            self.agent.tasks.add(person=person, kind="question", title=f"{len(asks)} question{'' if len(asks) == 1 else 's'} only you can answer, for {len(jobs)} job{'' if len(jobs) == 1 else 's'}",
+                                 detail=f"The batch goes on meanwhile. Answer once: these jobs are then finished, and later forms use the answers too.\n{names}",
+                                 options=["Skip these jobs"], fields=asks[:40], key=key)
+        else:
+            for t in self.agent.tasks.open(person):
+                if t.get("key") == key:
+                    self.agent.tasks.close(t["id"], "answered")
+
+    async def _unpark(self, person: str) -> bool:
+        """Put jobs back into the queue whose questions are answered now, or that new agent code may manage."""
+        ready = self.parked.ready(person, Facts.load(self.agent.cfg.home, person).saved, self.auto.ver)
+        for rec in ready:
+            back = await self.agent.botcontrol().undo_skip(person, rec["row"], rec["link"])
+            self.parked.drop(person, rec)
+            if back:
+                self.auto.put_back(person, rec["row"])
+                self.agent.event("park", f"{person} row {rec['row']}: back in the queue")
+        if ready:
+            self._questions_card(person)
+        return bool(ready)
 
     async def _skip(self, person: str, row: int) -> None:
         bot = self.agent.botcontrol()

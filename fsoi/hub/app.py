@@ -196,7 +196,7 @@ def create_app(db: HubDB, admin_key: str = "", require_key: bool = False) -> Fas
                         hub.db.save_task(device_id, task)
                         await hub.broadcast({"type": "task", "id": device_id, "task": task})
                 elif msg["type"] == P.FRAME:
-                    f = {"target": msg["target"], "data": msg["data"], "w": msg.get("w"), "h": msg.get("h"), "ts": P.now()}
+                    f = {"target": msg["target"], "data": msg["data"], "w": msg.get("w"), "h": msg.get("h"), "live": bool(msg.get("live")), "label": str(msg.get("label") or "")[:200], "ts": P.now()}
                     hub.frames[device_id] = f
                     await hub.broadcast({"type": "frame", "id": device_id, **f})
                 elif msg["type"] == P.EVENT:

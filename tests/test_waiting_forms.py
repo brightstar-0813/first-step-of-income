@@ -47,8 +47,14 @@ class World:
         self.rows[row]["applied"] = True
         return {"applied": True}
 
-    async def mark_skipped(self, person, row):
+    async def mark_skipped(self, person, row, reason=""):
         self.calls.append(("skipped", row))
+        self.rows[row].update(hand=True, aside=False)
+
+    async def undo_skip(self, person, row, link):
+        self.calls.append(("back", row))
+        self.rows[row]["hand"] = False
+        return True
 
     async def start(self, person, reviewed):
         self.calls.append(("start",))

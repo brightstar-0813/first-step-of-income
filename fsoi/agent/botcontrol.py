@@ -124,7 +124,7 @@ class BotControl:
     async def assist(self, person: str, question: str, *, company: str, title: str, wait: float = 120) -> str:
         """The bot's own Apply Assist (Custom Q&A) answers one open question. "" = no usable answer. It knows only the job the
         batch worked on last, so the question says which application this is, and an answer about another employer is dropped."""
-        ask = f"{question.strip()[:1500]} (This question is from the application to {company} for {title}, not from any other job.)"
+        ask = f"{question.strip()[:4000]} (This question is from the application to {company} for {title}, not from any other job.)"
         self._lock(person)
         async with Page(self.cdp, await self.bot_target(person), check_url=False) as p:
             st = await p.run("assist-state") or {}
@@ -443,6 +443,25 @@ class BotControl:
             if not hit.get("clicked"):
                 break
         return {"row": row, "applied": False, "error": error}
+
+    async def undo_skip(self, person: str, row: int, link: str) -> bool:
+        """Put a row the agent took out back into the queue: the row's own Undo skip button (off while the batch runs)."""
+        job = (await self.extra(person, row)).get("row") or {}
+        if job.get("link") != link or not job.get("hand") or job.get("applied"):       # another list was loaded, or a person decided
+            return False
+        self._lock(person)
+        css = f"#undoSkipRow{int(row)}"
+        async with Page(self.cdp, await self.bot_target(person), check_url=False) as p:
+            if not (await p.locate(css=css)).get("found"):
+                await self._press(p, "#mainTabBid", "the bid tab")
+            hit = await p.click(css=css)
+        if not hit.get("clicked"):
+            raise RuntimeError(f"Undo skip is {hit.get('reason') or 'not visible'} in the bot window")
+        for _ in range(15):
+            await asyncio.sleep(1)
+            if not ((await self.extra(person, row)).get("row") or {}).get("hand"):
+                return True
+        raise RuntimeError(f"the bot did not put row {row} back")
 
     async def mark_skipped(self, person: str, row: int, reason: str = "skipped by hand") -> dict:
         """The row's own Mark skipped button (the user chose Skip row); the bot asks for a reason in a prompt."""

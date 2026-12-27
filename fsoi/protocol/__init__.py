@@ -17,7 +17,7 @@ STATE = "state"          # {device_id, ts, chrome:{...}, bots:[...], locks:[...]
 RESULT = "result"        # {command_id, ok, data|error}
 EVENT = "event"          # {kind, level, text}  (masked, no PII)
 TASK = "task"            # {task: {id, person, kind, title, detail, options[], target?, status}}  Q<n> / M<n>
-FRAME = "frame"          # {target, data(base64 jpeg), w, h}  CAPTCHA screen
+FRAME = "frame"          # {target, data(base64 jpeg), w, h, live?, label?}  CAPTCHA screen, or the view-only picture of the current application
 # hub -> agent
 WELCOME = "welcome"      # {device_id}
 COMMAND = "command"      # {command_id, action, args}
@@ -27,7 +27,7 @@ AGENT_TYPES = {HELLO, STATE, RESULT, EVENT, TASK, FRAME}
 HUB_TYPES = {WELCOME, COMMAND, ERROR}
 
 # Read-only commands: anyone with hub access may send them.
-READ_ACTIONS = {"refresh", "ping", "tasks.list", "capture.list", "screen.start", "screen.stop", "mail.scan",
+READ_ACTIONS = {"refresh", "ping", "tasks.list", "capture.list", "screen.start", "screen.stop", "screen.watch", "mail.scan",
                 "components.list", "components.check", "capture.settings"}
 # Commands that change something. The hub sends them only when the user clicks them; the agent
 # still checks its own guards (enabled person, operator lock, LinkedIn, submit policy).

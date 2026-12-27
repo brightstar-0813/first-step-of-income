@@ -84,7 +84,7 @@
     let f = null;
     const yesNo = type === 'checkbox' ? [...(entry(e)?.querySelectorAll('button[class*="_option_"]') || [])] : [];
     if (yesNo.length) f = { kind: 'radio', question: clean(title(e)?.innerText).slice(0, 1500), options: yesNo.map(b => clean(b.innerText)),
-      empty: !yesNo.some(b => /_active_/.test(b.className) || b.getAttribute('aria-pressed') === 'true'), els: yesNo,
+      empty: !yesNo.some(b => /_active_/.test(b.className) || b.getAttribute('aria-pressed') === 'true'), els: yesNo, value: clean(yesNo.find(b => /_active_/.test(b.className) || b.getAttribute('aria-pressed') === 'true')?.innerText),
       required: required || /(^|_|\s)required/i.test(title(e)?.className || '') };
     else if (tag === 'spl-radio-group') {      // SmartRecruiters' own radio buttons: no input behind them
       const els = [...e.querySelectorAll('spl-radio')], box = e.closest('[data-test="question-container"]');
@@ -97,7 +97,7 @@
         empty: !els.some(o => o.getAttribute('aria-checked') === 'true'), required: !!e.closest('.input-row')?.querySelector('.input-row__label--required') };
     }
     else if (tag === 'select') f = { kind: 'select', options: [...e.options].map(o => clean(o.text)).filter(Boolean).slice(0, 60),
-      empty: !e.value || e.selectedIndex <= 0 && /select|choose|--/i.test(e.options[0]?.text || ''), els: [e] };
+      empty: !e.value || e.selectedIndex <= 0 && /select|choose|--/i.test(e.options[0]?.text || ''), value: clean(e.selectedOptions[0]?.text), els: [e] };
     else if (e.getAttribute('role') === 'spinbutton' && e.closest('[data-automation-id="dateInputWrapper"]')) {
       // Workday date: Month / Day / Year boxes that are one answer.
       const all = [...e.closest('[data-automation-id="dateInputWrapper"]').querySelectorAll('input[role=spinbutton]')];
@@ -105,7 +105,7 @@
       f = { kind: 'date', question: wdQ(e) || labelOf(e), els: all, parts: all.map(x => clean(x.getAttribute('aria-label'))),
         empty: all.some(x => !x.value && !/\d/.test(x.getAttribute('aria-valuetext') || '')), required: required || all.some(x => x.getAttribute('aria-required') === 'true') };
     }
-    else if (tag === 'textarea') f = { kind: 'textarea', empty: !e.value, els: [e] };
+    else if (tag === 'textarea') f = { kind: 'textarea', empty: !e.value, words: (e.value.match(/\S+/g) || []).length, els: [e] };
     else if (type === 'radio' || type === 'checkbox') {
       // Ashby: a "select up to 5" list gives every box its own name; the entry around them is the question.
       // Workday's tick boxes have no name at all; the field around them is the question.
@@ -231,5 +231,5 @@
   }
   return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
     fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, full: f.full, required: f.required, empty: f.empty,
-      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, street: f.street, long: f.long, letters: f.letters, swap: f.swap, fresh: f.fresh, town: f.town, listed: f.listed, inputType: f.inputType })).slice(0, 120) };
+      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, street: f.street, long: f.long, letters: f.letters, swap: f.swap, fresh: f.fresh, town: f.town, listed: f.listed, words: f.words, inputType: f.inputType })).slice(0, 120) };
 }

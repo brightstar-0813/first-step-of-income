@@ -75,7 +75,8 @@
   // A job page without a form of its own: where its Apply leads. An embedded Greenhouse form has its own address;
   // a board or careers page links to the employer's form. Two different targets = unclear, unless one is a known ATS.
   const follow = (() => {
-    if (board || account || inputs.filter(e => /^(text|email|tel|file|textarea)$/.test(e.type)).length >= 2) return '';
+    // The site's own job search (SuccessFactors: keyword and location above every posting) is no application form.
+    if (board || account || inputs.filter(e => /^(text|email|tel|file|textarea)$/.test(e.type) && !e.closest('[role=search]')).length >= 2) return '';
     const ats = /(^|\.)(greenhouse\.io|ashbyhq\.com|lever\.co|myworkdayjobs\.com|workable\.com|applytojob\.com|icims\.com|smartrecruiters\.com|bamboohr\.com|jobvite\.com)$/i;
     const never = /(^|\.)(linkedin\.com|indeed\.[a-z.]+|facebook\.com|twitter\.com|x\.com|google\.com|aiapply\.co)$/i;
     const site = h => h.toLowerCase().split('.').slice(-2).join('.');

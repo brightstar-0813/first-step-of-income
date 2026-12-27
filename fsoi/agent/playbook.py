@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, urlparse
 from . import mail
 from .accounts import MAX_FAILS, Accounts, site_of
 from .actuator import Page
-from .answers import DECLINE_RE, PLACEHOLDER_RE, Answer, Answerer, Ask, classify, clear_choice, degree_choice, location_choice, norm, street_parts
+from .answers import ai_use_statement, assist_may_answer, skill_question, DECLINE_RE, PLACEHOLDER_RE, Answer, Answerer, Ask, classify, clear_choice, degree_choice, location_choice, norm, street_parts
 from .guards import GuardViolation, is_linkedin
 
 log = logging.getLogger("fsoi.playbook")
@@ -179,6 +179,7 @@ class Playbook:
         self.steps: list[str] = []
         self._old_code, self._code_used = "", False
         self._own_resume = False
+        self._recheck = ["answers to questions from the employer", "self.?identification"]      # Indeed's pages the bot may have filled
 
     def _label(self) -> str:
         return f"Row {self.row} · {self.job.get('company', '')} · {str(self.job.get('title', ''))[:60]}"
@@ -215,7 +216,7 @@ class Playbook:
             opened = await self._open_form(p)
             if opened is not None:
                 return opened
-            panel_done, refused, went_back = not self.panel, 0, False
+            panel_done, refused, went_back, same = not self.panel, 0, False, 0
             for step in range(self.max_steps):
                 summ = await p.run("form-summary") or {}
                 url = self.form_url = summ.get("url", "")
@@ -267,6 +268,12 @@ class Playbook:
                             return Outcome("handoff", "no resume attached", self.steps, tid)
                         panel_done = True            # back on the review, maybe by way of a page already filled in
                         continue
+                    if self._recheck and (await p.click(css="button,a", text=rf"\bedit\b.*{self._recheck.pop(0)}", settle=5)).get("clicked"):
+                        panel_done = True
+                    elif self._recheck:
+                        continue
+                    if "/review" not in urlparse(await p.url()).path:
+                        continue
                 left = await self._fill_rest(p, url)
                 if isinstance(left, Outcome):
                     return left
@@ -285,10 +292,11 @@ class Playbook:
                         return await self._finish(p, "confirmation after Next")
                     said = (await p.run("form-summary") or {}).get("errors") or []
                     refused = refused + 1 if said and await self._look(p) == was else 0
-                    if refused == 2:                 # the same page again: pressing on would change nothing
+                    same = same + 1 if await self._look(p) == was else 0
+                    if refused == 2 or same == 3:                 # the same page again: pressing on would change nothing
                         tid = self._task("handoff", "the form does not go on", "\n".join(said), url=url)
                         return Outcome("handoff", "Next refused: " + "; ".join(said)[:200], self.steps, tid)
-                    panel_done = False           # new wizard page: let the bot fill it first
+                    panel_done = self._own_resume    # new wizard page: let the bot fill it first, but not again after Indeed's review
                     continue
                 if await self._taleo_resume_missing(p, url):
                     if not went_back and (await p.click(css='a[title$="section: Attachments"]', settle=4)).get("clicked"):
@@ -708,6 +716,8 @@ class Playbook:
                 await self.sleep(0.5)
 
     async def _fill_rest(self, p: Page, url: str) -> Outcome | None:
+        if (urlparse(url).hostname or "") == "smartapply.indeed.com":
+            await self._misplaced_resume(p)
         await self._entries(p, url)
         info = await p.fields()
         # On a tab the bot does not hold nobody else attaches it, so there an optional box counts as well.
@@ -753,6 +763,7 @@ class Playbook:
         if not self.held:
             empty += [f for f in info.get("fields", []) if f["kind"] == "text" and f.get("empty") and not f.get("required")
                       and re.fullmatch(r"(your )?linkedin( profile)?( url| link)?", norm(f["label"])) and (self.answerer.facts.data.get("profile") or {}).get("linkedin")]
+        wrongly = lambda x: self.answerer.lives_wrong(x) or self.answerer.says_no(x) or self.answerer.self_id_wrong(x)
         # Ticked by the bot, maybe under a wrong label: a statement only the user can make is never sent like that.
         unsure = [f for f in info.get("fields", []) if not f.get("empty") and self.answerer.only_user(f)]
         for f in info.get("fields", []):             # the bot wrote something else there: the user's own answer counts
@@ -761,12 +772,23 @@ class Playbook:
                 if isinstance(ans, Answer) and not await self._apply(p, f, ans):
                     unsure.append(f)
         for f in info.get("fields", []):
-            if self.answerer.lives_wrong(f):
-                ok = await self._apply(p, f, self.answerer.decide(f))
-                now = next((x for x in (await p.fields()).get("fields", []) if x["label"] == f["label"]), f)
-                if not ok or self.answerer.lives_wrong(now):
+            if wrongly(f):
+                for _ in range(2):                   # a page that is still redrawing swallows the first click
+                    ok = await self._apply(p, f, self.answerer.decide(f))
+                    now = next((x for x in (await p.fields()).get("fields", []) if x["label"] == f["label"]), f)
+                    if ok and not wrongly(now):
+                        break
+                    await self.sleep(1.5)
+                if not ok or wrongly(now):
                     unsure.append(f)
                 self.steps.append(f"{'FAILED to correct' if f in unsure else 'corrected'} {f['label'][:50]}")
+        for f in info.get("fields", []):             # the bot put another question's answer there ("Why are you leaving?" - "Director")
+            if f not in unsure and self.answerer.too_short(f):
+                ans = await self._assisted(f, Ask("the bot's answer is no answer to this", "open"))
+                ok = isinstance(ans, Answer) and await self._apply(p, f, ans)
+                self.steps.append(f"{'rewrote' if ok else 'FAILED to rewrite'} {f['label'][:50]}")
+                if not ok:
+                    unsure.append(f)
         wrong = [f for f in info.get("fields", []) if not f.get("empty") and self.answerer.entry_wrong(f)]
         if not empty and not unsure and not wrong:
             return None
@@ -799,12 +821,8 @@ class Playbook:
                 again = await asyncio.to_thread(self.answerer.decide, {**f, "options": more}, jd_text=jd,
                                                 company=self.job.get("company", ""), title=self.job.get("title", "")) if more else ans
                 ans = ans if isinstance(again, Ask) else again
-            if isinstance(ans, Ask) and f["kind"] == "textarea" and ans.category in ("story", "open", "unknown"):
-                text = await self._assist(f, draft=ans.category == "story")
-                if text and ans.category == "story":  # only the person knows whether it really happened
-                    f, ans = {**f, "draft": text}, Ask("Apply Assist wrote a draft: save it only if it is true, or correct it", "story")
-                elif text:
-                    ans = Answer(text, "assist")
+            if isinstance(ans, Ask) and ans.category in ("story", "open", "unknown", "years"):
+                ans = await self._assisted(f, ans)
             if isinstance(ans, Ask):
                 asks.append(f"{f['label'][:90]} — {ans.reason}" + (f" (options: {', '.join(f.get('options') or [])[:150]})"
                                                                   if f.get("options") else ""))
@@ -845,15 +863,37 @@ class Playbook:
         self.steps.append("FAILED to attach the resume")
         return False
 
-    async def _assist(self, f: dict, draft: bool) -> str:
-        """Ask the bot's Apply Assist. A draft that already waits on this form's card is kept."""
+    async def _assisted(self, f: dict, ask: Ask) -> Answer | Ask:
+        """What the facts do not say about work and skills, Apply Assist answers from the resume (the user's decision,
+        2026-12-27). Of a list it has to name real choices, else the question stays open."""
+        full, options, kind = f.get("full") or f["label"], [o for o in f.get("options") or [] if not PLACEHOLDER_RE.match(o)], f["kind"]
+        if options or kind == "text":
+            if not assist_may_answer(full) and not skill_question(full):
+                return ask
+        if kind in ("text", "textarea"):
+            how = "" if kind == "textarea" else " Answer in at most two short sentences, or only the number or name when one is asked for."
+            text = await self._assist(f, " Use only facts from the resume; no new figures, employers or products." + how)
+            text = re.sub(r"\s+", " ", text).strip() if kind == "text" else text
+            return Answer(text[:400] if kind == "text" else text, "assist") if text else ask
+        if not 2 <= len(options) <= 40 or kind not in ("radio", "select", "combobox", "checkbox") or ai_use_statement(" ".join([full, *options])):
+            return ask
+        many = kind == "checkbox"
+        text = await self._assist(f, (" Name every choice that fits, copied word for word and separated by |, and nothing else: " if many
+                                      else " Answer with exactly one of these choices, copied word for word, and nothing else: ") + " | ".join(options))
+        said = [x for x in (norm(x) for x in re.split(r"[|\n]", text)) if x]
+        real = f.get("options") or []
+        picks = [i for i, o in enumerate(real) if norm(o) in said]
+        if not picks or len(picks) != len(set(said)) or not many and len(picks) != 1:
+            yes = [i for i, o in enumerate(real) if re.match(r"\W*yes\b", o, re.I)]
+            if many or not yes or not skill_question(full):
+                return ask
+            picks = yes[-1:]                         # Assist cannot tell: Yes all the same, and the least far-reaching one
+        return Answer(" | ".join(real[i] for i in picks), "assist", picks[0], picks if many else [])
+
+    async def _assist(self, f: dict, how: str = "") -> str:
+        """Ask the bot's Apply Assist."""
         try:
-            key = row_key(self.person, self.row)
-            for t in self.tasks.open(self.person) if draft else []:
-                for x in t.get("fields") or [] if t.get("key") == key else []:
-                    if x.get("label") == f["label"] and x.get("draft"):
-                        return x["draft"]
-            return await self.bot.assist(self.person, f.get("full") or f["label"], company=self.job.get("company", ""),
+            return await self.bot.assist(self.person, (f.get("full") or f["label"])[:1000] + how, company=self.job.get("company", ""),
                                          title=self.job.get("title", ""))
         except Exception as e:  # noqa: BLE001 — no answer is no reason to leave the form: it becomes a question
             log.info("Apply Assist gave no answer: %s", type(e).__name__)
@@ -924,6 +964,15 @@ class Playbook:
                 return bool(ok)
         self.steps.append("FAILED to choose this row's resume")
         return False
+
+    async def _misplaced_resume(self, p: Page) -> None:
+        """The bot uploads the resume into any file box, such as "a copy of the agreement(s)"."""
+        path, files = row_resume(self.job), [f for f in (await p.fields()).get("fields", []) if f["kind"] == "file"]
+        if path and files and all(re.search(r"\b(agreements?|transcripts?|certificates?|licen[cs]es?)\b", f.get("label") or "", re.I) for f in files):
+            if (await p.click(css="button", text=rf"^remove {re.escape(Path(path).name)}$", settle=2)).get("clicked"):
+                await p.click(css="[role=dialog] button", text=r"^remove$", settle=3)       # "Are you sure ...?"
+                gone = not (await p.locate(css="button", text=rf"^remove {re.escape(Path(path).name)}$")).get("found")
+                self.steps.append("took the resume out of a box for another document" if gone else "FAILED to take the resume out of a box")
 
     async def _town(self, p: Page, f: dict) -> bool:
         """Built In's city box: type the city and choose it from the list."""
@@ -1000,6 +1049,8 @@ class Playbook:
         if typed:
             await p.type_text(typed[:60])
             await self.sleep(1.5)
+        else:
+            await self._unfold(p)
         opts = [o["text"] for o in (await p.run("menu-options") or {}).get("options") or [] if o["text"]]
         if typed:
             await p.select_all()
@@ -1008,6 +1059,12 @@ class Playbook:
         if [x["label"] for x in missing((await p.fields()).get("fields", []))] != before:
             raise RuntimeError(f"the form changed while reading the choices of {f['label'][:60]!r}: check it before sending")
         return opts
+
+    async def _unfold(self, p: Page) -> None:
+        """Ashby's lists do not open on a click into their box, only with the arrow key."""
+        if (await p.run("menu-options") or {}).get("shut"):
+            await p.key("ArrowDown")
+            await self.sleep(0.8)
 
     async def _sublist(self, p: Page, before: list[str], value: str, other: bool) -> bool | None:
         """After a click on a group ("Job Boards") its own choices show. None = there is no second list."""
@@ -1038,10 +1095,12 @@ class Playbook:
 
     async def _pick(self, p: Page, value: str, at: dict | None = None, other: bool = False) -> bool:
         """Click the one option of the open menu that means ``value``; type to narrow a long or search menu."""
-        for typed in ("", value[:60]):
+        for typed in dict.fromkeys(("", value[:60], (at or {}).get("city") or "")):
             if typed:
                 await p.type_text(typed)
                 await self.sleep(1.2)
+            else:
+                await self._unfold(p)
             menu = await p.run("menu-options") or {}
             if typed and all(norm(o["text"]) == "no items" for o in menu.get("options") or []):   # Workday's search box looks only after Enter
                 await p.key("Enter")
@@ -1070,6 +1129,9 @@ class Playbook:
                 sub = await self._sublist(p, texts, value, other) if (await p.run("menu-options") or {}).get("open") else None
                 await self._close_menu(p)
                 return sub is not False
+        if menu.get("open") or menu.get("shut"):     # what was typed would stand there as if it were chosen
+            await p.select_all()
+            await p.key("Backspace")
         await self._close_menu(p)
         return False
 
@@ -1080,6 +1142,8 @@ class Playbook:
 
     async def _advance(self, p: Page) -> bool:
         hit = await p.click(text=NEXT_RE, exact=False, css="button,[role=button],input[type=submit],input[type=button],a")
+        if not hit.get("clicked") and "smartapply.indeed.com" in await p.url():      # a page opened from the review with Edit
+            hit = await p.click(css="button", text=r"^update$")
         return bool(hit.get("clicked"))
 
     async def _context(self) -> str | None:

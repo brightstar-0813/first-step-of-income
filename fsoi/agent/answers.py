@@ -47,7 +47,7 @@ CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in
                       r"right to work|eligible to work|work permit|citizen"),
     ("relocate", r"\brelocat"),
     ("location", r"\b(where|which (city|state|country))\b.{0,40}\b(locat|based|resid|live|living)|"
-                 r"\bcurrent(ly)? (location|located|based|residing|living)|^\W*(your |home |city |preferred )?location\b"),
+                 r"\bcurrent(ly)? (location|located|based|residing|living)|^\W*(your |home |city |preferred )?location\b|^\W*(what is )?your (current )?work location\W*$"),
     ("pronouns", r"\bpronouns?\b"),
     ("clearance", r"clearance|polygraph|public trust"),
     ("hispanic", r"hispanic|latin[oax]"),
@@ -86,7 +86,46 @@ _AI, _AI_USE, _AI_HERE = (re.compile(p, re.I) for p in (
 
 
 def ai_use_statement(text: str) -> bool:
+    if BUILT_RE.search(text or ""):                  # "an AI agent you built, used by recruiters": work, not this application
+        return False
     return all(rx.search(text or "") for rx in (_AI, _AI_USE, _AI_HERE))
+
+
+# The user's standing decision (2026-12-27): a yes / no question about skills or experience is answered Yes, and what else is
+# asked about them is written by the bot's Apply Assist. Never meant: what the law, an employer's records or a paper decides.
+BUILT_RE = re.compile(r"\b(you|you've|have you) (have )?(personally |ever |previously )?(built|shipped|designed|developed|led|deployed|implemented|created)\b|\bhave you (personally |ever |previously )?"
+                      r"(built|shipped|designed|developed|led|deployed|implemented|created)\b", re.I)
+_WORK = (r"(built|build|designed|design|developed|develop|implemented|implement|shipped|ship|deployed|deploy|led|lead|managed|manage|owned|own|created|create|maintained|maintain|improved|improve|"
+         r"operated|operate|written|write|coded|code|trained|train|fine.?tuned|evaluated|evaluate|optimi[sz]ed|optimi[sz]e|scaled|scale|architected|architect|integrated|integrate|automated|automate|"
+         r"debugged|debug|tested|test|migrated|migrate|launched|launch|delivered|deliver|mentored|mentor|published|publish|presented|present|analy[sz]ed|analy[sz]e|used|use|worked (with|on|in)|work (with|on|in))")
+SKILL_RE = re.compile(
+    r"^\W*(do|did) you (currently |personally |already |have )?" + _WORK + r"\b|\bhave you (ever |personally |previously |recently |successfully |already )*" + _WORK + r"\b|"
+    r"\b(do|did) you (currently |already )?(have|possess|know|understand)\b.{0,90}\b(experience|expertise|skills?|knowledge|background in|understanding|proficien\w*|familiarity|track record|years|know|understand)\b|"
+    r"\bare you (currently |very |highly )?(experienced|proficient|familiar|comfortable|skilled|knowledgeable|hands.on|able to (code|write|build|design|develop|lead))\b|"
+    r"\bdo you (have|meet|satisfy)\b.{0,60}\b(required|minimum|qualifications?|requirements?)\b", re.I)
+WILLING_RE = re.compile(r"\b(are you|would you be) (willing|able|comfortable|open|available)\b.{0,80}\b(on.?call|remote(ly)?|time ?zone|overtime|weekends?|hours|fast.paced|core hours)\b|"
+                        r"\bhave you (ever |previously )?worked in a (fully )?(remote|hybrid)\b|\bdo you want to work in a (100% |fully )?remote\b", re.I)
+NOT_SKILL_RE = re.compile(
+    r"\b(licen[cs]e[ds]?|licensure|certifi(ed|cate|cates|cation|cations)|clearance|polygraph|degree|diploma|bachelor|master'?s|ph\.?d|gpa|visa|sponsor\w*|citizen\w*|authori[sz]ed to work|"
+    r"right to work|convicted|conviction|arrest\w*|felon\w*|misdemeanor|crim(e|es|inal)|lawsuit|litigation|sued|terminated|fired|dismissed|disciplin\w*|debarred|excluded|sanction\w*|embargo\w*|"
+    r"non.?compet\w*|non.?solicit\w*|agreements?|contract(s|ual)? (with|to|that)|restrict(ion|ions|ed|ive)|obligations?|conflicts? of interest|outside (work|business|employment|activit\w*)|"
+    r"advisory|investments?|financial interest|disabilit\w*|accommodations?|bribes?|charges?|tobacco|employed (by|at|with)|children|pregnan\w*|veteran|military|armed forces|relatives?|family|related to|friends?|referred|referral|government (official|employee)|"
+    r"public official|politically exposed|drugs?|tested positive|vaccin\w*|18|age|date of birth|passport|vehicle|car|relocat\w*|commut\w*|on.?site|in.office|hybrid|travel|located|resid\w*|"
+    r"live in|based in|(this|your|job|the|an) application|appl(y|ied) (to|for|at|here|with|before)|interviewed|compensation|salary|violat\w*|breach of|consent|agree|acknowledge|privacy|"
+    r"cuba|iran|syria|north korea|crimea|russia|belarus|china|countr(y|ies)|government|"
+    r"spanish|french|german|mandarin|chinese|cantonese|japanese|korean|portuguese|italian|russian|arabic|hindi|hebrew|dutch|polish|turkish|vietnamese|bilingual)\b", re.I)
+PRIVATE_RE = re.compile(r"\b(number|id\b|identification|references?|referees?|bank|password|initials|signature|birth\w*|emergency|how (many )?(days|hours)|pronoun\w*|self.?id\w*|gender|race|"
+                        r"height|weight|religio\w*|marital|maiden|nationality|address|phone|zip|postal|url|link|date)\b", re.I)
+
+
+def skill_question(text: str) -> bool:
+    """A yes / no question about what the person can do or has done at work."""
+    return bool(SKILL_RE.search(text or "") or WILLING_RE.search(text or "")) and not (NOT_SKILL_RE.search(text or "") and not WILLING_RE.search(text or ""))
+
+
+def assist_may_answer(text: str) -> bool:
+    """Whether the bot's Apply Assist may write or choose the answer: work, skills, motivation; nothing legal and nothing private."""
+    return not NOT_SKILL_RE.search(text or "") and not PRIVATE_RE.search(text or "")
 
 
 # "Tell us about a real bug you fixed", "Describe a time when ...": a true story, which a model would have to make up.
@@ -325,6 +364,9 @@ def pick_option(options: list[str], value: str, *, allow_any: bool = False) -> i
     starts = [i for i, o in cands if norm(o).startswith(v) or f"{v} ".startswith(f"{norm(o)} ")]        # "New York" is not "NE"
     if len(starts) == 1:
         return starts[0]
+    ends = [i for i, o in cands if re.search(r"\+\d", o) and norm(re.sub(r"[()]", " ", o)).endswith(f" {v}")]      # "(+1) UNITED STATES"
+    if len(ends) == 1:
+        return ends[0]
     word = [i for i, o in cands if re.search(rf"\b{re.escape(v)}\b", norm(o))]
     if len(word) == 1:
         return word[0]
@@ -397,9 +439,11 @@ WORK_PLACE_RE = re.compile(r"\bable to meet the work.?location expectations?\b",
 
 
 # Export-control questions: "Is your most recent country of citizenship one of the following countries: Cuba, Iran, ...?"
+CITIZEN_OF_RE = re.compile(r"\b(country|countries)\b.{0,30}\b(hold|have) (your )?(primary )?citizenship\b|^\W*(what is your |your |primary )*(country|nation) of citizenship\W*$", re.I)
 EMBARGO_RE = re.compile(r"^\W*(are you (currently |presently )?(located|a (citizen|national|resident|permanent resident))\b|is your (current |most recent )?"
                         r"((country of )?(citizenship|residence)|legal permanent residency)\b)(?=.*\bcuba\b)(?=.*\biran\b)(?=.*\b(north korea|syria)\b)", re.I | re.S)
 WORK_COUNTRIES_RE = re.compile(r"^\W*(in )?(what|which) countr(y|ies)\b.{0,40}\b(right|authori[sz]ed|eligible|able|permitted) to work\b", re.I)
+HIGHEST_RE = re.compile(r"\bhighest\b.{0,30}\b(education|degree)\b", re.I)
 IN_USA_RE = re.compile(r"^\W*(are you|do you) (currently |presently )?(located|based|living|residing|live|reside) in the (united states( of america)?|u\.?s\.?a?\.?)\W*$", re.I)
 
 
@@ -470,7 +514,7 @@ class Answerer:
 
     @staticmethod
     def personal(f: dict) -> bool:
-        """Only the person can answer it: a statement about AI in this very application, or a true story of theirs."""
+        """What the person said about it counts more than the bot's text: AI in this very application, or a story of theirs."""
         full = f.get("full") or f.get("label") or ""
         return ai_use_statement(" ".join([full, *(f.get("options") or [])])) or bool(STORY_RE.search(full))
 
@@ -540,10 +584,25 @@ class Answerer:
         if f.get("kind") == "text":
             if not (WORK_COUNTRIES_RE.search(full) and said in ("yes", "no") or classify(full) == "pronouns" and said in ("male", "female", "man", "woman")):
                 return False
-        elif not (f.get("kind") == "radio" and (IN_USA_RE.search(full) or re.search(r"\bhighest\b.{0,30}\b(education|degree)\b", full, re.I)) or f.get("kind") in ("radio", "select", "combobox") and EMBARGO_RE.search(full)):
+        elif not (f.get("kind") == "radio" and (IN_USA_RE.search(full) or HIGHEST_RE.search(full)) or f.get("kind") in ("radio", "select", "combobox") and EMBARGO_RE.search(full)):
             return False
         ans = self.decide(f)
         return isinstance(ans, Answer) and norm(ans.value) != norm(f["value"])
+
+    def self_id_wrong(self, f: dict) -> bool:
+        """Gender, race, veteran, disability ...: what the bot chose is not what the person's facts say."""
+        full = f.get("full") or f.get("label") or ""
+        if f.get("empty") or not f.get("value") or f.get("kind") not in ("radio", "select", "combobox") or len(f.get("options") or []) < 2 or classify(full) not in EEO:
+            return False
+        ans = self.decide(f)
+        return isinstance(ans, Answer) and ans.source in ("facts", "you") and norm(ans.value) != norm(f["value"])
+
+    def says_no(self, f: dict) -> bool:
+        """The bot answered No to a skill question, which the user wants answered with Yes (2026-12-27)."""
+        if f.get("empty") or f.get("kind") != "radio" or norm(f.get("value") or "") not in NO or not skill_question(f.get("full") or f.get("label") or ""):
+            return False
+        ans = self.decide(f)
+        return isinstance(ans, Answer) and ans.source == "standard" and norm(ans.value) in YES
 
     def entry_wrong(self, f: dict) -> bool:
         """Filled in, but not with the user's own answer to this very question, or not with what the resume says for this entry."""
@@ -560,10 +619,16 @@ class Answerer:
         n = int(re.search(r"\d+$", f["near"]["name"])[0])
         return bool(re.match(r"school", what, re.I)) and (n > len(schools) or norm(schools[n - 1]["school"]) != norm(f["value"]))
 
-    def only_user(self, f: dict) -> bool:
-        """``personal``, and the user has not answered it yet."""
+    def too_short(self, f: dict) -> bool:
+        """A question that wants sentences, answered with a few words."""
         label = f.get("label") or ""
-        return self.personal(f) and norm(label) not in self.facts.saved and not self.facts.qa(label)
+        return f.get("kind") == "textarea" and 0 < (f.get("words") or 0) < 6 and bool(re.match(
+            r"\W*(why|describe|tell us|explain|walk us through)\b", label, re.I)) and norm(label) not in self.facts.saved and not self.facts.qa(label)
+
+    def only_user(self, f: dict) -> bool:
+        """A statement about AI in this very application that the user has not answered yet."""
+        label = f.get("label") or ""
+        return ai_use_statement(" ".join([f.get("full") or label, *(f.get("options") or [])])) and norm(label) not in self.facts.saved and not self.facts.qa(label)
 
     def decide(self, f: dict, *, jd_text: str = "", company: str = "", title: str = "") -> Answer | Ask:
         label = f.get("label") or ""
@@ -593,13 +658,18 @@ class Answerer:
         if cat not in BACKBONE and kind in ("radio", "checkbox") and len(options) > 1 and any(
                 re.search(r"\bI (do not )?have a disability\b", o, re.I) for o in options):
             cat = "disability"                       # "Please check one of the boxes below"
+        if cat == "unknown" and re.search(r"\bself.?id", full, re.I) and any(norm(o) in ("man", "male") for o in options):
+            cat = "gender"
+        if cat == "unknown" and kind in ("radio", "checkbox") and len(options) == 1 and re.match(r"\W*I (have read|understand|acknowledge|agree)\b", options[0], re.I) \
+                and not re.search(r"\b(not|don.?t|decline|refuse|opt.?out|waive\w*)\b", full + " " + options[0], re.I) and not ai_use_statement(full + " " + options[0]):
+            cat = "agreement"
         if kind == "file":
             return Ask("file upload the bot did not fill", "file")
         if not options and kind in ("text", "textarea") and self.facts.saved.get(norm(label)) is None and signs_by_name(label, full):
             name = self.facts.profile("identity", label if re.search(r"\b(first|given|last|family) name\b", label, re.I) else "full name")
             return Answer(name, "facts") if name else Ask("a signature, and the person's name is not in the facts", "signature")
-        if self.only_user(f) and STORY_RE.search(full):
-            return Ask("asks for a true story of yours: the agent does not make one up", "story")
+        if STORY_RE.search(full) and norm(label) not in self.facts.saved and not self.facts.qa(label) and kind in ("text", "textarea"):
+            return Ask("asks for a true story", "story")         # Apply Assist writes it from the resume
         if self.only_user(f):
             return Ask("about AI in this application or interview: only you can answer. The agent and the bot use AI to fill forms, "
                        "so skip this job if the statement would not be true", "ai_use")
@@ -613,6 +683,14 @@ class Answerer:
             idx = pick_option(options, "No") if options else None
             if idx is not None or not options:
                 return Answer(options[idx] if options else "No", "facts", idx)
+        if own is None and options and kind != "checkbox" and HIGHEST_RE.search(full) and (top := self.facts.qa("highest degree")):
+            idx = degree_choice(options, top)
+            if idx is not None:
+                return Answer(options[idx], "facts", idx)
+        if own is None and usa and CITIZEN_OF_RE.search(full) and kind in ("text", "select", "combobox"):
+            idx = next((i for i, o in enumerate(options) if re.match(r"(the )?(united states( of america)?|usa?|u s a?)( \d+)?$", norm(o))), None)
+            return Answer(options[idx] if options else "United States", "facts", idx) if idx is not None or not options \
+                else Ask("no option fits 'United States'", "authorization", "United States")
         if own is None and usa and WORK_COUNTRIES_RE.search(full) and kind in ("text", "textarea"):
             return Answer("United States", "facts")
         if cat == "location" and not options and self.facts.saved.get(norm(label)) is None and re.search(r"example\W+[A-Z][a-z. ]+, [A-Z]{2}\b", full, re.I) \
@@ -622,6 +700,15 @@ class Answerer:
             idx = pick_option(options, "Email") if options else None
             if idx is not None or not options:
                 return Answer(options[idx] if options else "Email", "standard", idx)
+        yes_no = [i for i, o in enumerate(options) if norm(o) in YES], [i for i, o in enumerate(options) if norm(o) in NO]
+        if own is None and kind != "checkbox" and len(yes_no[0]) == len(yes_no[1]) == 1:
+            told = norm(self.facts.qa(label) or "")
+            here = next((w for w in norm(company).split() if len(w) > 3), "")
+            if here and re.match(r"\W*(have you (ever |previously )?(worked|been employed)|are you (currently |presently )?(working|employed))\b", full, re.I) \
+                    and re.search(rf"\b(for|at|by|with) (the )?{re.escape(here)}\b", norm(full)):
+                cat = "applied_before"
+            elif cat in ("unknown", "years", "open", "history") and told not in YES | NO and skill_question(full):
+                return Answer(options[yes_no[0][0]], "standard", yes_no[0][0])
         many = kind == "checkbox" and len(options) > 1
         value = self.facts.saved.get(norm(label))
         if many:                                     # the user ticked several boxes on the card
@@ -681,7 +768,7 @@ class Answerer:
                 if self.facts.data.get("accept_agreements") is True:
                     if kind == "checkbox" and len(options) == 1:
                         return Answer(options[0], "facts", 0)
-                    idx = accept_choice(options)
+                    idx = 0 if len(options) == 1 and re.match(r"\W*I have read and (understand|agree|accept)\b", options[0], re.I) else accept_choice(options)
                     if idx is not None:
                         return Answer(options[idx], "facts", idx)
                     if not options:
@@ -722,6 +809,10 @@ class Answerer:
                 if idx is None and cat == "veteran" and norm(value) == "i am not a protected veteran" and re.match(
                         r"\W*are you a protected veteran\b", label, re.I):
                     idx = pick_option(options, "No")
+                if idx is None and cat == "veteran" and norm(value) == "i am not a protected veteran":
+                    idx = next((i for i, o in enumerate(options) if re.match(r"\W*(i am neither\b.*\bveteran|(i am |i'm )?not a (u\.?s\.? |military )?veteran\b)", o, re.I)), None)
+                if idx is None and cat == "start_date" and value == "Immediately":
+                    idx = next((i for i, o in enumerate(options) if re.search(r"\b(immediate|now|asap|none|no notice|less than|0|1 ?(-|to|–) ?2 weeks|(1|2|one|two) weeks?)\b", o, re.I)), None)
                 if idx is None and cat == "gender":
                     idx = pick_option(options, {"male": "Man", "female": "Woman"}.get(norm(value), ""))
                 if idx is None and value == "N/A" and re.match(r"\W*do you have\b.*\b(portfolio|website|work samples)", label, re.I):

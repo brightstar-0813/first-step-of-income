@@ -25,6 +25,9 @@ class AgentConfig:
     device_id: str = "vps-1"
     hub_url: str = ""              # ws://<hub tailscale ip>:8790/ws/agent ; empty = standalone
     token: str = ""
+    self_fix: str = "off"          # off | propose | live: Claude teaches the agent forms it could not do (selffix.py)
+    slack_webhook: str = ""        # secret: Slack gets one message for every card that waits for the user
+    hub_link: str = ""             # the hub's address for the link in those messages
     enabled_persons: list[str] = field(default_factory=list)
     extension_id: str = BOT_EXTENSION_ID
     scripts_dir: str = ""          # optional extra CDP scripts folder; the agent ships its own (fsoi/agent/js)

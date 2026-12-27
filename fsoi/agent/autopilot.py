@@ -21,7 +21,7 @@ PAUSE_WAIT = 15 * 60           # after a rate limit or an error that paused the 
 LOAD_WAIT = 5 * 60
 UPDATE_WAIT = 15 * 60            # a job never takes this long: it hangs, and new bot code waits for it
 # The bot's status texts after the user's own Pause / Stop, and for a pause that passes by itself.
-USER_HOLD_RE = re.compile(r"^Batch (stopped|paused after current job|paused\. Click Start)", re.I)
+USER_HOLD_RE = re.compile(r"^(Stop requested|Batch (stopped|paused after current job|paused\. Click Start))", re.I)
 PASSING_RE = re.compile(r"^Batch paused: ", re.I)
 FULL_RE = re.compile(r"unfinished forms are already waiting", re.I)          # the bot's limit of waiting forms
 FULL = 10
@@ -87,6 +87,19 @@ class Autopilot:
         r = self._of(person)["rows"].setdefault(str(row), {})
         r["final"] = True
         self._save()
+
+    def put_back(self, person: str, row: int) -> None:
+        """A parked job is in the queue again: its tries start anew, and it is a reason to press Start."""
+        self._of(person)["rows"].pop(str(row), None)
+        self._of(person)["back"] = True
+        self._of(person).pop("started", None)
+        self._save()
+
+    def spent(self, person: str, row: int, at: float, card: dict) -> bool:
+        """The agent has tried this form as often as it may, it was surely not sent, and no person can help quickly."""
+        r = self._row(person, row, at)
+        return card.get("kind") == "handoff" and r.get("ver") == self.ver and r.get("n", 0) >= MAX_TRIES and not r.get("final") \
+            and not MAYBE_SENT_RE.search(str(card.get("detail") or "")) and "account" not in str(card.get("title") or "")
 
     def is_final(self, person: str, row: int) -> bool:
         return bool((self._of(person)["rows"].get(str(row)) or {}).get("final"))
@@ -166,7 +179,7 @@ class Autopilot:
     def start_due(self, person: str, st: dict) -> bool:
         batch, status = str(st.get("batch") or "idle"), str(st.get("status") or "").strip()
         me, by = self._of(person), st.get("by") or {}
-        if me.get("hold") or not by.get("pending"):
+        if me.get("hold") or not (by.get("pending") or me.get("back")):
             return False
         if batch == "paused":
             if me.get("full"):                   # the status line has long said something else
@@ -186,5 +199,6 @@ class Autopilot:
         return json.dumps([st.get("by") or {}, st.get("applied")], sort_keys=True)
 
     def started(self, person: str, st: dict) -> None:
+        self._of(person).pop("back", None)
         self._of(person).update(started=self._sig(st), started_at=self.clock())
         self._save()

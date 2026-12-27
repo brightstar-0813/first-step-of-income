@@ -25,11 +25,15 @@ from .botcontrol import BotControl
 from .capture import CaptureManager
 from .extension import ExtensionKeeper
 from .guards import GuardViolation, PersonPolicy
+from .liveview import LiveView
 from .lock import LockHeld, OperatorLocks
 from .orchestrator import Orchestrator
 from .screencast import Screencast
+from .selffix import SelfFix
+from .slack import Alerts
 from .tasks import TaskStore
 from . import mail as mail_mod
+from . import selffix as selffix_mod
 from .. import components as comps_mod
 from ..llm import LLM, LLMConfig
 
@@ -51,10 +55,12 @@ class Agent:
         self.keeper = ExtensionKeeper(cfg.extension_id, cfg.bot_path, cfg.auto_load_extension, cfg.open_bot_window,
                                       loaded_file=cfg.home / "bot-loaded.txt")
         self.tasks = TaskStore(cfg.tasks_file, on_change=self._task_changed)
+        self.alerts = Alerts(cfg.home, cfg.slack_webhook, cfg.hub_link)
         self.captures = CaptureManager(cfg.capture)
         self.llm_cfg = LLMConfig(**{k: v for k, v in cfg.llm.items() if k in LLMConfig.__dataclass_fields__})
         self.orch = Orchestrator(self)
         self.screen: Screencast | None = None
+        self.live = LiveView(self.orch.current, lambda: self.cdp, self._send_frame)
         self._outbox: asyncio.Queue | None = None
         self.components: list[dict] = []
         self._components_at = 0.0
@@ -245,8 +251,14 @@ class Agent:
             target = self._full_target(await cdp.targets(), str(a["target"]))
             self.screen = self.screen or Screencast(cdp, self.tasks, self._send_frame)
             self.screen.cdp = cdp
+            await self.live.stop()
             return await self.screen.start(target)
+        if action == "screen.watch":
+            if self.screen and self.screen.target:
+                await self.screen.stop()
+            return await self.live.start()
         if action == "screen.stop":
+            await self.live.stop()
             return await self.screen.stop() if self.screen else {"streaming": None}
         if action == "screen.input":
             if not self.screen:
@@ -328,6 +340,37 @@ class Agent:
                 log.info("scheduled capture %s started", name)
             await asyncio.sleep(20)
 
+    async def fix_loop(self) -> None:
+        """One automatic improvement at a time, in its own process; new code is loaded between forms (``restart_wanted``)."""
+        while True:
+            await asyncio.sleep(120)
+            try:
+                if SelfFix(self.cfg.home, self.cfg.self_fix).due() is None:
+                    continue
+                p = await asyncio.create_subprocess_exec(sys.executable, "-m", "fsoi.agent.selffix", "run", cwd=str(selffix_mod.REPO),
+                                                         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                out = json.loads(((await p.communicate())[0] or b"{}").decode("utf-8", "replace").strip().splitlines()[-1])
+                text = {"live": "Claude taught the agent a new form. The agent restarts with it between two forms.",
+                        "proposed": f"Claude has a change for the agent ready on the branch {out.get('branch')}."}.get(out.get("result"), "")
+                self.event("selffix", f"{out.get('result')}: {'; '.join(out.get('why') or [])}"[:400])
+                if text:
+                    self.tasks.add(person=(self.cfg.enabled_persons or ["-"])[0], kind="notice", title=text, options=["OK"], key=f"selffix:{out.get('commit')}",
+                                   detail=f"All tests passed ({out.get('tests')}). To take it back: python -m fsoi.agent.selffix undo")
+                if out.get("result") == "live":
+                    calm = 0
+                    while calm < 3:                  # between two forms: nobody holds a form for a while
+                        await asyncio.sleep(5)
+                        free = not any(v["busy"] for v in self.orch.status().values()) and not any(self.locks.holder(p) for p in self.cfg.enabled_persons)
+                        calm = calm + 1 if free and not any(c.get("running") for c in self.captures.list()) else 0
+                    await asyncio.to_thread(selffix_mod.restart_agent, self.cfg.home)
+            except Exception as e:  # noqa: BLE001
+                log.warning("selffix: %s", type(e).__name__)
+
+    async def alert_loop(self) -> None:
+        while True:
+            await self.alerts.tick(self.tasks.open())
+            await asyncio.sleep(20)
+
     async def outbox_loop(self, ws) -> None:
         while True:
             raw = await self._outbox.get()
@@ -369,7 +412,7 @@ class Agent:
             backoff = min(backoff * 2, 60)
 
     async def run(self) -> None:
-        tasks = [self.poll_loop(), self.schedule_loop()]
+        tasks = [self.poll_loop(), self.schedule_loop(), self.alert_loop(), self.fix_loop()]
         if self.cfg.hub_url:
             tasks.append(self.hub_loop())
         else:

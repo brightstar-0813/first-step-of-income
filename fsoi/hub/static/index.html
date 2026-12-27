@@ -192,7 +192,7 @@ const ICON = {
   mail: '<path d="M3 6h18v12H3zM3 7l9 6 9-6"/>', components: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"/>', events: '<path d="M12 8v4l3 2M12 3a9 9 0 100 18 9 9 0 000-18z"/>',
 };
 const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
-const TABS = [["devices", "Devices & bots"], ["tasks", "Tasks"], ["screen", "CAPTCHA screen"], ["captures", "Captures"], ["mail", "Mail"], ["components", "Components"], ["events", "Events"]];
+const TABS = [["devices", "Devices & bots"], ["tasks", "Tasks"], ["screen", "Live screen"], ["captures", "Captures"], ["mail", "Mail"], ["components", "Components"], ["events", "Events"]];
 
 let devices = [], tasks = [], events = [], tab = (location.hash.slice(1) || "devices");
 let frame = null, screenDev = null, captureCache = {}, compCache = {}, wsLive = false, evFilter = { level: "", q: "" };
@@ -298,6 +298,8 @@ function botCard(d, b, orch) {
       <div class="fact"><div class="l">Status</div><div class="v">${esc(s.status || "—")}</div>${s.now ? `<div class="muted" style="font-size:12px">${esc(s.now)}</div>` : ""}</div>
       <div class="fact"><div class="l">Queue</div><div class="v">${by}</div></div>
       <div class="fact"><div class="l">Applied</div><div class="v">${esc(s.applied ?? "—")}</div></div>
+      <div class="fact" title="Applications sent since ${esc(o.help?.since ? new Date(o.help?.since * 1000).toLocaleDateString() : "—")} without an answer or a click from you"><div class="l">Sent without help</div><div class="v">${o.help?.alone == null ? "—" : `${esc(o.help.alone)}% of ${esc(o.help.sent)}`}</div></div>
+      <div class="fact" title="Jobs out of the queue until a question is answered or the agent has learned the form"><div class="l">Set aside</div><div class="v">${esc(o.parked ?? 0)}</div></div>
       <div class="fact"><div class="l">Batch mode</div><div class="v">${s.mode === "apply" ? "Generate + Apply" : s.mode === "generate" ? "Generate" : esc(s.mode || "—")}</div>${s.modeSet === false ? `<div class="muted" style="font-size:12px">bot default, not chosen yet</div>` : ""}</div>
       <div class="fact"><div class="l">Auto submit</div><div class="v">${s.submit ? "On" : "Off"}</div></div>
     </div>
@@ -498,8 +500,9 @@ function viewTasks(kinds) {
 function viewScreen() {
   const open = tasks.filter(t => t.status === "open" && t.target && SCREEN_KINDS.includes(t.kind));
   const pick = open.map(t => `<button class="btn sm ${t.kind === "captcha" ? "primary" : ""}" data-screen="${esc(t.target)}" data-dev="${esc(t.device_id)}">${esc(t.id)} · ${esc(pretty(t.person))}${t.row ? ` · row ${esc(t.row)}` : t.kind === "captcha" ? ` · ${esc(String(t.title).split(":")[0])}` : ""}</button>`).join("");
+  const live = devices.filter(d => d.online).map(d => `<button class="btn sm primary" data-watch="${esc(d.id)}">Watch current application${devices.length > 1 ? ` · ${esc(d.id)}` : ""}</button>`).join("");
   return `<section class="panel"><div class="panel-h"><h2>Live screen</h2>
-      <span class="meta" id="sinfo">${frame ? "" : "Not streaming"}</span><div class="spacer"></div>
+      <span class="meta" id="sinfo">${frame ? "" : "Not streaming"}</span><div class="spacer"></div>${live}
       ${screenDev ? `<button class="btn sm danger" data-screen-stop="1">Stop stream</button>` : ""}</div>
     <div class="panel-b" style="display:grid;gap:12px">
       <div class="toolbar">${pick || `<span class="muted">The screen opens only for a form or CAPTCHA that waits for you.</span>`}</div>
@@ -515,14 +518,19 @@ function viewScreen() {
 function drawFrame() {
   const c = document.getElementById("scanvas");
   if (!c || !frame) return;
+  const i = document.getElementById("sinfo");
+  if (frame.live) {
+    if (i) i.textContent = `${frame.label} · view only · ${new Date().toLocaleTimeString()}`;
+    if (!frame.data) return c.getContext("2d").clearRect(0, 0, c.width, c.height);
+  }
   const img = new Image();
   img.onload = () => { c.width = img.width; c.height = img.height; c.getContext("2d").drawImage(img, 0, 0); };
   img.src = `data:image/jpeg;base64,${frame.data}`;
-  const i = document.getElementById("sinfo");
-  if (i) i.textContent = `Streaming · ${String(frame.target || "").slice(0, 8)} · ${frame.w}×${frame.h} · ${new Date().toLocaleTimeString()}`;
+  if (i && !frame.live) i.textContent = `Streaming · ${String(frame.target || "").slice(0, 8)} · ${frame.w}×${frame.h} · ${new Date().toLocaleTimeString()}`;
 }
 
 function screenInput(kind, args) {
+  if (frame?.live) return toast("This view is for watching only. Open a form from its task to work in it.", true);
   if (!screenDev || !frame) return toast("Start the screen from a task first", true);
   cmd(screenDev, "screen.input", { target: String(frame.target).slice(0, 8), kind, ...args }, null, true);
 }
@@ -815,6 +823,11 @@ document.addEventListener("click", async e => {
   if (ds.screen) {
     const res = await cmd(ds.dev, "screen.start", { target: ds.screen.slice(0, 8) }, null, true);
     if (res) { screenDev = ds.dev; selectTab("screen"); }
+    return;
+  }
+  if (ds.watch) {
+    const res = await cmd(ds.watch, "screen.watch", {}, null, true);
+    if (res) { screenDev = ds.watch; frame = null; selectTab("screen"); render(true); }
     return;
   }
   if (ds.screenStop) { if (screenDev) await cmd(screenDev, "screen.stop", {}, null, true); screenDev = null; frame = null; return render(true); }
