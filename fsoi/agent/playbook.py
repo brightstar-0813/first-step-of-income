@@ -153,6 +153,13 @@ class Playbook:
                     tid = self._task("captcha", f"CAPTCHA ({summ.get('captchaKind') or 'challenge'})",
                                      "Solve it on the CAPTCHA screen, then answer Solved.", ["Solved", "Skip row"], url)
                     return Outcome("captcha", summ.get("captchaKind") or "", self.steps, tid)
+                if summ.get("phoneCheck"):
+                    site = (urlparse(url).hostname or "the site").removeprefix("www.")
+                    t = self.tasks.add(person=self.person, kind="handoff", title=f"{site} wants your phone number verified",
+                                       detail="Its Apply button asks for a code sent to a phone. Do that once on this tab; every job there "
+                                              "waits for it. The batch goes on with other sites.", options=["Done"], target=self.target_id,
+                                       key=f"{self.person}:phone:{site}")
+                    return Outcome("handoff", "phone check", self.steps, t["id"])
                 if summ.get("captchaSolved") and not missing((await p.fields()).get("fields", [])):
                     panel_done = True                # filled in before; the solved CAPTCHA is only good for two minutes
                 if not panel_done and not summ.get("account"):       # never fill a sign-up or login page
@@ -568,6 +575,9 @@ class Playbook:
                              "Open the screen, review and submit; it is marked applied when the confirmation page shows.", None, url)
             return Outcome("ready", "submit is off", self.steps, tid)
         hit, st = await self._press_submit(p)
+        if not hit.get("clicked") and hit.get("reason") == "no form":
+            tid = self._task("handoff", "no application form on this page", "Open the employer's form on this tab, then answer Retry row.", url=url)
+            return Outcome("handoff", "no form", self.steps, tid)
         if not hit.get("clicked"):
             tid = self._task("handoff", "no Submit / Next button found", url=url)
             return Outcome("handoff", "no submit button", self.steps, tid)
@@ -606,7 +616,7 @@ class Playbook:
         if not (await p.locate(text=SUBMIT_RE, css=css)).get("found") and (await p.locate(text=SUBMIT_RE, css="a")).get("found"):
             css = "a"                                # JazzHR (applytojob.com): Submit Application is a link
         elif not (await p.locate(text=SUBMIT_RE, css=css)).get("found"):
-            if not (await p.fields()).get("fields"):         # "Apply" on a posting only leads to the form
+            if not (await p.fields()).get("fields") or (await p.run("form-summary") or {}).get("inputs") == 0:    # "Apply" on a posting only leads to the form
                 return {"clicked": False, "reason": "no form"}, {}
             name = APPLY_RE
         for _ in range(2):

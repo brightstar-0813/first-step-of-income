@@ -377,6 +377,18 @@ class Answerer:
         full = f.get("full") or f.get("label") or ""
         return ai_use_statement(" ".join([full, *(f.get("options") or [])])) or bool(STORY_RE.search(full))
 
+    def entry_date(self, f: dict) -> str | None:
+        """From / To of one job or school of the form's list, from the resume: only when exactly one entry there is the same."""
+        near, pr = f["near"], self.facts.data.get("profile") or {}
+        if near.get("company"):
+            same = [x for x in pr.get("jobs") or [] if norm(x["company"]) == norm(near["company"]) and norm(x["title"]) == norm(near.get("title") or "")]
+        else:
+            same = [x for x in pr.get("schools") or [] if near.get("school") and norm(x["school"]) == norm(near["school"])]
+        part = re.search(r":\W*(from|start|first|to|end|last)\b", f.get("label") or "", re.I)
+        if len(same) != 1 or not part:
+            return None
+        return same[0]["start" if part.group(1).lower() in ("from", "start", "first") else "end"] or None
+
     def only_user(self, f: dict) -> bool:
         """``personal``, and the user has not answered it yet."""
         label = f.get("label") or ""
@@ -429,6 +441,9 @@ class Answerer:
             value = self.facts.get("citizenship")    # "What is your current visa status?" wants a status, not a yes / no
             if value is None:
                 return Ask("visa / citizenship status not in the person's facts", "authorization")
+        if value is None and kind == "date" and f.get("near"):
+            when = self.entry_date(f)
+            return Answer(when, "facts") if when else Ask("the resume does not say when (MM/DD/YYYY)", "date")
         if value is None and kind == "date":
             if cat == "start_date" or re.fullmatch(r"\W*(today s |current |signature )?date\W*", norm(label)):
                 return Answer(datetime.now().strftime("%m/%d/%Y"), "standard")

@@ -57,7 +57,11 @@
       // Workday date: Month / Day / Year boxes that are one answer.
       const all = [...e.closest('[data-automation-id="dateInputWrapper"]').querySelectorAll('input[role=spinbutton]')];
       all.forEach(x => seen.add(x));
-      f = { kind: 'date', question: wdQ(e) || labelOf(e), els: all, parts: all.map(x => clean(x.getAttribute('aria-label'))),
+      // One entry of a list ("Work Experience 2"): which job or school it is says which dates belong there.
+      const g = e.closest('[role=group][aria-labelledby]:not([data-automation-id="dateInputWrapper"])'), nr = clean(byId(e, g?.getAttribute('aria-labelledby') || '')?.innerText);
+      const part = n => clean(g.querySelector(`[data-automation-id="formField-${n}"] input`)?.value || g.querySelector(`[data-automation-id="formField-${n}"] button, [data-automation-id="formField-${n}"] [data-automation-id="selectedItem"]`)?.innerText);
+      const near = /\d$/.test(nr) ? { title: part('jobTitle'), company: part('companyName'), school: part('school') || part('schoolName') } : undefined;
+      f = { kind: 'date', near, question: (near ? nr + ': ' : '') + (wdQ(e) || labelOf(e)), els: all, parts: all.map(x => clean(x.getAttribute('aria-label'))),
         empty: all.some(x => !x.value && !/\d/.test(x.getAttribute('aria-valuetext') || '')), required: required || all.some(x => x.getAttribute('aria-required') === 'true') };
     }
     else if (tag === 'textarea') f = { kind: 'textarea', empty: !e.value, els: [e] };
@@ -103,5 +107,5 @@
   }
   return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
     fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, full: f.full, required: f.required, empty: f.empty,
-      options: f.options, parts: f.parts, inputType: f.inputType })).slice(0, 120) };
+      options: f.options, parts: f.parts, near: f.near, inputType: f.inputType })).slice(0, 120) };
 }

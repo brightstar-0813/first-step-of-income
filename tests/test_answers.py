@@ -90,3 +90,17 @@ def test_disability_boxes_under_a_plain_heading():
     assert Answerer(Facts({"disability": "No, I do not have a disability"})).decide(boxes).option == 1
     assert isinstance(Answerer(Facts()).decide(boxes), Ask)
     assert pick_option(["I do not want to answer"], "", allow_any=True) is None
+
+
+def test_dates_of_a_job_come_from_the_resume_entry_with_the_same_name():
+    jobs = [{"company": "Acme", "title": "Engineer", "start": "09/01/2009", "end": "10/01/2013"},
+            {"company": "Acme", "title": "Director", "start": "10/01/2013", "end": ""}]
+    a = Answerer(Facts({"profile": {"jobs": jobs, "schools": [{"school": "MIT", "start": "01/01/2000", "end": "01/01/2001"},
+                                                              {"school": "MIT", "start": "01/01/1996", "end": "01/01/2000"}]}}))
+    ask = lambda label, **near: a.decide({"label": label, "kind": "date", "near": near})
+    assert ask("Work Experience 2: From*", company="Acme", title="Engineer").value == "09/01/2009"
+    assert ask("Work Experience 2: To*", company="Acme", title="Engineer").value == "10/01/2013"
+    assert ask("Work Experience 1: From*", company="Acme", title="Director").value == "10/01/2013"
+    assert isinstance(ask("Work Experience 1: To*", company="Acme", title="Director"), Ask)      # still there
+    assert isinstance(ask("Work Experience 3: From*", company="Acme", title="Manager"), Ask)
+    assert isinstance(ask("Education 1: From", school="MIT"), Ask)                                # two of them: unclear

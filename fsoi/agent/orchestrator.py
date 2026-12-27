@@ -447,6 +447,10 @@ class Orchestrator:
             ag.event("playbook", f"{person} row {row}: {out.status} {out.detail[:120]}")
             if out.detail in ("no confirmation", "after submit"):
                 self.auto.final(person, row)
+            if out.detail == "phone check":          # the site's one card says it; the row's own would only repeat it
+                self._close_cards(person, row, "phone check")
+                if self.auto.paused_on(person) == row and not self.auto.held(person):
+                    await self._resume(person)
             if out.status == "applied":
                 self._close_cards(person, row, "applied")
                 await self._close_copies(person, row, getattr(pb, "form_url", ""))

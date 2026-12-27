@@ -551,3 +551,47 @@ def test_the_row_it_paused_on_is_kept_when_the_status_line_changes(world):
         assert world.orch.auto.paused_on(P) is None
     asyncio.run(go())
 
+
+
+def test_a_site_that_wants_the_phone_verified_gets_one_card_and_the_batch_goes_on(world, tmp_path, monkeypatch):
+    class Wall:
+        pressed = []
+
+        async def front(self):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            pass
+
+        async def run(self, name, *a):
+            return {"url": "https://www.board.test/job/7", "inputs": 0, "phoneCheck": True} if name == "form-summary" else {}
+
+        async def click(self, **q):
+            self.pressed.append(q)
+            return {"found": True, "clicked": True}
+    store = TaskStore(tmp_path / "phone.json")
+    monkeypatch.setattr("fsoi.agent.playbook.Page", lambda *a, **k: Wall())
+    for row in (39, 41):
+        pb = Playbook(None, scripts=None, tasks=store, bot=None, answerer=None, person=P, row=row, job={}, target_id="T", submit_allowed=True)
+        assert asyncio.run(pb.run()).detail == "phone check"
+    (card,) = store.open()
+    assert "board.test" in card["title"] and card.get("row") is None and Wall.pressed == []
+
+    async def go():
+        world.rows[5]["aside"] = False
+        world.batch, world.status = "paused", "Row 5: No application tab found. Batch paused"
+        world.orch.set_mode(P, "drive")
+
+        class Wants:
+            def __init__(self, *a, **kw):
+                pass
+
+            async def run(self):
+                return SimpleNamespace(status="handoff", detail="phone check", as_dict=dict)
+        monkeypatch.setattr(orch_mod, "Playbook", Wants)
+        await world.tick()
+        assert world.calls == [("start",)]
+    asyncio.run(go())
