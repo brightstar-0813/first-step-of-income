@@ -94,6 +94,25 @@ STORY_RE = re.compile(r"\b(tell (us|me)|describe|share|walk (us|me) through|give
                       r"\b(a time|a real|an actual|real[- ](life|world) (example|situation)|specific (example|instance|situation|time))\b", re.I)
 
 
+# The user's standing decision: whoever applies agrees to the employer's NDA and is under no other contract.
+NDA_RE = re.compile(r"\bnon.?disclosure\b|\bNDA\b|\bconfidentiality agreement", re.I)
+BOUND_RE = re.compile(r"\b(bound|subject|signed|existing|previous|former|current employer|party to|have you|violate|breach)\b", re.I)
+CONTRACT_RE = re.compile(r"\bunder (a |any )?contract (with|to) (any |an)?other\b", re.I)
+CHECKS_RE = re.compile(r"\b(background|credit|criminal)\b.{0,30}\b(check|report|record|histor|investigat)|\bdrug\b|\bmedical\b", re.I)
+
+
+def applying_means(text: str) -> str | None:
+    """"accept" for the employer's NDA or a "not under contract with any other company" statement, "no" for the question
+    whether the person is under such a contract; None = neither, or mixed with a consent to checks."""
+    if CHECKS_RE.search(text):
+        return None
+    if m := CONTRACT_RE.search(text):
+        if re.search(r"\bnot\b.{0,20}$", text[:m.start()], re.I) and "?" not in text:
+            return "accept"
+        return "no" if re.match(r"\W*are you (currently |presently )?$", text[:m.start()], re.I) else None
+    return "accept" if NDA_RE.search(text) and not ("?" in text and BOUND_RE.search(text)) else None
+
+
 def signs_by_name(label: str, full: str = "") -> bool:
     """A text box that is signed by typing one's name (the user's standing decision: the agent signs with the person's name).
     Not meant: the date beside it, initials, someone else's signature, or a question about signature products."""
@@ -440,6 +459,11 @@ class Answerer:
         cat, full = classify(label), f.get("full") or label
         if "?" not in full and cat != "sms" and AGREEMENT_RE.search(full):
             cat = "agreement"                        # said further down in a long statement
+        means = applying_means(full) if self.facts.data.get("accept_agreements") is True and self.facts.saved.get(norm(label)) is None else None
+        if means and options and (kind != "checkbox" or len(options) == 1):
+            idx = pick_option(options, "No") if means == "no" else 0 if kind == "checkbox" else accept_choice(options)
+            if idx is not None:
+                return Answer(options[idx], "facts", idx)
         if f.get("terms"):                           # one box under a text: a yes to text messages covers only text messages
             only_sms = f["terms"] <= 600 and classify(full) == "sms" and not OTHER_TERMS_RE.search(full)
             if only_sms and (self.facts.get("sms_consent") or "").lower() == "yes" and len(options) == 1:

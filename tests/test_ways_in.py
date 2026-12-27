@@ -173,15 +173,25 @@ def test_two_tabs_with_the_same_address_are_not_guessed():
     assert find_apply_target(tabs, extra, "ext") is None
 
 
-@pytest.mark.parametrize("label,kind,options", [
-    ("I acknowledge that I have received and reviewed the enclosed Non-Disclosure Agreement. *", "checkbox", ["I agree"]),
-    ("I understand that the information I provide must be complete and accurate to the best of my knowledge. I am not currently "
-     "under contract with any other company or bound by any legal obligation that would prevent me from accepting a new role. *",
-     "checkbox", ["I agree"])])
-def test_only_the_person_says_what_they_read_or_that_no_contract_binds_them(label, kind, options):
-    from fsoi.agent.answers import Answerer, Ask, Facts
-    f = Facts({"accept_agreements": True, "noncompete": "No", "profile": {"name": "Test Person"}})
-    assert isinstance(Answerer(f).decide({"i": 0, "kind": kind, "label": label, "options": options, "required": True, "empty": True}), Ask)
+NDA = "I acknowledge that I have received and reviewed the enclosed Non-Disclosure Agreement. *"
+FREE = ("I understand that the information I provide must be complete and accurate to the best of my knowledge. I am not currently "
+        "under contract with any other company or bound by any legal obligation that would prevent me from accepting a new role. *")
+
+
+@pytest.mark.parametrize("label,kind,options,said", [
+    (NDA, "checkbox", ["I agree"], "I agree"), (FREE, "checkbox", ["I agree"], "I agree"),
+    ("Are you willing to sign our NDA?", "radio", ["Yes", "No"], "Yes"),
+    ("Are you currently under contract with any other company?", "radio", ["Yes", "No"], "No"),
+    ("Are you bound by a non-disclosure agreement with a former employer?", "radio", ["Yes", "No"], None),
+    ("I accept the NDA and authorize a criminal background check", "checkbox", ["I agree"], None)])
+def test_applying_means_the_nda_is_accepted_and_no_other_contract(label, kind, options, said):
+    from fsoi.agent.answers import Answer, Answerer, Ask, Facts
+    f = {"i": 0, "kind": kind, "label": label, "options": options, "required": True, "empty": True}
+    facts = {"accept_agreements": True, "profile": {"name": "Test Person"}}
+    got = Answerer(Facts(facts)).decide(f)
+    assert (got.value if isinstance(got, Answer) else None) == said
+    assert isinstance(Answerer(Facts({**facts, "accept_agreements": False})).decide(f), Ask)
+    assert isinstance(Answerer(Facts(facts)).decide({**f, "terms": 900}), Answer) == bool(said)
 
 
 @pytest.mark.parametrize("label,said", [
