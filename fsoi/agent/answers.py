@@ -393,6 +393,10 @@ REFERRED_RE = re.compile(r"^\W*were you referred\b", re.I)
 WORK_PLACE_RE = re.compile(r"\bable to meet the work.?location expectations?\b", re.I)
 
 
+# Export-control questions: "Is your most recent country of citizenship one of the following countries: Cuba, Iran, ...?"
+EMBARGO_RE = re.compile(r"^\W*(are you (currently |presently )?(located|a (citizen|national|resident|permanent resident))\b|is your (current |most recent )?"
+                        r"((country of )?(citizenship|residence)|legal permanent residency)\b)(?=.*\bcuba\b)(?=.*\biran\b)(?=.*\b(north korea|syria)\b)", re.I | re.S)
+WORK_COUNTRIES_RE = re.compile(r"^\W*(in )?(what|which) countr(y|ies)\b.{0,40}\b(right|authori[sz]ed|eligible|able|permitted) to work\b", re.I)
 IN_USA_RE = re.compile(r"^\W*(are you|do you) (currently |presently )?(located|based|living|residing|live|reside) in the (united states( of america)?|u\.?s\.?a?\.?)\W*$", re.I)
 
 
@@ -525,8 +529,15 @@ class Answerer:
         return same[0].get("degree") or None if len(same) == 1 else None
 
     def lives_wrong(self, f: dict) -> bool:
-        """The bot answers "Are you located in the United States?" with its relocation setting ("No - NOT interested in relocation")."""
-        if f.get("kind") != "radio" or f.get("empty") or not f.get("value") or not IN_USA_RE.search(f.get("full") or f.get("label") or ""):
+        """The bot answers "Are you located in the United States?" with its relocation setting ("No - NOT interested in relocation"),
+        citizenship of an embargoed country with "Yes", the countries one may work in with "yes", and pronouns with the gender."""
+        full, said = f.get("full") or f.get("label") or "", norm(f.get("value") or "")
+        if f.get("empty") or not said:
+            return False
+        if f.get("kind") == "text":
+            if not (WORK_COUNTRIES_RE.search(full) and said in ("yes", "no") or classify(full) == "pronouns" and said in ("male", "female", "man", "woman")):
+                return False
+        elif not (f.get("kind") == "radio" and IN_USA_RE.search(full) or f.get("kind") in ("radio", "select", "combobox") and EMBARGO_RE.search(full)):
             return False
         ans = self.decide(f)
         return isinstance(ans, Answer) and norm(ans.value) != norm(f["value"])
@@ -593,10 +604,18 @@ class Answerer:
             idx = pick_option(options, "Yes")
             if idx is not None:
                 return Answer(options[idx], "facts", idx)
+        own = self.facts.saved.get(norm(label))
+        usa = self.facts.place().get("country") == "United States" and re.match(r"(us|u s|american|united states) citizen", norm(self.facts.get("citizenship") or ""))
+        if own is None and usa and EMBARGO_RE.search(full) and kind in ("radio", "select", "combobox"):
+            idx = pick_option(options, "No") if options else None
+            if idx is not None or not options:
+                return Answer(options[idx] if options else "No", "facts", idx)
+        if own is None and usa and WORK_COUNTRIES_RE.search(full) and kind in ("text", "textarea"):
+            return Answer("United States", "facts")
         if cat == "location" and not options and self.facts.saved.get(norm(label)) is None and re.search(r"example\W+[A-Z][a-z. ]+, [A-Z]{2}\b", full, re.I) \
                 and (at := self.facts.place()).get("abbr"):
             return Answer(f"{at['city']}, {at['abbr']}", "facts")      # Example: "Chicago, IL"
-        if re.search(r"\bpreferred (contact method|method of (contact|communication))\b", label, re.I) and self.facts.saved.get(norm(label)) is None:
+        if re.search(r"\bpreferred (contact method|method of (contact|communication))\b|^\W*how (should|can|may) we (communicate with|contact|reach) you\b", label, re.I) and self.facts.saved.get(norm(label)) is None:
             idx = pick_option(options, "Email") if options else None
             if idx is not None or not options:
                 return Answer(options[idx] if options else "Email", "standard", idx)

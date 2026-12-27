@@ -146,6 +146,9 @@
       const isCombo = e.getAttribute('role') === 'combobox';
       const picked = isCombo && !!e.closest('[class*="__control"],[class*="-control"]')?.querySelector('[class*="single-value"],[class*="singleValue"],[class*="multi-value"],[class*="multiValue"]');
       f = { kind: isCombo ? 'combobox' : 'text', empty: !e.value && !picked, els: [e], inputType: type || 'text' };
+      // What the bot chose, for the few questions it is known to answer wrongly.
+      const known = /\bpronouns?\b|\bcountr(y|ies)\b.*\bright to work\b|\bcuba\b.*\biran\b/i;
+      if (known.test(labelOf(e))) Object.assign(f, { value: isCombo ? clean(e.closest('[class*="__control"],[class*="-control"]')?.querySelector('[class*="single-value"],[class*="singleValue"]')?.innerText) : e.value.slice(0, 60) });
       // SmartRecruiters' postal code: typed text alone is refused, one of its suggestions has to be chosen.
       const ac = e.getRootNode().host?.getRootNode().host;
       if (isCombo && ac?.tagName === 'SPL-AUTOCOMPLETE' && /^location-/.test(ac.getAttribute('data-sr-id') || '')) Object.assign(f, { suggest: true, empty: !e.value || ac.classList.contains('ng-invalid') });

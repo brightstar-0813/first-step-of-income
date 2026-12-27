@@ -133,6 +133,23 @@ def test_breezy_asks_where_the_person_lives():
     assert not a.lives_wrong({**q, "label": "Are you willing to relocate?", "empty": False, "value": q["options"][2]})
 
 
+def test_embargo_countries_work_countries_pronouns_and_contact():
+    a = Answerer(Facts({"citizenship": "US Citizen", "pronouns": "He/Him", "profile": {"location": "Austin, TX"}}))
+    q = "Is your most recent country of citizenship one of the following countries: Cuba, Iran, North Korea (DPRK), or Syria?*"
+    f = {"kind": "combobox", "label": q}
+    assert a.decide({**f, "options": ["Yes", "No"]}).value == "No" and a.decide({**f, "options": ["Yes", "No"]}).option == 1
+    assert a.lives_wrong({**f, "value": "Yes"}) and not a.lives_wrong({**f, "value": "No"}) and not a.lives_wrong({**f, "empty": True})
+    assert isinstance(who().decide({**f, "options": ["Yes", "No"]}), Ask)
+    ever = {**f, "label": "Have you ever worked in Cuba, Iran, North Korea or Syria?", "options": ["Yes", "No"]}
+    assert isinstance(a.decide(ever), Ask)
+    t = {"kind": "text", "label": "In what countries do you have the unrestricted right to work?*"}
+    assert a.decide(t).value == "United States" and a.lives_wrong({**t, "value": "yes"}) and not a.lives_wrong({**t, "value": "United States"})
+    p = {"kind": "text", "label": "Gender Pronouns (She/Her/Hers, He/Him/His, They/Them/Theirs, etc.)"}
+    assert a.lives_wrong({**p, "value": "male"}) and not a.lives_wrong({**p, "value": "he/him"}) and a.decide(p).value == "He/Him"
+    c = {"kind": "checkbox", "label": "How should we communicate with you? *", "options": ["Email", "Phone Call", "WhatsApp"]}
+    assert a.decide(c).option == 0
+
+
 def test_dayforce_choices_and_the_employer_of_an_imported_job():
     a = who(how_heard="Job board")
     f = {"kind": "combobox", "label": "How did you hear about this job?"}
