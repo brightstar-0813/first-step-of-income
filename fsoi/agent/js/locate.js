@@ -16,7 +16,9 @@
   if (q.within) scope = roots.flatMap(r => [...r.querySelectorAll(q.within)]);
   const sel = q.css || 'button,a,[role=button],input[type=submit],input[type=button],label,[role=tab],[role=option]';
   const re = q.text ? new RegExp(q.exact ? `^\\s*(?:${q.text})\\s*$` : q.text, 'i') : null;
-  const srcs = e => [e.innerText, e.value, e.getAttribute('aria-label'), e.title].filter(Boolean).map(t => String(t).replace(/\s+/g, ' ').trim());
+  // SmartRecruiters: the button itself is empty, its words sit on the <spl-button> around it.
+  const outer = e => { const h = e.getRootNode().host; return e.tagName === 'BUTTON' && !(e.innerText || '').trim() && /-button$/i.test(h?.tagName || '') ? h.innerText : ''; };
+  const srcs = e => [e.innerText, outer(e), e.value, e.getAttribute('aria-label'), e.title].filter(Boolean).map(t => String(t).replace(/\s+/g, ' ').trim());
   const txt = e => srcs(e).join(' | ');
   const vis = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
   const hits = scope.flatMap(r => [...r.querySelectorAll(sel)]).filter(e => vis(e) && (!re || srcs(e).some(t => re.test(t))));
