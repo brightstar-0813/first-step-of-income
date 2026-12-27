@@ -248,6 +248,13 @@ class Facts:
         return {"city": parts[0], "state": US_STATES.get(abbr, said), "abbr": abbr,
                 "country": "United States" if abbr or usa else (parts[2] if len(parts) > 2 else "")}
 
+    def whole_address(self) -> str | None:
+        """Street, city, state and zip in one line, for a form that has a single box for all of it."""
+        pr, at = self.data.get("profile") or {}, self.place()
+        parts = [str(pr.get("address") or "").strip(), str(at.get("city") or "").strip(),
+                 " ".join(str(x).strip() for x in (at.get("state"), pr.get("zip")) if x)]
+        return ", ".join(x for x in parts if x and x.lower() not in parts[0].lower() or x == parts[0]) if parts[0] else None
+
     def profile(self, cat: str, label: str) -> str | None:
         """What the bot's own profile says for a contact / history question; None = not there."""
         pr, lab, at = self.data.get("profile") or {}, norm(label), self.place()
@@ -258,7 +265,7 @@ class Facts:
                               (r"portfolio|website", pr.get("portfolio") or self.get("portfolio")),
                               (r"(last|family) name", last), (r"(first|preferred|given) name", first),
                               (r"\b(full|legal) name|^(your )?name$", pr.get("name")), (r"\bzip|postal", pr.get("zip")),
-                              (r"address line 2|\b(apt|suite|unit)\b", None), (r"address", pr.get("address")),
+                              (r"address line 2|\b(apt|suite|unit)\b", None), (r"permanent legal address|\b(full|complete) address", self.whole_address()), (r"address", pr.get("address")),
                               (r"\bcity\b", at.get("city")), (r"\bstate\b", at.get("state")), (r"\bcountry\b", at.get("country"))],
                  "education": [(r"gpa|graduat", None), (r"major|field of study|discipline", pr.get("major")), (r"degree", pr.get("degree")),
                                (r"university|college|school", pr.get("school"))],
@@ -351,6 +358,11 @@ def pick_option(options: list[str], value: str, *, allow_any: bool = False) -> i
     for i, o in cands:
         if norm(re.sub(r"\s*\(?\+\d[\d -]*\)?$", "", o)) == v:      # "United States +1" in a phone country list
             return i
+    if v == "united states":                         # not its "Minor Outlying Islands"
+        cands = [(i, o) for i, o in cands if "outlying" not in norm(o)]
+        full = [i for i, o in cands if re.fullmatch(r"([+]?1 )?(the )?united states of america( [+]?1)?", norm(o))]
+        if len(full) == 1:
+            return full[0]
     yesno = "yes" if v in YES else "no" if v in NO else None
     if yesno:
         for i, o in cands:
@@ -588,6 +600,13 @@ class Answerer:
             return False
         ans = self.decide(f)
         return isinstance(ans, Answer) and norm(ans.value) != norm(f["value"])
+
+    def code_wrong(self, f: dict) -> bool:
+        """The phone's country code: the first "+1" of the list is "United States Minor Outlying Islands"."""
+        if f.get("empty") or f.get("kind") != "combobox" or not f.get("value") or not re.match(r"country code\W*$", f.get("label") or "", re.I):
+            return False
+        want = self.facts.place().get("country")
+        return bool(want) and pick_option([f["value"]], want) is None
 
     def self_id_wrong(self, f: dict) -> bool:
         """Gender, race, veteran, disability ...: what the bot chose is not what the person's facts say."""

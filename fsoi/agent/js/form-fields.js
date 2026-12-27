@@ -121,10 +121,13 @@
       const cv = e.closest('[data-automation-id^="formField"][data-fkit-id="resumeAttachments--attachments"]');
       if (cv) Object.assign(f, { resume: '[data-fkit-id="resumeAttachments--attachments"] input[type=file]', question: 'Resume/CV', required: /\*/.test(cv.querySelector('label')?.textContent || ''),
         empty: f.empty && !cv.querySelector('[data-automation-id="file-upload-item"],[data-automation-id="delete-file"]') && !/\.(pdf|docx?)\b/i.test(cv.innerText) });
-      // Greenhouse: the "required" mark sits on the group; an attached file takes the input's place.
+      // Greenhouse: the "required" mark sits on the group, or is only a star behind its name (Motional); an attached file takes the input's place.
       const gh = e.id === 'resume' && e.closest('.file-upload[aria-labelledby="upload-label-resume"]');
-      if (gh) Object.assign(f, { resume: '#resume', question: 'Resume/CV', required: gh.getAttribute('aria-required') === 'true',
+      if (gh) Object.assign(f, { resume: '#resume', question: 'Resume/CV', required: gh.getAttribute('aria-required') === 'true' || /\*\s*$/.test(document.getElementById('upload-label-resume')?.textContent || ''),
         empty: f.empty && !/\.(pdf|docx?|txt|rtf)\b/i.test(gh.innerText) });
+      // Eightfold (Netflix): the box names the file once it is there; before that it lists only the endings it takes.
+      const drop = e.closest('.upload-resume-dropzone');
+      if (drop) Object.assign(f, { resume: '.upload-resume-dropzone input[type=file]', question: 'Resume/CV', required: true, empty: f.empty && !/[\w)-]\.(pdf|docx?|txt|rtf)\b/i.test(drop.innerText) });
       // Ashby empties the input as well; the box around it names the file.
       const ash = e.closest('.ashby-application-form-field-entry');
       if (ash) {
@@ -195,6 +198,9 @@
     }
     seen.add(e);
     f.label = f.question || labelOf(e);
+    // Eightfold puts gender, race and orientation under one and the same heading: the choices say which it is.
+    if (/^self-id questions$/i.test(f.label) && f.options) f.label += ': ' + (f.options.some(o => /^(wo)?man$/i.test(o)) ? 'gender' : f.options.some(o => /^white\b/i.test(o)) ? 'race and ethnicity' :
+      f.options.some(o => /^heterosexual\b/i.test(o)) ? 'sexual orientation' : 'other');
     if (tag === 'button' && f.kind === 'combobox') Object.assign(f, { value: f.empty ? '' : clean(e.innerText) });
     if (/^(question_|spl-form-element_)/.test(f.label)) {
       f.label = srQ(e) || f.label;
@@ -206,6 +212,7 @@
       const w = e.closest('[data-automation-id^="formField"]');
       if (w?.querySelector('[data-automation-id="multiSelectContainer"]')) Object.assign(f, { search: true, value: clean(w.querySelector('[data-automation-id="selectedItem"]')?.innerText) });
     }
+    if (f.kind === 'combobox' && tag === 'input' && e.value && /^country code\W*$/i.test(f.label)) Object.assign(f, { value: clean(e.value) });
     f.required = f.required ?? required;
     if (!f.required && /\*\s*$/.test(f.label)) f.required = true;
     // Workday: "Acknowledged" under "Terms and Conditions" means nothing without the text above it.

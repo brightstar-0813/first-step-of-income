@@ -601,6 +601,13 @@ class Orchestrator:
                     await self._park(person, row, "gap", detail=f"Row {row}: an answer that is known could not be set\n{out.detail}")
                 elif fields:
                     await self._park(person, row, "question", fields=fields)
+            if out.status == "closed" and job.get("aside"):
+                await bot.mark_skipped(person, row, "job is no longer open")
+                self._close_cards(person, row, "the job is no longer open")
+                async with Page(ag.cdp, target, scripts=ag.scripts) as p:
+                    await p.close()
+                if self._paused_here(extra, row):
+                    await self._resume(person)
             if out.status == "applied":
                 self._close_cards(person, row, "applied")
                 await self._close_copies(person, row, getattr(pb, "form_url", ""))

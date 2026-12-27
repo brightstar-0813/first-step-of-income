@@ -179,6 +179,7 @@ class Playbook:
         self.steps: list[str] = []
         self._old_code, self._code_used = "", False
         self._own_resume = False
+        self._put_resume = False                 # this row's resume went in during this run
         self._recheck = ["answers to questions from the employer", "self.?identification"]      # Indeed's pages the bot may have filled
 
     def _label(self) -> str:
@@ -274,6 +275,12 @@ class Playbook:
                         continue
                     if "/review" not in urlparse(await p.url()).path:
                         continue
+                if summ.get("resumeAsk") and (await p.click(css="[role=dialog] button", text=r"^i acknowledge$", settle=2)).get("clicked"):
+                    self.steps.append("acknowledged the privacy statement for the resume")      # it lies over the whole form
+                    await self._settled(p)
+                if summ.get("cookieBar"):            # it lies over the lower part of the page: clicks would hit it
+                    await p.click(css="#onetrust-reject-all-handler,#onetrust-banner-sdk .onetrust-close-btn-handler", settle=1)
+                    self.steps.append("closed the cookie banner without accepting")
                 left = await self._fill_rest(p, url)
                 if isinstance(left, Outcome):
                     return left
@@ -447,6 +454,8 @@ class Playbook:
         out = await self._leave_board(p)
         if out is not None:
             return out
+        if await self._gone(p):
+            return Outcome("closed", "the job is no longer open", self.steps)
         seen: set[str] = set()
         for _ in range(3):                           # board -> careers page -> form
             summ = await p.run("form-summary") or {}
@@ -458,12 +467,30 @@ class Playbook:
             if not link or link in seen:
                 return None
             seen.add(link)
-            await p.goto(link)
+            if "/talentcommunity/apply/" in link:    # SuccessFactors: the address alone leads to the site's front page
+                await p.click(text=r"^\s*apply now", css="a.dialogApplyBtn", settle=5)
+            else:
+                await p.goto(link)
             await self._loaded(p)
             self.steps.append(f"followed Apply to {urlparse(link).hostname}")
             if is_linkedin(await p.url()):
                 return self._to_linkedin()
         return None
+
+    async def _gone(self, p: Page) -> bool:
+        """The site sends the job's own address on to its general list: the job was taken down."""
+        link = urlparse(str(self.job.get("link") or ""))
+        path = link.path.rstrip("/")
+        if link.scheme != "https" or not path:
+            return False
+        at = urlparse(await p.url())
+        here = at.path.rstrip("/")
+        if link.hostname != at.hostname or here == path or not path.startswith(f"{here}/"):
+            return False                             # elsewhere, or deeper in the site than the job page
+        await p.goto(link.geturl())
+        await self._loaded(p)
+        now = urlparse(await p.url())
+        return now.hostname == link.hostname and path.startswith(f"{now.path.rstrip('/')}/") and now.path.rstrip("/") != path
 
     async def _loaded(self, p: Page) -> None:
         """Wait for the page after a link: Workday and other app pages stay blank for a while."""
@@ -715,7 +742,7 @@ class Playbook:
                 await p.key("Tab")
                 await self.sleep(0.5)
 
-    async def _fill_rest(self, p: Page, url: str) -> Outcome | None:
+    async def _fill_rest(self, p: Page, url: str, again_: bool = False) -> Outcome | None:
         if (urlparse(url).hostname or "") == "smartapply.indeed.com":
             await self._misplaced_resume(p)
         await self._entries(p, url)
@@ -726,6 +753,14 @@ class Playbook:
             done = await self._attach_resume(p, box)
             if not done and not self.held:           # never sent without it
                 tid = self._task("handoff", "the resume could not be attached", "Attach it on this tab, then answer Retry row.", url=url)
+                return Outcome("handoff", "no resume attached", self.steps, tid)
+            info = await p.fields()
+        old = next((f["resume"] for f in info.get("fields", []) if str(f.get("resume") or "").startswith(".upload-resume-dropzone")
+                    and not f.get("empty")), "")
+        if old and not self._put_resume and not any("uploaded" in s for s in self.steps):
+            # Eightfold keeps the resume of the last application there, and every job's file has the same name.
+            if not await self._attach_resume(p, old):
+                tid = self._task("handoff", "this row's resume could not be chosen", "Choose it on this tab, then answer Retry row.", url=url)
                 return Outcome("handoff", "no resume attached", self.steps, tid)
             info = await p.fields()
         for f in info.get("fields", []):             # the bot put the resume where the cover letter belongs
@@ -763,7 +798,7 @@ class Playbook:
         if not self.held:
             empty += [f for f in info.get("fields", []) if f["kind"] == "text" and f.get("empty") and not f.get("required")
                       and re.fullmatch(r"(your )?linkedin( profile)?( url| link)?", norm(f["label"])) and (self.answerer.facts.data.get("profile") or {}).get("linkedin")]
-        wrongly = lambda x: self.answerer.lives_wrong(x) or self.answerer.says_no(x) or self.answerer.self_id_wrong(x)
+        wrongly = lambda x: self.answerer.lives_wrong(x) or self.answerer.says_no(x) or self.answerer.self_id_wrong(x) or self.answerer.code_wrong(x)
         # Ticked by the bot, maybe under a wrong label: a statement only the user can make is never sent like that.
         unsure = [f for f in info.get("fields", []) if not f.get("empty") and self.answerer.only_user(f)]
         for f in info.get("fields", []):             # the bot wrote something else there: the user's own answer counts
@@ -841,11 +876,23 @@ class Playbook:
         again = await p.fields()
         left = missing(again.get("fields", []))
         still = [f["label"] for f in left]
+        if still and not again_ and not set(still) & {f["label"] for f in empty}:       # an answer opened new questions ("State")
+            return await self._fill_rest(p, url, again_=True)
         if still:
             tid = self._task("handoff", "required fields still empty", "\n".join(s[:90] for s in still), url=url,
                              fields=card_fields(left))
             return Outcome("handoff", "fields still empty", self.steps, tid)
         return None
+
+    async def _settled(self, p: Page) -> None:
+        """The site writes what it read in the resume into the form: wait until it is done."""
+        was = None
+        for _ in range(10):
+            now = [(f["label"], f.get("empty")) for f in (await p.fields()).get("fields", [])]
+            if now == was:
+                return
+            was = now
+            await self.sleep(4)
 
     async def _attach_resume(self, p: Page, css: str) -> bool:
         """The Resume/CV box of Workday, Greenhouse or SmartRecruiters, when the bot left it empty."""
@@ -853,12 +900,21 @@ class Playbook:
         if not path:
             self.steps.append("no resume file found for this row")
             return False
-        await p.choose_file(css, path)
+        drop = css.startswith(".upload-resume-dropzone")
+        ack = {"css": "[role=dialog] button", "text": r"^i acknowledge$", "settle": 2}      # Eightfold takes the file only after this
+        if not (drop and (await p.click(**ack)).get("clicked")):      # the bot's upload may be waiting behind it already
+            await p.choose_file(css, path)
         for _ in range(10):
             await self.sleep(2)
+            if drop and (await p.click(**ack)).get("clicked"):
+                self.steps.append("acknowledged the privacy statement for the resume")
+                continue
             if not any(f.get("resume") and f.get("empty") for f in (await p.fields()).get("fields", [])):
                 await self.sleep(2)                  # the upload itself ends a moment after the name shows
                 self.steps.append("attached the resume")
+                self._put_resume = True
+                if drop:
+                    await self._settled(p)
                 return True
         self.steps.append("FAILED to attach the resume")
         return False
@@ -928,6 +984,8 @@ class Playbook:
             if not await self._suggestion(p, ans.value, street=bool(f.get("street"))):
                 return False
         elif kind == "combobox":
+            if f.get("value") and self.answerer.code_wrong(f):
+                await p.select_all()                 # what is typed replaces the wrong choice
             at = self.answerer.facts.place() if classify(f["label"]) == "location" and ans.source != "you" else None
             if not await self._pick(p, ans.value, at, other=classify(f["label"]) == "how_heard") and not f.get("search"):
                 return False

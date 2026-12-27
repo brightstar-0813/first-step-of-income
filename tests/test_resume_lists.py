@@ -1,7 +1,7 @@
 """Taleo's and Oracle's education / work lists, Oracle's address search and its questions."""
 from datetime import datetime
 
-from fsoi.agent.answers import degree_choice, Answer, Answerer, Ask, Facts, fully_remote, street_parts
+from fsoi.agent.answers import degree_choice, pick_option, Answer, Answerer, Ask, Facts, fully_remote, street_parts
 from fsoi.agent.playbook import address_choice, row_posting
 
 JOBS = [{"company": "New Co", "title": "Lead", "start": "11/01/2024", "end": ""},
@@ -174,3 +174,87 @@ def test_dayforce_choices_and_the_employer_of_an_imported_job():
     assert isinstance(a.decide({"kind": "checkbox", "label": box, "options": [box]}), Ask)
     assert a.job_company("Dev", "Sep 2013 - Nov 2024 • 11 years") == "Old Co"
     assert a.job_company("Dev", "Sep 2012 - Nov 2024") is None and a.job_company("Chef", "Sep 2013") is None
+
+
+def test_country_code_list_never_means_the_minor_islands():
+    o = ["\U0001f1fa\U0001f1f2 (+1) UNITED STATES MINOR OUTLYING ISLANDS", "\U0001f1fa\U0001f1f8 (+1) UNITED STATES OF AMERICA"]
+    assert pick_option(o, "United States") == 1 and pick_option(o[:1], "United States") is None
+    assert pick_option(["United States Minor Outlying Islands", "United States of America"], "United States") == 1
+
+
+def test_one_box_for_the_legal_address_gets_all_of_it():
+    f = Facts({"city": "Austin", "state": "Texas", "profile": {"address": "1 Oak St", "zip": "78701", "location": "Austin, TX, United States"}})
+    assert f.profile("identity", "Permanent Legal Address*").startswith("1 Oak St, Austin, ") and f.profile("identity", "Permanent Legal Address*").endswith("78701")
+    assert f.profile("identity", "Address Line 1") == "1 Oak St"
+
+
+def test_eightfold_takes_the_resume_only_after_its_privacy_statement(tmp_path, monkeypatch):
+    import asyncio
+
+    from fsoi.agent import playbook as pm
+
+    class Tab:
+        asked, there, sent = False, False, 0
+
+        async def choose_file(self, css, path):
+            self.sent, self.asked = self.sent + 1, True
+
+        async def click(self, **q):
+            assert q["text"] == r"^i acknowledge$"
+            hit, self.asked, self.there = self.asked, False, self.there or self.asked
+            return {"clicked": hit}
+
+        async def fields(self):
+            return {"fields": [{"label": "Resume/CV", "resume": "x", "empty": not self.there}]}
+
+    async def no_wait(_s):
+        pass
+    monkeypatch.setattr(pm, "row_resume", lambda job, **k: "Resume.pdf")
+    for asked in (False, True):                      # True: the bot's own upload already waits behind the question
+        tab = Tab()
+        tab.asked = asked
+        pb = pm.Playbook(None, scripts=None, tasks=None, bot=None, answerer=None, person="p", row=1, job={}, target_id="T",
+                         submit_allowed=False, sleep=no_wait)
+        assert asyncio.run(pb._attach_resume(tab, ".upload-resume-dropzone input[type=file]")) and tab.sent == (0 if asked else 1)
+
+
+def test_a_wrong_country_code_is_seen():
+    a = Answerer(Facts({"profile": {"location": "Austin, TX, United States"}}))
+    f = {"kind": "combobox", "label": "Country code", "options": []}
+    assert a.code_wrong({**f, "value": "(+1) United States Minor Outlying Islands"}) and a.code_wrong({**f, "value": "(+1) Canada"})
+    assert not a.code_wrong({**f, "value": "(+1) United States of America"}) and not a.code_wrong({**f, "value": "", "empty": True})
+    assert not a.code_wrong({**f, "label": "Country", "value": "Canada"})
+
+
+def test_the_resume_of_the_last_application_is_replaced(tmp_path, monkeypatch):
+    import asyncio
+
+    from fsoi.agent import playbook as pm
+    from fsoi.agent.tasks import TaskStore
+
+    class Tab:
+        sent = 0
+
+        async def choose_file(self, css, path):
+            self.sent += 1
+
+        async def click(self, **q):
+            return {"clicked": False}
+
+        async def run(self, name, *a):
+            return {}
+
+        async def fields(self):
+            return {"fields": [{"i": 0, "kind": "file", "label": "Resume/CV", "required": True, "empty": False,
+                                "resume": ".upload-resume-dropzone input[type=file]"}]}
+
+    async def no_wait(_s):
+        pass
+    monkeypatch.setattr(pm, "row_resume", lambda job, **k: "Resume.pdf")
+    for steps, want in (([], 1), (["panel Autofill: uploaded Resume.pdf"], 0)):
+        tab = Tab()
+        pb = pm.Playbook(None, scripts=None, tasks=TaskStore(tmp_path / "t.json"), bot=None, answerer=Answerer(Facts({})), person="p", row=1,
+                         job={}, target_id="T", submit_allowed=False, sleep=no_wait)
+        pb.steps = list(steps)
+        assert asyncio.run(pb._fill_rest(tab, "https://x.test/")) is None and tab.sent == want
+        assert asyncio.run(pb._fill_rest(tab, "https://x.test/")) is None and tab.sent == want      # once in each run

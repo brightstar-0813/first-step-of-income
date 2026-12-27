@@ -26,8 +26,10 @@ def test_a_posting_with_a_search_box_leads_to_its_form(tmp_path, follow, went):
             assert name == "form-summary"
             return {"url": self.at, "inputs": 3, "follow": follow.get(self.at)}
 
-        async def goto(self, url):
-            self.gone, self.at = [*self.gone, url], url
+        async def click(self, **q):                  # its button sends the form on; the address alone leads to the front page
+            assert q["css"] == "a.dialogApplyBtn"
+            self.at = follow[self.at]
+            self.gone = [*self.gone, self.at]
 
         async def url(self):
             return self.at

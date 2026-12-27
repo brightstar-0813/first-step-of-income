@@ -8,12 +8,12 @@
   const id = a?.getAttribute?.('aria-controls') || a?.getAttribute?.('aria-owns');
   const own = id && byId(id), said = a?.getAttribute?.('aria-expanded');
   const bi = a?.id === 'locationDropdownInput-EasyApply' && a.closest('.dropdown')?.querySelector('ul.dropdown-menu');      // Built In
-  const all = [...(bi ? bi.querySelectorAll('label.list-group-item') : (own || document).querySelectorAll('[role=option],spl-select-option,.cx-select__list[role=grid] [role=gridcell]'))].filter(e => shown(e) && !e.closest('[aria-label="items selected" i],[data-automation-id="selectedItemList"]')), c = a?.getBoundingClientRect?.();
+  const all = [...(bi ? bi.querySelectorAll('label.list-group-item') : (own || document).querySelectorAll('[role=option],.select__option[id*="-option-"],spl-select-option,.cx-select__list[role=grid] [role=gridcell]'))].filter(e => shown(e) && !e.closest('[aria-label="items selected" i],[data-automation-id="selectedItemList"]')), c = a?.getBoundingClientRect?.();
   // Workday: a button opens the list and Escape closes it (a second click could land on a choice).
   const esc = !!a && (a.tagName === 'BUTTON' || /^(option|listbox)$/.test(a.getAttribute('role') || ''));
   return { shut: (said === 'false' && a?.tagName === 'INPUT' && a.getAttribute('role') === 'combobox') || undefined, open: said ? said === 'true' : all.length > 0, x: c ? c.x + c.width / 2 : 0, y: c ? c.y + c.height / 2 : 0, esc, wheel: all.some(e => e.closest('.rc-virtual-list-holder')) || undefined,
     options: all.slice(0, 80).map(e => {
-      const r = e.getBoundingClientRect(), box = (e.closest('.rc-virtual-list-holder') || e.closest('[role=listbox],.cx-select__list'))?.getBoundingClientRect();
+      const r = e.getBoundingClientRect(), box = (e.closest('.rc-virtual-list-holder') || e.closest('[role=listbox],.cx-select__list,.select__menu-list'))?.getBoundingClientRect();
       return { text: (e.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 160), x: r.x + r.width / 2, y: r.y + r.height / 2,
         inView: r.y >= 0 && r.bottom <= innerHeight && (!box || (r.y >= box.y - 1 && r.bottom <= box.bottom + 1)) };
     }) };

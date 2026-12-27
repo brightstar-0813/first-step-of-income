@@ -89,6 +89,9 @@
     // Breezy: the posting's "Apply To Position" opens the form at the same address + /apply.
     if (/\.breezy\.hr$/i.test(location.hostname) && /^\/p\/[^/]+\/?$/.test(location.pathname) &&
       all('a,button').some(b => says(b, /^apply( to (this )?position| now)?$/i))) return location.origin + location.pathname.replace(/\/$/, '') + '/apply';
+    // Eightfold (Netflix): "Apply now" is a button without an address; its form stands at /careers/apply?pid=<job>.
+    const pid = location.pathname.match(/^\/careers\/job\/(\d+)/)?.[1];
+    if (pid && all('button.position-apply-button').some(vis)) return `${location.origin}/careers/apply?pid=${pid}`;
     const found = new Map(), own = new Map();
     // The same site's next page counts only when its address names this very job (a long number or id of this address).
     const ids = (location.pathname + location.search).match(/[0-9a-f]{8}-[0-9a-f-]{27}|\d{4,}/gi) || [];
@@ -99,7 +102,9 @@
       if (u.protocol !== 'https:' || never.test(u.hostname)) continue;
       if (/(^|\.)myworkdayjobs\.com$/i.test(location.hostname) && /\/apply\/?$/i.test(u.pathname)) return u.origin + u.pathname.replace(/\/$/, '') + '/applyManually';
       if (/(^|\.)ashbyhq\.com$/i.test(location.hostname) && u.origin + u.pathname === location.origin + location.pathname.replace(/\/$/, '') + '/application') return u.href;
-      if (site(u.hostname) !== site(location.hostname)) found.set(u.origin + u.pathname, u);
+      // The page draws its form itself: only the part after "#" changes (Motional).
+      if (u.origin + u.pathname + u.search === location.origin + location.pathname + location.search && u.hash !== location.hash && /\/apply\/?$/i.test(u.hash) && ids.some(i => u.hash.includes(i))) own.set(u.href, u);
+      else if (site(u.hostname) !== site(location.hostname)) found.set(u.origin + u.pathname, u);
       else if (u.pathname + u.search !== location.pathname + location.search && ids.some(i => (u.pathname + u.search).includes(i))) own.set(u.origin + u.pathname + u.search, u);
     }
     const list = [...found.values()], known = list.filter(u => ats.test(u.hostname));
@@ -110,7 +115,7 @@
   // Built In: its Apply button only asks for a code sent to the person's phone.
   const phoneCheck = all('button,a').some(b => vis(b) && /verify your phone( number)? to apply/i.test(`${b.getAttribute('aria-label') || ''} ${b.innerText || ''}`)) || undefined;
   const errors = [...new Set(all('[role=alert]').filter(e => e.getClientRects().length).map(e => (e.innerText || '').replace(/\s+/g, ' ').trim()).filter(t => t.length > 3 && t.length < 2000).map(t => t.slice(0, 300)))].slice(0, 8);
-  return { errors, url: location.href.slice(0, 150), inputs: inputs.length, asGuest, account, phoneCheck, board, follow, title: document.title.slice(0, 80),
+  return { errors, url: location.href.slice(0, 150), inputs: inputs.length, asGuest, account, phoneCheck, resumeAsk: (!!document.querySelector('.upload-resume-dropzone') && all('[role=dialog] button').some(b => vis(b) && /^i acknowledge$/i.test((b.innerText || '').trim()))) || undefined, cookieBar: all('#onetrust-banner-sdk').some(vis) || all('#onetrust-banner-sdk button').some(vis) || undefined, board, follow, title: document.title.slice(0, 80),
     emptyRequired: [...new Set(empty.map(lab))].slice(0, 30),
     panel: document.querySelector('[data-brightstar-autofill-panel]')?.innerText.slice(0, 800),
     captcha: kinds.length > 0, captchaSolved: solved.length > 0 || undefined,
