@@ -105,6 +105,10 @@
       const gh = e.id === 'resume' && e.closest('.file-upload[aria-labelledby="upload-label-resume"]');
       if (gh) Object.assign(f, { resume: '#resume', question: 'Resume/CV', required: gh.getAttribute('aria-required') === 'true',
         empty: f.empty && !/\.(pdf|docx?|txt|rtf)\b/i.test(gh.innerText) });
+      // SmartRecruiters: the box under "Resume", not the one above it that only fills the form from a file.
+      const sr = e.getRootNode().host?.closest?.('[data-test="resume-upload-container"]');
+      if (sr) Object.assign(f, { resume: 'spl-dropzone[data-test="resume-upload"] >>> input[type=file]', question: 'Resume/CV',
+        empty: f.empty && !/\.(pdf|docx?|txt|rtf)\b/i.test(words(sr)) });
     }
     else if (tag === 'button') f = { kind: 'combobox', empty: !clean(e.innerText) || /^select one$/i.test(clean(e.innerText)), els: [e],     // Workday
       required: required || /\brequired$/i.test(e.getAttribute('aria-label') || '') };

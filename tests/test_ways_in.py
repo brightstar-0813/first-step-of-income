@@ -252,3 +252,38 @@ def test_service_spouse_and_former_nda_come_from_the_facts(label, options, key):
     got = Answerer(Facts({key: "No"})).decide(f)
     assert isinstance(got, Answer) and got.option == len(options) - 1
     assert isinstance(Answerer(Facts({"accept_agreements": True})).decide(f), Ask)
+
+
+def test_a_form_closed_for_inactivity_is_found_again_by_its_title():
+    from fsoi.agent.orchestrator import expired_form, find_apply_target
+    form = "/oneclick-ui/company/Acme3/publication/6e2050af-730f-485f-ae42-d7f9050c1c27"
+    page = "https://jobs.smartrecruiters.com/oneclick-ui/session/expired?redir_uri="
+    assert expired_form(page + form.replace("/", "%2F") + "%3Fdcr_ci%3DAcme3") == f"https://jobs.smartrecruiters.com{form}?dcr_ci=Acme3"
+    for bad in (page + "%2F%2Fevil.test%2F", page + "https%3A%2F%2Fevil.test", "https://evil.test/oneclick-ui/session/expired?redir_uri=" + form,
+                "https://jobs.smartrecruiters.com" + form):
+        assert expired_form(bad) == ""
+    tabs = [{"targetId": n, "type": "page", "url": f"https://jobs.smartrecruiters.com{form}{n}", "title": f"Easy apply - Staff Engineer - {n} - Acme"}
+            for n in ("Mural", "Velocity")]
+    row = {"title": "Staff Engineer - Velocity", "company": "Acme", "aside": True, "link": "https://himalayas.app/x"}
+    assert find_apply_target(tabs, {"row": row, "heldTabs": [], "otherHeld": []}, "ext") == "Velocity"
+
+
+@pytest.mark.parametrize("held,required,path,stops", [(False, False, "", True), (True, False, "", False), (False, False, "cv.pdf", False)])
+def test_without_the_bots_panel_no_form_goes_on_without_a_resume(tmp_path, monkeypatch, held, required, path, stops):
+    import fsoi.agent.playbook as mod
+    from fsoi.agent.answers import Answerer, Facts
+    monkeypatch.setattr(mod, "row_resume", lambda job: path)
+    box = {"i": 0, "kind": "file", "label": "Resume/CV", "resume": "#resume", "required": required, "empty": True}
+    sent = []
+
+    class Form:
+        async def fields(self):
+            return {"fields": [dict(box)]}
+
+        async def choose_file(self, css, file):
+            sent.append((css, file))
+            box["empty"] = False
+    pb = Playbook(None, scripts=None, tasks=TaskStore(tmp_path / "t.json"), bot=None, answerer=Answerer(Facts({})), person=P, row=1, job={},
+                  target_id="T", submit_allowed=True, held=held, sleep=no_wait)
+    out = asyncio.run(pb._fill_rest(Form(), "https://x.test/"))
+    assert (out is not None and out.detail == "no resume attached") == stops and bool(sent) == bool(path)

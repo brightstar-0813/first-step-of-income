@@ -479,10 +479,18 @@ class Playbook:
 
     async def _fill_rest(self, p: Page, url: str) -> Outcome | None:
         info = await p.fields()
-        if box := next((f["resume"] for f in missing(info.get("fields", [])) if f.get("resume")), ""):
-            await self._attach_resume(p, box)
+        # On a tab the bot does not hold nobody else attaches it, so there an optional box counts as well.
+        if box := next((f["resume"] for f in info.get("fields", []) if f.get("resume") and f.get("empty")
+                        and (f.get("required") or not self.held)), ""):
+            done = await self._attach_resume(p, box)
+            if not done and not self.held:           # never sent without it
+                tid = self._task("handoff", "the resume could not be attached", "Attach it on this tab, then answer Retry row.", url=url)
+                return Outcome("handoff", "no resume attached", self.steps, tid)
             info = await p.fields()
         empty = missing(info.get("fields", []))
+        if not self.held:
+            empty += [f for f in info.get("fields", []) if f["kind"] == "text" and f.get("empty") and not f.get("required")
+                      and norm(f["label"]) == "linkedin" and (self.answerer.facts.data.get("profile") or {}).get("linkedin")]
         # Ticked by the bot, maybe under a wrong label: a statement only the user can make is never sent like that.
         unsure = [f for f in info.get("fields", []) if not f.get("empty") and self.answerer.only_user(f)]
         for f in info.get("fields", []):             # the bot wrote something else there: the user's own answer counts
@@ -552,20 +560,21 @@ class Playbook:
             return Outcome("handoff", "fields still empty", self.steps, tid)
         return None
 
-    async def _attach_resume(self, p: Page, css: str) -> None:
-        """The required Resume/CV box of Workday or Greenhouse, when the bot left it empty."""
+    async def _attach_resume(self, p: Page, css: str) -> bool:
+        """The Resume/CV box of Workday, Greenhouse or SmartRecruiters, when the bot left it empty."""
         path = row_resume(self.job)
         if not path:
             self.steps.append("no resume file found for this row")
-            return
+            return False
         await p.choose_file(css, path)
         for _ in range(10):
             await self.sleep(2)
-            if not any(f.get("resume") for f in missing((await p.fields()).get("fields", []))):
+            if not any(f.get("resume") and f.get("empty") for f in (await p.fields()).get("fields", [])):
                 await self.sleep(2)                  # the upload itself ends a moment after the name shows
                 self.steps.append("attached the resume")
-                return
+                return True
         self.steps.append("FAILED to attach the resume")
+        return False
 
     async def _assist(self, f: dict, draft: bool) -> str:
         """Ask the bot's Apply Assist. A draft that already waits on this form's card is kept."""

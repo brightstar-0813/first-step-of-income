@@ -53,6 +53,15 @@ def posting(url: str) -> tuple | None:
     return host(url), path.lower(), ids
 
 
+def expired_form(url: str) -> str:
+    """The form behind SmartRecruiters' "Due to inactivity, the form has been closed" page; "" = some other page."""
+    u = urlparse(url or "")
+    if u.scheme != "https" or u.hostname != "jobs.smartrecruiters.com" or u.path != "/oneclick-ui/session/expired":
+        return ""
+    back = dict(parse_qsl(u.query)).get("redir_uri", "")
+    return f"https://{u.hostname}{back}" if re.match(r"/oneclick-ui/company/[\w.-]+/publication/[0-9a-f-]{36}(\?|$)", back) else ""
+
+
 def find_apply_target(targets: list[dict], extra: dict, extension_id: str) -> str | None:
     """CDP target of the row's apply tab: a tab the bot holds for the row, else a tab on the row link's host."""
     pages = [t for t in targets if t.get("type") == "page" and not t.get("url", "").startswith("chrome")
@@ -91,6 +100,7 @@ class Orchestrator:
         self.seen: dict[str, str] = {}               # person -> last handled event key
         self.last_batch: dict[str, str] = {}
         self.running: dict[str, asyncio.Task] = {}
+        self.title_wait = 20
         self.aside: dict[str, dict[int, float]] = {}  # person -> set-aside rows at the last look
         self.handled: set[tuple] = set()             # (person, row, when) set-aside rows already looked at
         self.turn: dict[str, asyncio.Lock] = {}      # one form at a time per person
@@ -458,6 +468,25 @@ class Orchestrator:
         for t in self._cards(person, row):
             self.agent.tasks.close(t["id"], note)
 
+    async def _reopen_expired(self) -> int:
+        """Forms closed "due to inactivity" are opened again in their own tabs. Only then does the tab's title name its job,
+        which tells whose tab it is."""
+        cdp, n = self.agent.cdp, 0
+        for t in await cdp.targets():
+            form = expired_form(t.get("url", "")) if t.get("type") == "page" else ""
+            if not form:
+                continue
+            async with Page(cdp, t["targetId"], scripts=self.agent.scripts) as p:
+                await p.front()
+                await p.goto(form)
+            n += 1
+            for _ in range(self.title_wait):
+                now = next((x for x in await cdp.targets() if x["targetId"] == t["targetId"]), {})
+                if len(str(now.get("title") or "")) > 25 and not str(now["title"]).startswith(("http", "jobs.")):
+                    break
+                await asyncio.sleep(1)
+        return n
+
     async def drive_row(self, person: str, row: int, *, panel: bool = True) -> dict:
         ag = self.agent
         try:
@@ -475,6 +504,8 @@ class Orchestrator:
                 ag.tasks.add(person=person, kind="notice", title=f"Row {row}: LinkedIn row — skip it in the bot (rule 11)",
                              row=row, key=f"{person}:{row}:linkedin")
                 return {"status": "linkedin"}
+            if job.get("aside") and await self._reopen_expired():
+                extra = await bot.extra(person, row)     # the tab's address is another one now
             target = find_apply_target(await ag.cdp.targets(), extra, ag.cfg.extension_id)
             if not target:
                 await self._card(person, row)

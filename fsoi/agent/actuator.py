@@ -150,8 +150,9 @@ class Page:
 
     async def choose_file(self, css: str, path: str) -> None:
         """Choose a local file in the page's own file input (what the file dialog does)."""
-        res = await self.cdp.send("Runtime.evaluate", {"expression": f"document.querySelector({json.dumps(css)})"},
-                                  session_id=self.sid)
+        outer, _, inner = css.partition(" >>> ")     # an input inside the open shadow root of the first one
+        expr = f"document.querySelector({json.dumps(outer)})" + (f"?.shadowRoot?.querySelector({json.dumps(inner)})" if inner else "")
+        res = await self.cdp.send("Runtime.evaluate", {"expression": expr}, session_id=self.sid)
         oid = res.get("result", {}).get("objectId")
         if not oid:
             raise CDPError(f"no file input {css}")
