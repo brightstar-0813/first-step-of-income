@@ -580,6 +580,9 @@ class Answerer:
                 value = None
         if value is None and cat == "applied_before":
             was = norm(str((self.facts.data.get("profile") or {}).get("employer") or ""))
+            if any((w := norm(str(j.get("company") or ""))) and re.search(rf"\b{re.escape(w.split()[0])}\b", norm(label))
+                   for j in (self.facts.data.get("profile") or {}).get("jobs") or []):
+                return Ask("the resume names this employer", cat)
             here = next((w for w in norm(company).split() if len(w) > 3), "")
             now = re.match(r"\W*are you (a |an )?(current|existing)\b", label, re.I)
             if now and (not was or any(re.search(rf"\b{re.escape(w)}\b", norm(label)) for w in was.split() if len(w) > 3)):
@@ -602,6 +605,9 @@ class Answerer:
                     idx = degree_choice(options, value)
                 if idx is None and cat == "salary":
                     idx = range_choice(options, value)
+                if idx is None and cat == "veteran" and norm(value) == "i am not a protected veteran" and re.match(
+                        r"\W*are you a protected veteran\b", label, re.I):
+                    idx = pick_option(options, "No")
                 if idx is None and cat == "gender":
                     idx = pick_option(options, {"male": "Man", "female": "Woman"}.get(norm(value), ""))
                 if idx is None and value == "N/A" and re.match(r"\W*do you have\b.*\b(portfolio|website|work samples)", label, re.I):

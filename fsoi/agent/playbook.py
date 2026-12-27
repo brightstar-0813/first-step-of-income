@@ -760,6 +760,7 @@ class Playbook:
             tid = self._task("handoff", "form complete — ready to submit (Allow auto submit is off)",
                              "Open the screen, review and submit; it is marked applied when the confirmation page shows.", None, url)
             return Outcome("ready", "submit is off", self.steps, tid)
+        said = (await p.run("form-summary") or {}).get("errors") or []
         hit, st = await self._press_submit(p)
         if not hit.get("clicked") and hit.get("reason") == "no form":
             tid = self._task("handoff", "no application form on this page", "Open the employer's form on this tab, then answer Retry row.", url=url)
@@ -775,6 +776,9 @@ class Playbook:
             return Outcome("captcha", "after submit", self.steps, tid)
         if await self._confirmed(p, sent=True):
             return await self._finish(p, "submitted")
+        # Messages in the inner parts of a page (SmartRecruiters) are seen only by the summary: refused, so nothing was sent.
+        if not st.get("errors"):
+            st = {**st, "errors": [e for e in (await p.run("form-summary") or {}).get("errors") or [] if e not in said]}
         if st.get("errors"):
             left = card_fields(missing((await p.fields()).get("fields", [])))
             tid = self._task("question" if left else "handoff", "not sent: the form wants corrections", "\n".join(st["errors"]), url=url,

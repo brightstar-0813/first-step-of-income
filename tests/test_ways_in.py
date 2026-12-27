@@ -290,3 +290,31 @@ def test_without_the_bots_panel_no_form_goes_on_without_a_resume(tmp_path, monke
                   target_id="T", submit_allowed=True, held=held, sleep=no_wait)
     out = asyncio.run(pb._fill_rest(Form(), "https://x.test/"))
     assert (out is not None and out.detail == "no resume attached") == stops and bool(sent) == bool(path)
+
+
+def test_a_jobicy_row_without_a_tab_takes_a_left_over_profile_tab():
+    from fsoi.agent.orchestrator import spare_tab
+    me = "https://jobicy.com/my-profile#general"
+    tabs = [{"targetId": "J", "type": "page", "url": "https://jobicy.com/jobs/9-x"}, {"targetId": "A", "type": "page", "url": me}]
+    row = {"link": "https://jobicy.com/jobs/12-dev", "aside": True}
+    assert spare_tab(tabs, {"row": row, "heldTabs": [], "otherHeld": []}) == "A"
+    assert spare_tab(tabs, {"row": row, "heldTabs": [], "otherHeld": [me]}) is None
+    assert spare_tab(tabs, {"row": {**row, "aside": False}, "heldTabs": []}) is None
+    assert spare_tab(tabs, {"row": {**row, "link": "https://himalayas.app/x"}, "heldTabs": []}) is None
+
+
+def test_an_employer_named_in_the_question_is_looked_up_in_the_resume():
+    from fsoi.agent.answers import Answer, Answerer, Ask, Facts
+    q = {"i": 0, "kind": "radio", "label": "Are you currently or have you ever been employed by Bigfour and Partner?", "options": ["Yes", "No"]}
+    jobs = lambda *names: Facts({"profile": {"name": "Test Person", "employer": "Oldplace", "jobs": [{"company": n, "title": "Dev"} for n in names]}})
+    got = Answerer(jobs("Oldplace")).decide(q, company="Acme")
+    assert isinstance(got, Answer) and got.value == "No"
+    assert isinstance(Answerer(jobs("Oldplace", "Bigfour LLP")).decide(q, company="Acme"), Ask)
+
+
+def test_not_a_protected_veteran_is_a_plain_no():
+    from fsoi.agent.answers import Answerer, Ask, Facts
+    a = Answerer(Facts({"veteran": "I am not a protected veteran"}))
+    q = {"i": 0, "kind": "radio", "label": "Are you a protected veteran?", "options": ["Yes", "No", "Prefer not to answer"]}
+    assert a.decide(q).option == 1
+    assert isinstance(a.decide({**q, "label": "Are you a veteran of the armed forces?"}), Ask)

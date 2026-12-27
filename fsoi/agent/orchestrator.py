@@ -62,6 +62,16 @@ def expired_form(url: str) -> str:
     return f"https://{u.hostname}{back}" if re.match(r"/oneclick-ui/company/[\w.-]+/publication/[0-9a-f-]{36}(\?|$)", back) else ""
 
 
+def spare_tab(targets: list[dict], extra: dict) -> str | None:
+    """A Jobicy job that lost its tab goes on in a tab left on Jobicy's My Profile page, which belongs to no job. The way
+    from there to the row's own page is the playbook's. Never a page the bot holds for another row."""
+    job = extra.get("row") or {}
+    if not job.get("aside") or extra.get("heldTabs") or host(job.get("link", "")).removeprefix("www.") != "jobicy.com":
+        return None
+    return next((t["targetId"] for t in targets if t.get("type") == "page" and host(t.get("url", "")).removeprefix("www.") == "jobicy.com"
+                 and urlparse(t["url"]).path.rstrip("/") == "/my-profile" and t["url"] not in (extra.get("otherHeld") or [])), None)
+
+
 def find_apply_target(targets: list[dict], extra: dict, extension_id: str) -> str | None:
     """CDP target of the row's apply tab: a tab the bot holds for the row, else a tab on the row link's host."""
     pages = [t for t in targets if t.get("type") == "page" and not t.get("url", "").startswith("chrome")
@@ -507,7 +517,8 @@ class Orchestrator:
                 return {"status": "linkedin"}
             if job.get("aside") and await self._reopen_expired():
                 extra = await bot.extra(person, row)     # the tab's address is another one now
-            target = find_apply_target(await ag.cdp.targets(), extra, ag.cfg.extension_id)
+            tabs = await ag.cdp.targets()
+            target = find_apply_target(tabs, extra, ag.cfg.extension_id) or spare_tab(tabs, extra)
             if not target:
                 await self._card(person, row)
                 return {"status": "no-tab"}

@@ -64,7 +64,7 @@
     return '';
   };
   const fields = [], seen = new Set();
-  for (const r of roots) for (const e of r.querySelectorAll('input,select,textarea,[role=combobox],[data-automation-id^="formField"] button[aria-haspopup=listbox]')) {
+  for (const r of roots) for (const e of r.querySelectorAll('input,select,textarea,spl-radio-group,[role=combobox],[data-automation-id^="formField"] button[aria-haspopup=listbox]')) {
     const choice = e.type === 'checkbox' && [...(entry(e)?.querySelectorAll('button[class*="_option_"]') || [])].some(vis);   // Ashby hides the box behind Yes / No
     if (seen.has(e) || !(vis(e) || choice)) continue;
     // react-select's own "required" helper; but Workable hides the real radio behind its YES / NO the same way
@@ -76,6 +76,11 @@
     if (yesNo.length) f = { kind: 'radio', question: clean(title(e)?.innerText).slice(0, 1500), options: yesNo.map(b => clean(b.innerText)),
       empty: !yesNo.some(b => /_active_/.test(b.className) || b.getAttribute('aria-pressed') === 'true'), els: yesNo,
       required: required || /(^|_|\s)required/i.test(title(e)?.className || '') };
+    else if (tag === 'spl-radio-group') {      // SmartRecruiters' own radio buttons: no input behind them
+      const els = [...e.querySelectorAll('spl-radio')], box = e.closest('[data-test="question-container"]');
+      if (els.length) f = { kind: 'radio', question: clean(box?.innerText).replace(/\s*\(definitions\)$/, '').slice(0, 1500), options: els.map(o => clean(o.getAttribute('label') || o.innerText)),
+        empty: !els.some(o => o.checked || o.getAttribute('aria-checked') === 'true'), els, required: e.hasAttribute('required') };
+    }
     else if (tag === 'select') f = { kind: 'select', options: [...e.options].map(o => clean(o.text)).filter(Boolean).slice(0, 60),
       empty: !e.value || e.selectedIndex <= 0 && /select|choose|--/i.test(e.options[0]?.text || ''), els: [e] };
     else if (e.getAttribute('role') === 'spinbutton' && e.closest('[data-automation-id="dateInputWrapper"]')) {
@@ -158,6 +163,7 @@
     const target = (el.type === 'radio' || el.type === 'checkbox') && el.labels?.[0] && el.offsetWidth < 4 ? el.labels[0] : el;
     target.scrollIntoView({ block: 'center', inline: 'center' });
     let { x, y, width, height } = target.getBoundingClientRect();
+    if (target.tagName === 'SPL-RADIO') width = Math.min(width, 20);      // as wide as the page; its circle is at the left
     for (let w = target.ownerDocument.defaultView; w && w.frameElement; w = w.parent) {
       const fr = w.frameElement.getBoundingClientRect(); x += fr.left; y += fr.top;
     }
