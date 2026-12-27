@@ -52,7 +52,8 @@
   for (const r of roots) for (const e of r.querySelectorAll('input,select,textarea,[role=combobox],[data-automation-id^="formField"] button[aria-haspopup=listbox]')) {
     const choice = e.type === 'checkbox' && [...(entry(e)?.querySelectorAll('button[class*="_option_"]') || [])].some(vis);   // Ashby hides the box behind Yes / No
     if (seen.has(e) || !(vis(e) || choice)) continue;
-    if (e.getAttribute('aria-hidden') === 'true' && e.tabIndex < 0) continue;    // react-select's own "required" helper
+    // react-select's own "required" helper; but Workable hides the real radio behind its YES / NO the same way
+    if (e.getAttribute('aria-hidden') === 'true' && e.tabIndex < 0 && !(e.type === 'radio' && e.closest('[role=radio]'))) continue;
     const tag = e.tagName.toLowerCase(), type = (e.getAttribute('type') || '').toLowerCase();
     const required = e.required || e.getAttribute('aria-required') === 'true' || (type !== 'file' && marked(e));
     let f = null;

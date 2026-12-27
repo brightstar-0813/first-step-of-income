@@ -101,8 +101,8 @@ class ExtensionKeeper:
         r = KeeperResult()
         r.loaded = await self.is_loaded(cdp)
         newer = self.new_code()
-        self.waiting = bool(newer and r.loaded and self.auto_load and not free)
         now = time.monotonic()
+        self.waiting = bool(newer and r.loaded and self.auto_load and (not free or now - self._last_action < self.min_interval))
         if now - self._last_action < self.min_interval:
             return r
         if len(self.contexts(targets)) > 1:

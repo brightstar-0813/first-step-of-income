@@ -2,7 +2,7 @@ async (row) => {
   // Read-only (bot page). Settings the orchestrator needs, one queue row (by csvRow) and the apply tabs the
   // bot holds for that row (storage held_apply_tabs + chrome.tabs.get -> url, to find the CDP target).
   const d = await chrome.storage.local.get(["ai_provider", "allowSubmitOnAssist", "batch_run_mode", "batch_state",
-    "job_queue", "held_apply_tabs", "relocate_by_person"]);
+    "job_queue", "held_apply_tabs", "relocate_by_person", "last_company_name", "last_job_company"]);
   const status = document.querySelector('#status')?.innerText.slice(0, 400) || '';
   const m = status.match(/^Row\s+(\d+)\s*:/);
   const want = row ?? (m ? m[1] : null);
@@ -17,7 +17,7 @@ async (row) => {
     catch (e) { /* tab gone */ }
   }
   return { person: document.querySelector('#profileSelect')?.value || null,
-    aiProvider: d.ai_provider || 'codex', submit: !!d.allowSubmitOnAssist,
+    lastCompany: d.last_company_name || d.last_job_company || '', aiProvider: d.ai_provider || 'codex', submit: !!d.allowSubmitOnAssist,
     relocate: (d.relocate_by_person || {})[document.querySelector('#profileSelect')?.value] || '', modeSet: !!d.batch_run_mode,
     mode: d.batch_run_mode || (document.querySelector('#batchModeApply')?.getAttribute('aria-pressed') === 'true' ? 'apply' : 'generate'),
     batch: typeof d.batch_state === 'object' ? d.batch_state?.state : (d.batch_state || 'idle'),

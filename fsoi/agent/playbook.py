@@ -80,7 +80,8 @@ def card_fields(fields: list[dict]) -> list[dict]:
         seen.add(label)
         decline_ok = classify(label) == "orientation"
         opts = [o for o in f.get("options") or [] if not PLACEHOLDER_RE.match(o) and (decline_ok or not DECLINE_RE.search(o))]
-        out.append({"label": label, "kind": f.get("kind"), "options": opts[:40], **({"full": f["full"]} if f.get("full") else {})})
+        out.append({"label": label, "kind": f.get("kind"), "options": opts[:40], **({"full": f["full"]} if f.get("full") else {}),
+                    **({"draft": f["draft"]} if f.get("draft") else {})})
     return out
 
 
@@ -412,6 +413,12 @@ class Playbook:
                 again = await asyncio.to_thread(self.answerer.decide, {**f, "options": more}, jd_text=jd,
                                                 company=self.job.get("company", ""), title=self.job.get("title", "")) if more else ans
                 ans = ans if isinstance(again, Ask) else again
+            if isinstance(ans, Ask) and f["kind"] == "textarea" and ans.category in ("story", "open", "unknown"):
+                text = await self._assist(f, draft=ans.category == "story")
+                if text and ans.category == "story":  # only the person knows whether it really happened
+                    f, ans = {**f, "draft": text}, Ask("Apply Assist wrote a draft: save it only if it is true, or correct it", "story")
+                elif text:
+                    ans = Answer(text, "assist")
             if isinstance(ans, Ask):
                 asks.append(f"{f['label'][:90]} — {ans.reason}" + (f" (options: {', '.join(f.get('options') or [])[:150]})"
                                                                   if f.get("options") else ""))
@@ -435,6 +442,20 @@ class Playbook:
                              fields=card_fields(left))
             return Outcome("handoff", "fields still empty", self.steps, tid)
         return None
+
+    async def _assist(self, f: dict, draft: bool) -> str:
+        """Ask the bot's Apply Assist. A draft that already waits on this form's card is kept."""
+        try:
+            key = row_key(self.person, self.row)
+            for t in self.tasks.open(self.person) if draft else []:
+                for x in t.get("fields") or [] if t.get("key") == key else []:
+                    if x.get("label") == f["label"] and x.get("draft"):
+                        return x["draft"]
+            return await self.bot.assist(self.person, f.get("full") or f["label"], company=self.job.get("company", ""),
+                                         title=self.job.get("title", ""))
+        except Exception as e:  # noqa: BLE001 — no answer is no reason to leave the form: it becomes a question
+            log.info("Apply Assist gave no answer: %s", type(e).__name__)
+            return ""
 
     async def _apply(self, p: Page, f: dict, ans: Answer) -> bool:
         i, kind = f["i"], f["kind"]

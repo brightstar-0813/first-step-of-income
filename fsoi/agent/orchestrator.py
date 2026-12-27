@@ -203,6 +203,9 @@ class Orchestrator:
                 return
             await self._card(person, row)
             self.handled.add((person, row, at))
+        if mode == "drive" and batch != "running" and self.auto.load_first(
+                person, getattr(getattr(self.agent, "keeper", None), "waiting", False)):
+            return
         if mode == "drive" and self.auto.start_due(person, st):
             self.auto.started(person, st)
             self.agent.event("start", f"{person}: {(st.get('by') or {}).get('pending')} jobs pending")

@@ -18,6 +18,7 @@ MAX_TRIES = 3
 RETRY_AFTER = 30 * 60          # the same form again, within one agent run
 RESTART_AFTER = 60 * 60        # Start again although the last one changed nothing
 PAUSE_WAIT = 15 * 60           # after a rate limit or an error that paused the batch
+LOAD_WAIT = 5 * 60
 UPDATE_WAIT = 15 * 60            # a job never takes this long: it hangs, and new bot code waits for it
 # The bot's status texts after the user's own Pause / Stop, and for a pause that passes by itself.
 USER_HOLD_RE = re.compile(r"^Batch (stopped|paused after current job|paused\. Click Start)", re.I)
@@ -40,6 +41,7 @@ class Autopilot:
         self.file, self.clock = Path(home) / "autopilot.json", clock
         self.run = f"{clock():.3f}"              # this agent process
         self.ver = code_version()
+        self.load_wait: dict[str, float] = {}
         self.paused_at: dict[str, float] = {}
         self.batch: dict[str, str] = {}          # person -> batch state at the last look
         try:
@@ -116,6 +118,14 @@ class Autopilot:
         me["updating_at"] = self.clock()
         self._save()
         return True
+
+    def load_first(self, person: str, waiting: bool) -> bool:
+        """New bot code is loaded before the batch starts again: the agent knows only at its next look that the bot is free.
+        Not for ever: when the code cannot be loaded, the batch goes on with the old one."""
+        if not waiting:
+            self.load_wait.pop(person, None)
+            return False
+        return self.clock() - self.load_wait.setdefault(person, self.clock()) < LOAD_WAIT
 
     def held(self, person: str) -> bool:
         return bool(self._of(person).get("hold"))

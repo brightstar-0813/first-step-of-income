@@ -449,7 +449,7 @@ const SCREEN_KINDS = ["captcha", "handoff", "question"];
 const ROW_LABEL = { "Submitted": "Submitted: mark applied and continue", "Retry row": "Retry this row", "Skip row": "Skip this row" };
 const drafts = {};      // answers being typed, kept while the page redraws; only in this window
 function answerField(t, f, i) {
-  const id = `${t.device_id}/${t.id}/${i}`, v = drafts[id] ?? "", at = `data-draft="${esc(id)}" data-q="${esc(f.label)}"`;
+  const id = `${t.device_id}/${t.id}/${i}`, v = drafts[id] ?? f.draft ?? "", at = `data-draft="${esc(id)}" data-q="${esc(f.label)}"`;
   if (f.kind === "checkbox" && (f.options || []).length <= 1) {
     const yes = f.options?.[0] || f.label;
     const asks = yes === f.label ? "" : `<span style="font-size:13px;font-weight:600">${esc(f.full || f.label)}</span>`;
@@ -465,7 +465,7 @@ function answerField(t, f, i) {
     ? `<select class="input" ${at}><option value="">Choose…</option>${f.options.map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`
     : f.kind === "textarea" ? `<textarea class="input" rows="3" ${at}>${esc(v)}</textarea>`
     : `<input class="input" ${at} value="${esc(v)}" placeholder="${f.kind === "combobox" ? "The choice, as the list shows it (Yes, No…)" : f.kind === "date" ? "MM/DD/YYYY" : ""}">`;
-  return `<label style="display:grid;gap:4px"><span style="font-size:13px;font-weight:600">${esc(f.full || f.label)}</span>${input}</label>`;
+  return `<label style="display:grid;gap:4px"><span style="font-size:13px;font-weight:600">${esc(f.full || f.label)}</span>${f.draft ? `<span class="muted" style="font-size:12px">Draft written by Apply Assist. Correct it or delete it if it is not true: it is sent under your name.</span>` : ""}${input}</label>`;
 }
 function taskItem(t, withScreen) {
   const open = t.status === "open";

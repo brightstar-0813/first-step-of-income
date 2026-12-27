@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 
 from .actuator import Page
+from .answers import norm
 from .botreader import PERSON_JS, bot_pages
 from .cdp import CDPClient, CDPError
 from .guards import GuardViolation, PersonPolicy, is_linkedin
@@ -119,6 +120,42 @@ class BotControl:
             if want is None or ex["batch"] == want:
                 return {"clicked": True, "batch": ex["batch"], "status": ex["status"][:200]}
         raise RuntimeError(f"{what} was pressed, but the batch is still {ex['batch']}: {ex['status'][:200]}")
+
+    async def assist(self, person: str, question: str, *, company: str, title: str, wait: float = 120) -> str:
+        """The bot's own Apply Assist (Custom Q&A) answers one open question. "" = no usable answer. It knows only the job the
+        batch worked on last, so the question says which application this is, and an answer about another employer is dropped."""
+        ask = f"{question.strip()[:1500]} (This question is from the application to {company} for {title}, not from any other job.)"
+        self._lock(person)
+        async with Page(self.cdp, await self.bot_target(person), check_url=False) as p:
+            st = await p.run("assist-state") or {}
+            if not st.get("found") or st.get("busy") or st.get("question"):      # the user is using it
+                return ""
+            if not (await p.locate(css="#customQaPage")).get("found"):
+                await self._press(p, "#mainTabBid", "the bid tab")
+            if not st.get("open"):
+                await p.click(css="#customQaPage")
+            await p.click(css="#customQaQuestion")
+            await p.type_text(ask)
+            st = await p.run("assist-state") or {}
+            if norm(st.get("question") or "") != norm(ask):
+                return ""
+            try:
+                if not (await p.click(css="#customQaGenerate")).get("clicked"):
+                    return ""
+                waited, st = 0.0, {}
+                while waited < wait:
+                    await asyncio.sleep(2)
+                    waited += 2
+                    st = await p.run("assist-state") or {}
+                    if not st.get("busy"):
+                        break
+                answer = "" if st.get("busy") or norm(st.get("question") or "") != norm(ask) else str(st.get("answer") or "")
+            finally:
+                await p.click(css="#customQaClear")
+        last = norm(str((await self.extra(person)).get("lastCompany") or ""))
+        if len(last) > 3 and last != norm(company) and last in norm(answer):
+            return ""
+        return answer[:1500]
 
     # --- batch ---------------------------------------------------------------
     async def start(self, person: str, *, reviewed: bool) -> dict:

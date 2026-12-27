@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from fsoi.agent import orchestrator as orch_mod
-from fsoi.agent.autopilot import MAX_TRIES, PAUSE_WAIT, RESTART_AFTER, RETRY_AFTER, UPDATE_WAIT, Autopilot
+from fsoi.agent.autopilot import LOAD_WAIT, MAX_TRIES, PAUSE_WAIT, RESTART_AFTER, RETRY_AFTER, UPDATE_WAIT, Autopilot
 from fsoi.agent.cdp import CDPError
 from fsoi.agent.extension import ExtensionKeeper
 from fsoi.agent.orchestrator import Orchestrator
@@ -287,6 +287,8 @@ def test_a_running_batch_is_paused_for_new_bot_code_and_started_again(world):  #
         for s in (st("running", "x"), st("running", "x"), st("paused", paused)):
             await world.orch.tick({"bots": [{"person": P, "enabled": True, "state": s}]})
         assert world.calls == [("pause",)] and not world.orch.auto.held(P)
+        await world.orch.tick({"bots": [{"person": P, "enabled": True, "state": st("idle", "Stopped.")}]})
+        assert world.calls == [("pause",)]           # free now, but the new code comes before the next start
         world.agent.keeper.waiting = False
         await world.orch.tick({"bots": [{"person": P, "enabled": True, "state": st("idle", "Ready.")}]})      # reloaded
         assert world.calls == [("pause",), ("start",)]
@@ -342,6 +344,15 @@ def test_batch_goes_on_when_the_full_list_has_room_again(tmp_path):
     a.look(P, st("paused", "Row 34: 10 unfinished forms are already waiting for you."))
     a.look(P, st("paused", "Batch stopped."))
     assert not a.start_due(P, st("paused", "Batch stopped.", pending=2, aside=[]))      # the user stopped it
+
+
+def test_the_start_waits_for_new_bot_code_but_not_for_ever(tmp_path):
+    c = Clock()
+    a = Autopilot(tmp_path, c)
+    assert a.load_first(P, True) and not a.load_first(P, False)
+    assert a.load_first(P, True)
+    c.t += LOAD_WAIT
+    assert not a.load_first(P, True)
 
 
 def test_a_job_that_never_ends_does_not_hold_up_new_bot_code(tmp_path):
