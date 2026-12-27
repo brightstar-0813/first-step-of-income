@@ -36,7 +36,7 @@ DEFAULT_SALARY_MONTH = 12_500
 
 # (category, pattern) — first match wins; order matters (specific before generic).
 CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in [
-    ("sms", r"\b(sms|text message|texts?)\b.*\b(consent|opt|receive|agree)|\bopt.?in\b.*\btext|"
+    ("sms", r"\b(sms|text messages?|texts?)\b.*\b(consent|opt|receive|agree)|\bopt.?in\b.*\btext|"
             r"\b(agree|consent|permission|may|sign up)\b.*\b(sms|whatsapp|text messages?)\b"),
     ("agreement", r"\barbitrat|\b(certify|attest|affirm|declare)\b.{0,220}\b(true|accurate|complete|correct|withheld|misrepresent\w*|"
                   r"falsif\w*|omission|omitted)\b|\brel(y|ies) on my answers\b|"
@@ -75,6 +75,7 @@ CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in
 BACKBONE = {"agreement", "adult", "noncompete", "location", "pronouns", "relocate", "sponsorship", "authorization", "clearance", "hispanic", "race", "gender", "veteran", "disability",
             "orientation", "years", "identity", "education", "history"}
 AGREEMENT_RE = next(rx for c, rx in CATEGORIES if c == "agreement")
+OTHER_TERMS_RE = re.compile(r"background|credit|drug|medical|criminal|waive|release|liab|authori[sz]e|third.part|investigat", re.I)
 # "I have not, and I will not, use AI tools during the application process": this form is filled with the help of AI, so
 # only the person can say yes to that. Not meant: questions about experience with AI.
 _AI, _AI_USE, _AI_HERE = (re.compile(p, re.I) for p in (
@@ -428,6 +429,12 @@ class Answerer:
         cat, full = classify(label), f.get("full") or label
         if "?" not in full and cat != "sms" and AGREEMENT_RE.search(full):
             cat = "agreement"                        # said further down in a long statement
+        if f.get("terms"):                           # one box under a text: a yes to text messages covers only text messages
+            only_sms = f["terms"] <= 600 and classify(full) == "sms" and not OTHER_TERMS_RE.search(full)
+            if only_sms and (self.facts.get("sms_consent") or "").lower() == "yes" and len(options) == 1:
+                return Answer(options[0], "facts", 0)
+            if cat != "agreement" and self.facts.saved.get(norm(label)) is None:
+                return Ask(f"these terms: {full[:300]}", "terms")
         if cat not in BACKBONE and kind in ("radio", "checkbox") and len(options) > 1 and any(
                 re.search(r"\bI (do not )?have a disability\b", o, re.I) for o in options):
             cat = "disability"                       # "Please check one of the boxes below"

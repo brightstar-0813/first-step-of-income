@@ -98,3 +98,20 @@ def test_an_empty_resume_box_gets_the_file(tmp_path, monkeypatch, takes):
                   job={}, target_id="T", submit_allowed=True, sleep=no_wait)
     out = asyncio.run(pb._fill_rest(p, "https://x.test/"))
     assert p.chosen == ["R.pdf"] and (out is None) == takes
+
+
+SMS = "Terms and Conditions: You agree to receive recurring automated text messages from us. Reply STOP to opt-out at any time."
+
+
+@pytest.mark.parametrize("facts,text,ticked", [
+    ({"sms_consent": "Yes"}, SMS, True),
+    ({"sms_consent": "No"}, SMS, False),
+    ({}, SMS, False),
+    ({"sms_consent": "Yes"}, SMS + " You authorize a background check.", False),
+    ({"sms_consent": "Yes"}, "Terms and Conditions: We keep your data for ten years.", False),
+    ({"accept_agreements": True}, "Terms and Conditions: I certify that all answers are true and complete.", True)])
+def test_an_acknowledged_box_is_judged_by_the_text_above_it(facts, text, ticked):
+    from fsoi.agent.answers import Answer, Answerer, Facts
+    ans = Answerer(Facts(facts)).decide({"i": 0, "kind": "checkbox", "label": "Terms and Conditions", "full": text, "terms": len(text),
+                                        "options": ["Acknowledged*"], "required": True, "empty": True})
+    assert isinstance(ans, Answer) == ticked

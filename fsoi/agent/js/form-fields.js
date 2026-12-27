@@ -108,6 +108,10 @@
     }
     f.required = f.required ?? required;
     if (!f.required && /\*\s*$/.test(f.label)) f.required = true;
+    // Workday: "Acknowledged" under "Terms and Conditions" means nothing without the text above it.
+    const terms = e.type === 'checkbox' && e.closest('[data-automation-id="formField-acceptTermsAndAgreements"]')?.closest('[role=group]');
+    const said = terms && clean([...terms.querySelectorAll('[data-automation-id="instructionalText"]')].map(x => x.innerText).join(' '));
+    if (said) { f.terms = said.length; f.full = `${f.label}: ${said}`.slice(0, 1500); }
     if (f.label.length > 160) { f.full = f.label; f.label = f.label.slice(0, 160); }   // what a long statement says at its end matters
     fields.push(f);
   }
@@ -126,5 +130,5 @@
   }
   return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
     fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, full: f.full, required: f.required, empty: f.empty,
-      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, inputType: f.inputType })).slice(0, 120) };
+      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, terms: f.terms, inputType: f.inputType })).slice(0, 120) };
 }
