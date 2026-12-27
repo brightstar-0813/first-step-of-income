@@ -125,3 +125,11 @@ def test_sms_sign_up_with_consent_options_follows_the_saved_answer():
          "options": ["Select One", "I consent", "I do not consent"]}
     assert Answerer(Facts({"sms_consent": "No"})).decide(f).value == "I do not consent"
     assert Answerer(Facts({"sms_consent": "Yes"})).decide(f).value == "I consent"
+
+
+def test_own_answer_replaces_a_different_one_on_the_page():
+    a = Answerer(Facts({"sms_consent": "No"}, {"sign up to receive sms": "I consent", "drug test": "Yes"}))
+    wrong = lambda label, value: a.entry_wrong({"label": label, "kind": "combobox", "value": value})
+    assert wrong("Sign up to receive SMS*", "I do not consent") and not wrong("Sign up to receive SMS*", "I consent")
+    assert wrong("Drug test?*", "No") and not wrong("Drug test?*", "Yes") and not wrong("Drug test?*", "")
+    assert not wrong("Another question", "No")

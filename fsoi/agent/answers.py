@@ -402,7 +402,10 @@ class Answerer:
         return same[0].get(key) or None if len(same) == 1 and key else None
 
     def entry_wrong(self, f: dict) -> bool:
-        """A degree or school that is filled in, but is not what the resume says for this entry."""
+        """Filled in, but not with the user's own answer to this very question, or not with what the resume says for this entry."""
+        own = self.facts.saved.get(norm(f.get("label") or ""))
+        if own and f.get("kind") == "combobox" and f.get("value") and not f.get("near"):
+            return pick_option([f["value"]], own) is None
         what = re.sub(r"^.*?:\W*", "", f.get("label") or "")
         if not f.get("near") or not f.get("value") or not f["near"]["name"].lower().startswith("education"):
             return False

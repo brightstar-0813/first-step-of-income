@@ -92,11 +92,11 @@
     if (!f) continue;
     seen.add(e);
     f.label = f.question || labelOf(e);
+    if (tag === 'button' && f.kind === 'combobox') Object.assign(f, { value: f.empty ? '' : clean(e.innerText) });
     const near = entryOf(e);
     if (near) {
       f.near = near; f.label = `${near.name}: ${f.label}`;
       const w = e.closest('[data-automation-id^="formField"]');
-      if (tag === 'button') Object.assign(f, { value: f.empty ? '' : clean(e.innerText) });
       if (w?.querySelector('[data-automation-id="multiSelectContainer"]')) Object.assign(f, { search: true, value: clean(w.querySelector('[data-automation-id="selectedItem"]')?.innerText) });
     }
     f.required = f.required ?? required;
