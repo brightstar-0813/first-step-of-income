@@ -2,6 +2,7 @@
 
 ``question``: a fact about the person is missing. The questions of all such jobs stand on one card; once they are answered,
 the job goes back into the queue. ``gap``: the agent cannot handle this form yet; it goes back with new agent code.
+``sent``: the form was complete and its tab is closed, so it may have been sent; it goes back only when the user says it was not.
 Kept in ``<home>/parked.json``: labels and choices only, never a value.
 """
 from __future__ import annotations
@@ -30,10 +31,18 @@ class Parked:
     def of(self, person: str, why: str | None = None) -> list[dict]:
         return [r for r in self.data.get(person, []) if why in (None, r["why"])]
 
-    def add(self, person: str, job: dict, why: str, *, fields: list[dict] | None = None, detail: str = "", ver: str = "") -> None:
+    def add(self, person: str, job: dict, why: str, *, fields: list[dict] | None = None, detail: str = "", ver: str = "", since: float = 0) -> None:
         row = {"row": int(job["csvRow"]), "link": job.get("link", ""), "company": job.get("company", ""), "title": str(job.get("title", ""))[:120],
                "why": why, "fields": fields or [], "detail": detail[:500], "ver": ver, "at": self.clock()}
+        if since:
+            row["since"] = since
         self.data[person] = [r for r in self.data.get(person, []) if r["link"] != row["link"]] + [row]
+        self._save()
+
+    def note(self, person: str, link: str, **what) -> None:
+        for r in self.data.get(person, []):
+            if r["link"] == link:
+                r.update(what)
         self._save()
 
     def drop(self, person: str, rec: dict) -> None:
@@ -53,4 +62,5 @@ class Parked:
         return list(out.values())
 
     def ready(self, person: str, known, ver: str) -> list[dict]:
-        return [r for r in self.of(person) if (all(norm(f["label"]) in known for f in r["fields"]) if r["why"] == "question" else r["ver"] != ver)]
+        return [r for r in self.of(person) if (all(norm(f["label"]) in known for f in r["fields"]) if r["why"] == "question"
+                                                else bool(r.get("back")) if r["why"] == "sent" else r["ver"] != ver)]

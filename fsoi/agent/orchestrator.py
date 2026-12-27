@@ -35,6 +35,7 @@ from .playbook import ACCOUNT_HELP, CODE_RE, ROW_OPTIONS, SENT_RE, Playbook, car
 log = logging.getLogger("fsoi.orchestrator")
 MODES = ("off", "observe", "drive")
 MAIL_EVERY = 10 * 60
+ASK_SENT_AFTER = 30 * 60          # no confirmation mail by then: only the user knows whether the form was sent
 WAITING_RE = re.compile(r"unfinished forms are already waiting", re.I)       # the bot's own limit (set-aside.js)
 RATE_RE = re.compile(r"rate limit|too many requests|429", re.I)
 EXCLUDED_HOSTS = ("chatgpt.com", "chat.openai.com", "claude.ai", "outlook.", "login.microsoftonline.com", "localhost",
@@ -125,6 +126,8 @@ class Orchestrator:
         self.auto = Autopilot(agent.cfg.home)
         self.mail_at: dict[str, float] = {}         # last look into the inbox
         self.passed: set[tuple[str, int]] = set()    # rows the batch was sent past
+        self.tab_seen: dict[tuple, int] = {}         # (person, row, tab) -> the Chrome connection it was last seen open in
+        self.hold_done: set[tuple] = set()
         self.clear: dict[str, int] = {}              # CAPTCHA card -> looks in a row without its challenge
 
     def _load(self) -> dict:
@@ -219,6 +222,8 @@ class Orchestrator:
         if await self._sent_by_user(person):
             return
         if mode == "drive" and await self._captcha_passed(person):
+            return
+        if mode == "drive" and await self._hold_sent(person, {int(a["row"]): a.get("at") or 0 for a in st.get("aside") or []}):
             return
         if mode == "drive" and await self._sent_by_mail(person, st.get("aside") or []):
             return
@@ -370,10 +375,61 @@ class Orchestrator:
                 return True
         return False
 
+    async def _hold_sent(self, person: str, aside: dict[int, float]) -> bool:
+        """A complete form whose tab is closed may have been sent. The bot's next Start would open and send it again, so the
+        job leaves the queue until the employer's mail or the user says what happened (seen 2026-12-27: two sent jobs came back)."""
+        cards = [c for c in self._cards(person) if c.get("target") and c["row"] in aside]
+        if cards:
+            tabs, run = {t["targetId"] for t in await self.agent.cdp.targets()}, id(self.agent.cdp)
+            for c in cards:
+                key = (person, c["row"], c["target"])
+                if c["target"] in tabs:
+                    self.tab_seen[key] = run
+                    continue
+                sent = self.auto.maybe_sent(person, c["row"], c)
+                # Chrome itself was restarted: every tab is gone, and nobody closed this one.
+                if key in self.hold_done or sent is False or sent is None and self.tab_seen.get(key) != run:
+                    continue
+                self.hold_done.add(key)
+                self._spawn(person, c["row"], lambda c=c, key=key: self._hold_back(person, c["row"], aside[c["row"]], key))
+                return True
+        if self.last_batch.get(person) != "running":     # the bot marks a row that is out of the queue only then
+            for r in self.parked.of(person, "sent"):
+                if r.get("mailed"):
+                    self._spawn(person, r["row"], lambda r=r: self._mark_mailed(person, r["row"], r))
+                    return True
+        for r in self.parked.of(person, "sent"):
+            if not (r.get("mailed") or r.get("asked") or r.get("back")) and self.parked.clock() - r["at"] >= ASK_SENT_AFTER:
+                self.parked.note(person, r["link"], asked=True)
+                self.agent.tasks.add(person=person, kind="question", title=f"Row {r['row']} · {r['company']} · {r['title'][:60]}: did you send it?",
+                                     detail="The form was complete, its tab is closed, and no confirmation mail has come. The agent keeps the job out "
+                                            "of the queue, so that it is not sent twice, and marks it applied when the mail comes.",
+                                     options=["I sent it", "Not sent, try again"], key=f"{person}:sent:{r['row']}")
+        return False
+
+    async def _hold_back(self, person: str, row: int, at: float, key: tuple) -> None:
+        bot = self.agent.botcontrol()
+        extra = await bot.extra(person, row)
+        job = extra.get("row") or {}
+        if not job or job.get("applied") or job.get("hand") or find_apply_target(await self.agent.cdp.targets(), extra, self.agent.cfg.extension_id):
+            return
+        try:
+            await bot.mark_skipped(person, row, "may have been sent, waiting for the confirmation")
+        except RuntimeError as e:                    # its button is off for a moment: again at the next look
+            self.hold_done.discard(key)
+            self.agent.event("hold", f"{person} row {row}: {e}"[:200])
+            return
+        self.parked.add(person, job, "sent", since=at, detail="its tab is closed")
+        self._close_cards(person, row, "held back: it may have been sent")
+        self.mail_at[person] = 0
+        self.agent.event("hold", f"{person} row {row}: its complete form was closed, kept out of the queue until it is clear whether it was sent")
+
     async def _sent_by_mail(self, person: str, aside: list[dict]) -> bool:
         """The user sent a waiting form and closed its tab: the employer's confirmation mail proves it. Looked up every ten minutes."""
         at = {int(a["row"]): a.get("at") or 0 for a in aside}
-        rows = sorted({int(t["row"]) for t in self._cards(person)} & set(at))
+        held = {int(r["row"]): r for r in self.parked.of(person, "sent") if not r.get("mailed") and not r.get("back")}
+        at.update({row: r.get("since") or r["at"] * 1000 for row, r in held.items()})
+        rows = sorted({int(t["row"]) for t in self._cards(person)} & set(at) | set(held))
         if not rows or time.time() - self.mail_at.get(person, 0) < MAIL_EVERY:
             return False
         self.mail_at[person] = time.time()
@@ -392,16 +448,25 @@ class Orchestrator:
         except Exception as e:  # noqa: BLE001 — no mail tab, or it does not answer: the cards stay
             log.info("inbox not read: %s", type(e).__name__)
             return False
-        done = mail.sent_rows(mails, waiting)
+        ahead = self.auto.mail_ahead(person, mail.hours_ahead(mails, time.time() * 1000, self.auto.mail_ahead(person)))
+        done = mail.sent_rows([{**m, "when": m["when"] - ahead} if m.get("when") else m for m in mails], waiting)
+        for row in [r for r in done if r in held]:
+            self.parked.note(person, held[row]["link"], mailed=True)       # marked as soon as the batch does not run
+        done = [r for r in done if r not in held]
         if done:
             self.mail_at[person] = 0                 # the next one at the next look
             self._spawn(person, done[0], lambda: self._mark_mailed(person, done[0]))
         return bool(done)
 
-    async def _mark_mailed(self, person: str, row: int) -> None:
+    async def _mark_mailed(self, person: str, row: int, rec: dict | None = None) -> None:
         res = await self.agent.botcontrol().mark_applied(person, row, confirmed=True)
         if res.get("applied"):
             self._close_cards(person, row, "applied")
+            if rec:
+                self.parked.drop(person, rec)
+                for t in self.agent.tasks.open(person):
+                    if t.get("key") == f"{person}:sent:{row}":
+                        self.agent.tasks.close(t["id"], "applied")
             self.agent.event("applied", f"{person} row {row}: the employer confirmed it by mail, marked applied")
         else:
             self.mail_at[person] = time.time()
@@ -629,6 +694,11 @@ class Orchestrator:
                 for rec in self.parked.of(person, "question"):
                     self.parked.drop(person, rec)
             self._questions_card(person)             # what is still open; the next look puts the finished ones back
+            return
+        if row is None and str(task.get("key") or "").startswith(f"{person}:sent:"):
+            for r in self.parked.of(person, "sent"):
+                if ans.startswith("not sent") and task["key"] == f"{person}:sent:{r['row']}":
+                    self.parked.note(person, r["link"], back=True)         # the next look without a running batch puts it back
             return
         if row is None:
             site = ":site:" in str(task.get("key") or "") and self.last_batch.get(person) != "running"

@@ -101,6 +101,20 @@ class Autopilot:
         return card.get("kind") == "handoff" and r.get("ver") == self.ver and r.get("n", 0) >= MAX_TRIES and not r.get("final") \
             and not MAYBE_SENT_RE.search(str(card.get("detail") or "")) and "account" not in str(card.get("title") or "")
 
+    def maybe_sent(self, person: str, row: int, card: dict) -> bool | None:
+        """True = Submit was pressed. None = nothing but the CAPTCHA or the last click was left, so the user may have sent it."""
+        detail, title = str(card.get("detail") or ""), str(card.get("title") or "")
+        if self.is_final(person, row) or MAYBE_SENT_RE.search(detail) and not card.get("fields"):
+            return True
+        done = card.get("kind") == "captcha" or "ready to submit" in title
+        return None if done and not card.get("fields") and not BOT_CHECK_RE.search(detail) else False
+
+    def mail_ahead(self, person: str, value: float | None = None) -> float:
+        if value is not None and value != self._of(person).get("mail_ahead", 0):
+            self._of(person)["mail_ahead"] = value
+            self._save()
+        return self._of(person).get("mail_ahead", 0)
+
     def is_final(self, person: str, row: int) -> bool:
         return bool((self._of(person)["rows"].get(str(row)) or {}).get("final"))
 

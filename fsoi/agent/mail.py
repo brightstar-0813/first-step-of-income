@@ -9,6 +9,7 @@ user. Cards carry the subject and a masked preview only (no addresses, no phone 
 from __future__ import annotations
 
 import asyncio
+import math
 import re
 from urllib.parse import urlparse
 
@@ -131,9 +132,17 @@ async def security_code(cdp, scripts, company: str, context_id: str | None, *, o
     return code
 
 
-SENT_RE = re.compile(r"thank(s| you) for (applying|your (application|interest))|(received|got) your application|"
+SENT_RE = re.compile(r"thank(s| you) for (applying|your (application|interest))|(received|got) your (application|resume|résumé|cv)\b|"
                      r"application\b.{0,120}\b(submitted|received)|application was sent", re.I)
 FIRM_RE = re.compile(r"[,.]?\s*\b(inc|llc|ltd|corp|corporation|co|gmbh|plc|u s a|usa)\b\.?", re.I)
+
+
+def hours_ahead(mails: list[dict], now_ms: float, before: float = 0) -> float:
+    """The mailbox may show another time zone than this computer (seen: 16 hours ahead), and then an old mail looks new.
+    No mail comes from the future, so the newest one tells how far ahead it is; the largest value seen counts (ms)."""
+    half = 30 * 60_000
+    lead = max((m.get("when") or 0 for m in mails), default=0) - now_ms
+    return max(before, math.ceil((lead - 120_000) / half) * half) if lead > 120_000 else before
 
 
 def sent_rows(mails: list[dict], waiting: list[dict]) -> list[int]:
