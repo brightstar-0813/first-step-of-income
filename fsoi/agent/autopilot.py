@@ -18,6 +18,7 @@ MAX_TRIES = 3
 RETRY_AFTER = 30 * 60          # the same form again, within one agent run
 RESTART_AFTER = 60 * 60        # Start again although the last one changed nothing
 PAUSE_WAIT = 15 * 60           # after a rate limit or an error that paused the batch
+UPDATE_WAIT = 15 * 60            # a job never takes this long: it hangs, and new bot code waits for it
 # The bot's status texts after the user's own Pause / Stop, and for a pause that passes by itself.
 USER_HOLD_RE = re.compile(r"^Batch (stopped|paused after current job|paused\. Click Start)", re.I)
 PASSING_RE = re.compile(r"^Batch paused: ", re.I)
@@ -102,9 +103,19 @@ class Autopilot:
         """The agent's own pause to load new bot code: not a hold, and the batch starts again right after."""
         if self.updating(person) != on:
             self._of(person)["updating"] = on
+            self._of(person)["updating_at"] = self.clock()
             if on:
                 self._of(person).pop("started", None)
             self._save()
+
+    def update_stuck(self, person: str) -> bool:
+        """The pause waits for a job that does not end. True once per wait: then the batch has to be stopped."""
+        me = self._of(person)
+        if not me.get("updating") or self.clock() - me.setdefault("updating_at", self.clock()) < UPDATE_WAIT:
+            return False
+        me["updating_at"] = self.clock()
+        self._save()
+        return True
 
     def held(self, person: str) -> bool:
         return bool(self._of(person).get("hold"))

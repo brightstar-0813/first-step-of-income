@@ -176,6 +176,9 @@ class Orchestrator:
             self.auto.update(person, True)           # paused after the current job; the keeper then loads the new code
             self.agent.event("update", f"{person}: pausing the batch to load new bot code")
             await self.agent.botcontrol().pause(person)
+        elif batch == "running" and mode == "drive" and self.auto.update_stuck(person):
+            self.agent.event("update", f"{person}: the current job does not end, stopping the batch to load new bot code")
+            await self.agent.botcontrol().stop(person)
         if await self._sent_by_user(person):
             return
         if mode == "drive" and await self._captcha_passed(person):

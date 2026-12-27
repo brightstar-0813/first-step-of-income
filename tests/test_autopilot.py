@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from fsoi.agent import orchestrator as orch_mod
-from fsoi.agent.autopilot import MAX_TRIES, PAUSE_WAIT, RESTART_AFTER, RETRY_AFTER, Autopilot
+from fsoi.agent.autopilot import MAX_TRIES, PAUSE_WAIT, RESTART_AFTER, RETRY_AFTER, UPDATE_WAIT, Autopilot
 from fsoi.agent.cdp import CDPError
 from fsoi.agent.extension import ExtensionKeeper
 from fsoi.agent.orchestrator import Orchestrator
@@ -342,3 +342,17 @@ def test_batch_goes_on_when_the_full_list_has_room_again(tmp_path):
     a.look(P, st("paused", "Row 34: 10 unfinished forms are already waiting for you."))
     a.look(P, st("paused", "Batch stopped."))
     assert not a.start_due(P, st("paused", "Batch stopped.", pending=2, aside=[]))      # the user stopped it
+
+
+def test_a_job_that_never_ends_does_not_hold_up_new_bot_code(tmp_path):
+    c = Clock()
+    a = Autopilot(tmp_path, c)
+    c.t += UPDATE_WAIT
+    assert not a.update_stuck(P)                       # no update waits: a long job is left alone
+    a.update(P, True)
+    c.t += UPDATE_WAIT - 1
+    assert not a.update_stuck(P)
+    c.t += 1
+    assert a.update_stuck(P) and not a.update_stuck(P)            # one Stop, then time to take effect
+    a.look(P, st("idle", "Stopped by user."))
+    assert not a.held(P) and a.start_due(P, st("idle", "Stopped by user."))      # the agent's own Stop is no hold
