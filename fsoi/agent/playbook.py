@@ -57,6 +57,9 @@ def row_key(person: str, row: int) -> str:
     return f"{person}:{row}:form"
 
 
+CODE_RE = re.compile(r"\b(security|verification) code\b", re.I)
+
+
 def missing(fields: list[dict]) -> list[dict]:
     return [f for f in fields if f.get("required") and f.get("empty")]
 
@@ -137,6 +140,7 @@ class Playbook:
         self.held = held                         # the bot holds this tab for the row
         self.panel = panel                       # False = the bot had its turn; only type the saved answers
         self.steps: list[str] = []
+        self._old_code, self._code_used = "", False
 
     def _label(self) -> str:
         return f"Row {self.row} · {self.job.get('company', '')} · {str(self.job.get('title', ''))[:60]}"
@@ -764,13 +768,37 @@ class Playbook:
         hit = await p.click(text=NEXT_RE, exact=False, css="button,[role=button],input[type=submit],input[type=button],a")
         return bool(hit.get("clicked"))
 
+    async def _context(self) -> str | None:
+        return next((t.get("browserContextId") for t in await self.cdp.targets() if t["targetId"] == self.target_id), None)
+
     async def _mailed_code(self, p: Page, url: str) -> Outcome | None:
-        """Greenhouse mails a code "to confirm you're a human" after Submit: the person's step, never the agent's."""
-        if not any(re.search(r"\b(security|verification) code\b", f.get("label") or "", re.I) for f in missing((await p.fields()).get("fields", []))):
+        """Greenhouse mails a code after Submit. The user gave the agent the inbox for this: it takes the code from the mail,
+        types it and submits again. Once per run; without a (new) mail it stays a card."""
+        boxes = [f for f in missing((await p.fields()).get("fields", [])) if CODE_RE.search(f.get("label") or "")]
+        if not boxes:
             return None
+        if self.cdp and self.submit_allowed and not self._code_used:
+            self._code_used = True
+            code = await mail.security_code(self.cdp, self.scripts, str(self.job.get("company") or ""), await self._context(),
+                                            old=self._old_code, sleep=self.sleep)
+            await p.front()
+            if code and await p.click_field(boxes[0]["i"]):
+                await p.type_keys(code)              # each box hands on to the next one
+                await self.sleep(1)
+                if not any(CODE_RE.search(f.get("label") or "") for f in missing((await p.fields()).get("fields", []))):
+                    self.steps.append("typed the code from the mail")
+                    hit, st = await self._press_submit(p)
+                    if hit.get("clicked"):
+                        for _ in range(4):
+                            if await self._confirmed(p, sent=True):
+                                return await self._finish(p, "submitted with the mailed code")
+                            await self.sleep(3)
+                        tid = self._task("handoff", "code entered, but no confirmation page seen",
+                                         "\n".join(st.get("errors") or []) or "Open the screen and check it before sending again.", None, url)
+                        return Outcome("handoff", "no confirmation", self.steps, tid)
         tid = self._task("handoff", "type the code from your e-mail, then Submit",
-                         "The form is filled in. The site mailed a security code to confirm that you are a human: open the screen, type the "
-                         "code and press Submit. The row is marked applied when the confirmation shows.", None, url)
+                         "The form is filled in. The site mailed a security code, and the agent could not use it from the open mailbox: "
+                         "type it on the screen and press Submit. The row is marked applied when the confirmation shows.", None, url)
         return Outcome("handoff", "mailed code", self.steps, tid)
 
     async def _submit(self, p: Page, url: str) -> Outcome:
@@ -778,6 +806,13 @@ class Playbook:
             tid = self._task("handoff", "form complete — ready to submit (Allow auto submit is off)",
                              "Open the screen, review and submit; it is marked applied when the confirmation page shows.", None, url)
             return Outcome("ready", "submit is off", self.steps, tid)
+        if (urlparse(url).hostname or "").endswith("greenhouse.io") and hasattr(self.cdp, "targets"):
+            try:                                     # an older code of this company must not be taken for the new one
+                self._old_code = await mail.code_mail(self.cdp, self.scripts, str(self.job.get("company") or ""), await self._context(),
+                                                      sleep=self.sleep)
+            except Exception as e:  # noqa: BLE001 — without the mailbox the form can still be sent
+                log.info("mailbox not read before Submit: %s", type(e).__name__)
+            await p.front()
         said = (await p.run("form-summary") or {}).get("errors") or []
         hit, st = await self._press_submit(p)
         if not hit.get("clicked") and hit.get("reason") == "no form":

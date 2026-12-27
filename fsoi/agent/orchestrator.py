@@ -27,7 +27,7 @@ from .answers import Answerer, Facts
 from .autopilot import Autopilot
 from .guards import is_linkedin
 from .lock import LockHeld
-from .playbook import ACCOUNT_HELP, ROW_OPTIONS, SENT_RE, Playbook, card_fields, missing, row_key
+from .playbook import ACCOUNT_HELP, CODE_RE, ROW_OPTIONS, SENT_RE, Playbook, card_fields, missing, row_key
 
 log = logging.getLogger("fsoi.orchestrator")
 MODES = ("off", "observe", "drive")
@@ -112,6 +112,7 @@ class Orchestrator:
         self.last_batch: dict[str, str] = {}
         self.running: dict[str, asyncio.Task] = {}
         self.title_wait = 20
+        self.code_seen: set[tuple] = set()
         self.aside: dict[str, dict[int, float]] = {}  # person -> set-aside rows at the last look
         self.handled: set[tuple] = set()             # (person, row, when) set-aside rows already looked at
         self.turn: dict[str, asyncio.Lock] = {}      # one form at a time per person
@@ -222,7 +223,8 @@ class Orchestrator:
                 tasks.close(t["id"], "done in the bot")
         for row, at in aside.items():
             cards = self._cards(person, row)
-            again = mode == "drive" and bool(cards) and self.auto.retry_due(person, row, at, cards[0])
+            again = mode == "drive" and bool(cards) and (self.auto.retry_due(person, row, at, cards[0])
+                                                         or await self._waits_for_code(person, row, cards[0]))
             if (person, row, at) in self.handled and not again:
                 continue
             if again or (mode == "drive" and not cards):
@@ -478,6 +480,18 @@ class Orchestrator:
     def _close_cards(self, person: str, row: int, note: str) -> None:
         for t in self._cards(person, row):
             self.agent.tasks.close(t["id"], note)
+
+    async def _waits_for_code(self, person: str, row: int, card: dict) -> bool:
+        """The page itself still asks for the mailed security code, so the form was not sent: going on is no second Submit.
+        Looked at once per agent run."""
+        if (person, row) in self.code_seen or not self.auto.is_final(person, row):
+            return False
+        self.code_seen.add((person, row))
+        t = next((t for t in await self.agent.cdp.targets() if t["targetId"] == card.get("target")), None)
+        if not t or not host(t.get("url", "")).endswith("greenhouse.io"):
+            return False
+        async with Page(self.agent.cdp, t["targetId"], scripts=self.agent.scripts) as p:
+            return any(CODE_RE.search(f.get("label") or "") for f in missing((await p.fields()).get("fields", [])))
 
     async def _reopen_expired(self) -> int:
         """Forms closed "due to inactivity" are opened again in their own tabs. Only then does the tab's title name its job,

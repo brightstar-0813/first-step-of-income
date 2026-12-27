@@ -361,7 +361,7 @@ def test_ashbys_autosave_is_no_proof_of_submit(after, pressed):
     assert Playbook._landed(was, {"url": "u", **after})["pressed"] is pressed
 
 
-def test_a_mailed_human_check_code_is_left_to_the_person(tmp_path):
+def test_a_mailed_code_without_a_mailbox_becomes_a_card(tmp_path):
     from fsoi.agent.answers import Answerer, Facts
     label = ["Security code"]
 
@@ -375,3 +375,49 @@ def test_a_mailed_human_check_code_is_left_to_the_person(tmp_path):
     assert out.detail == "mailed code" and "e-mail" in tasks.open(P)[0]["title"]
     label[0] = "Postal code"
     assert asyncio.run(pb._mailed_code(Form(), "https://x.test/")) is None
+
+
+@pytest.mark.parametrize("code,done", [("AbC123xY", True), ("", False)])
+def test_the_mailed_code_is_typed_and_sent(tmp_path, monkeypatch, code, done):
+    import fsoi.agent.playbook as mod
+    from fsoi.agent.answers import Answerer, Facts
+    typed, asked = [], []
+
+    async def security_code(cdp, scripts, company, ctx, *, old="", sleep=None):
+        asked.append((company, old))
+        return code
+    monkeypatch.setattr(mod.mail, "security_code", security_code)
+
+    class Cdp:
+        async def targets(self):
+            return [{"targetId": "T", "browserContextId": "C"}]
+
+    class Form:
+        async def fields(self):
+            return {"fields": [{"i": 7, "kind": "text", "label": "Security code", "required": True, "empty": not typed}]}
+
+        async def front(self):
+            pass
+
+        async def click_field(self, i, option=None):
+            return i == 7
+
+        async def type_keys(self, text):
+            typed.append(text)
+    tasks = TaskStore(tmp_path / "t.json")
+    pb = Playbook(Cdp(), scripts=None, tasks=tasks, bot=None, answerer=Answerer(Facts({})), person=P, row=1, job={"company": "Acme"},
+                  target_id="T", submit_allowed=True, sleep=no_wait)
+    pb._old_code = "before"
+
+    async def press(p):
+        return {"clicked": True}, {}
+
+    async def confirmed(p, sent=False):
+        return True
+
+    async def finish(p, why):
+        return mod.Outcome("applied", why, pb.steps)
+    pb._press_submit, pb._confirmed, pb._finish = press, confirmed, finish
+    out = asyncio.run(pb._mailed_code(Form(), "https://job-boards.greenhouse.io/acme/jobs/1"))
+    assert asked == [("Acme", "before")] and (out.status == "applied") == done and typed == ([code] if code else [])
+    assert code == "" or code not in " ".join(pb.steps)

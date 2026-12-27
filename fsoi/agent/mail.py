@@ -1,7 +1,8 @@
 """Read-only job-mail scan of an enabled person's Outlook tab → ``M<n>`` cards for the user.
 
 Uses ``fsoi/agent/js/outlook-inbox.js`` (scrolls the list, opens nothing, changes nothing).
-``account_link`` is the one exception: it opens the confirmation mail of an account the agent is signing in to.
+Two exceptions open one mail each: ``account_link`` (the confirmation of an account the agent is signing in to) and
+``security_code`` (the code Greenhouse sends for an application the agent has just filled in; the user's decision, 2026-12-27).
 Python never sends, moves, flags or deletes mail: replies stay with the ``mail-check`` skill / the
 user. Cards carry the subject and a masked preview only (no addresses, no phone numbers).
 """
@@ -70,6 +71,49 @@ async def account_link(cdp, scripts, site: str, context_id: str | None, *, old: 
             link = str((await p.run("account-mail", site) or {}).get("link") or "")
             if link and link != old:
                 return link
+    return ""
+
+
+async def _code_page(p: Page, company: str, sleep) -> dict:
+    at = urlparse(await p.url())
+    got = await p.run("code-mail", company) or {}
+    if not at.path.startswith("/mail/inbox") or not got.get("list"):       # another folder, a search, or one open mail
+        await p.goto(f"https://{at.hostname}/mail/inbox")
+        await sleep(6)
+        got = await p.run("code-mail", company) or {}
+    return got
+
+
+async def code_mail(cdp, scripts, company: str, context_id: str | None, *, sleep=asyncio.sleep) -> str:
+    """Which security code mail for this company is the newest now ("" = none): a later one has another key."""
+    tids = outlook_targets(await cdp.targets(), context_id)
+    if not tids:
+        return ""
+    async with Page(cdp, tids[0], scripts=scripts) as p:
+        return str((await _code_page(p, company, sleep)).get("key") or "")
+
+
+async def security_code(cdp, scripts, company: str, context_id: str | None, *, old: str = "", tries: int = 15, sleep=asyncio.sleep) -> str:
+    """The code in the newest such mail that is not ``old``; "" = none came. Never logged."""
+    tids = outlook_targets(await cdp.targets(), context_id)
+    if not tids:
+        return ""
+    async with Page(cdp, tids[0], scripts=scripts) as p:
+        await _code_page(p, company, sleep)
+        for n in range(tries):
+            if n:
+                await sleep(5)
+            got = await p.run("code-mail", company) or {}
+            if not got.get("row") or got.get("key") == old:
+                continue
+            await p.front()
+            got = await p.run("code-mail", company) or {}
+            if not got.get("code") and got.get("row"):
+                await p.click_at(got["row"]["x"], got["row"]["y"])
+                await sleep(3)
+                got = await p.run("code-mail", company) or {}
+            if got.get("code") and got.get("key") != old:
+                return str(got["code"])
     return ""
 
 
