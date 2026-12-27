@@ -104,7 +104,8 @@
   })() || undefined;
   // Built In: its Apply button only asks for a code sent to the person's phone.
   const phoneCheck = all('button,a').some(b => vis(b) && /verify your phone( number)? to apply/i.test(`${b.getAttribute('aria-label') || ''} ${b.innerText || ''}`)) || undefined;
-  return { url: location.href.slice(0, 150), inputs: inputs.length, account, phoneCheck, board, follow, title: document.title.slice(0, 80),
+  const errors = [...new Set(all('[role=alert]').filter(e => e.getClientRects().length).map(e => (e.innerText || '').replace(/\s+/g, ' ').trim()).filter(t => t.length > 3 && t.length < 300))].slice(0, 8);
+  return { errors, url: location.href.slice(0, 150), inputs: inputs.length, account, phoneCheck, board, follow, title: document.title.slice(0, 80),
     emptyRequired: [...new Set(empty.map(lab))].slice(0, 30),
     panel: document.querySelector('[data-brightstar-autofill-panel]')?.innerText.slice(0, 800),
     captcha: kinds.length > 0, captchaSolved: solved.length > 0 || undefined,

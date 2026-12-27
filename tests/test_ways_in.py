@@ -115,3 +115,50 @@ def test_an_acknowledged_box_is_judged_by_the_text_above_it(facts, text, ticked)
     ans = Answerer(Facts(facts)).decide({"i": 0, "kind": "checkbox", "label": "Terms and Conditions", "full": text, "terms": len(text),
                                         "options": ["Acknowledged*"], "required": True, "empty": True})
     assert isinstance(ans, Answer) == ticked
+
+
+def test_a_postal_code_suggestion_must_be_in_the_persons_own_state():
+    from fsoi.agent.playbook import suggestion_choice
+    at = {"state": "Texas", "abbr": "TX"}
+    opts = ["78701, Vilnius, LTU", "078701, Austin, TX, USA", "78701, Springfield, IL, USA", "78701, Austin, TX, USA"]
+    assert suggestion_choice(opts, "78701", at) == 3
+    assert suggestion_choice(opts[:3], "78701", at) is None
+    assert suggestion_choice(opts, "78701", {}) is None
+
+
+def test_a_refused_next_is_not_pressed_forever(tmp_path):
+    from fsoi.agent.answers import Answerer, Facts
+    presses = []
+
+    class Form:
+        async def run(self, name, *a):
+            return {"url": "https://x.test/f", "inputs": 3, "errors": ["Please provide your place of residence"]}
+
+        async def fields(self):
+            return {"fields": [{"i": 0, "kind": "text", "label": "City", "required": True, "empty": False}]}
+
+        async def url(self):
+            return "https://x.test/f"
+
+        async def front(self):
+            pass
+
+        async def click(self, **q):
+            presses.append(1)
+            return {"clicked": True}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            pass
+    import fsoi.agent.playbook as mod
+    tasks = TaskStore(tmp_path / "t.json")
+    pb = Playbook(None, scripts=None, tasks=tasks, bot=None, answerer=Answerer(Facts({})), person=P, row=1, job={},
+                  target_id="T", submit_allowed=True, panel=False, sleep=no_wait)
+    old, mod.Page = mod.Page, lambda *a, **k: Form()
+    try:
+        out = asyncio.run(pb.run())
+    finally:
+        mod.Page = old
+    assert out.status == "handoff" and len(presses) == 2 and "place of residence" in tasks.open(P)[0]["detail"]

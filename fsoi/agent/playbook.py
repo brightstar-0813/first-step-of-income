@@ -61,6 +61,16 @@ def missing(fields: list[dict]) -> list[dict]:
     return [f for f in fields if f.get("required") and f.get("empty")]
 
 
+def suggestion_choice(options: list[str], code: str, place: dict | None) -> int | None:
+    """"78701, Austin, TX, USA": the same code exists in other countries too, so country and state must fit."""
+    names = {norm(str((place or {}).get(k) or "")) for k in ("state", "abbr")} - {""}
+    for i, t in enumerate(options):
+        parts = [norm(x) for x in t.split(",")]
+        if norm(code) == parts[0] and parts[-1] in ("usa", "us", "united states") and names & set(parts[1:-1]):
+            return i
+    return None
+
+
 def row_resume(job: dict, downloads: Path | None = None) -> str:
     """The resume the bot made for this very row. Row numbers repeat with every new list, so the folder comes from the bot's
     own link and must carry the row's number and company; anything unclear = no file."""
@@ -163,7 +173,7 @@ class Playbook:
             opened = await self._open_form(p)
             if opened is not None:
                 return opened
-            panel_done = not self.panel
+            panel_done, refused = not self.panel, 0
             for step in range(self.max_steps):
                 summ = await p.run("form-summary") or {}
                 url = self.form_url = summ.get("url", "")
@@ -204,11 +214,17 @@ class Playbook:
                     tid = self._task("captcha", "filled in, only the CAPTCHA is left", f"Open the screen and solve it. {does}",
                                      ["Solved", "Skip row"], url)
                     return Outcome("captcha", "form filled", self.steps, tid)
+                was = await self._look(p)
                 if await self._advance(p):
                     self.steps.append(f"step {step + 1}: next")
                     await self.sleep(3)
                     if await self._confirmed(p):
                         return await self._finish(p, "confirmation after Next")
+                    said = (await p.run("form-summary") or {}).get("errors") or []
+                    refused = refused + 1 if said and await self._look(p) == was else 0
+                    if refused == 2:                 # the same page again: pressing on would change nothing
+                        tid = self._task("handoff", "the form does not go on", "\n".join(said), url=url)
+                        return Outcome("handoff", "Next refused: " + "; ".join(said)[:200], self.steps, tid)
                     panel_done = False           # new wizard page: let the bot fill it first
                     continue
                 return await self._submit(p, url)
@@ -495,7 +511,7 @@ class Playbook:
                 asks.append(f"{f['label'][:90]} — not what the resume says for this entry")
                 open_fields.append(f)
                 continue
-            if f["kind"] == "combobox" and not f.get("options") and not (f.get("search") and f.get("near")):
+            if f["kind"] == "combobox" and not f.get("options") and not f.get("suggest") and not (f.get("search") and f.get("near")):
                 f = {**f, "options": await self._menu(p, f)}           # what the dropdown really offers
             if school:
                 f = {**f, "section": "education"}
@@ -590,6 +606,9 @@ class Playbook:
             await p.key("Escape")
             await p.type_keys(ans.value[:30])
             await p.key("Enter")
+        elif f.get("suggest"):
+            if not await self._suggestion(p, ans.value):
+                return False
         elif kind == "combobox":
             at = self.answerer.facts.place() if classify(f["label"]) == "location" and ans.source != "you" else None
             if not await self._pick(p, ans.value, at, other=classify(f["label"]) == "how_heard") and not f.get("search"):
@@ -603,6 +622,21 @@ class Playbook:
         if f.get("search") and f.get("near"):        # a search with one hit is chosen by the site itself: is it the right one?
             return bool(now) and norm(now.get("value") or "") == norm(ans.value)
         return bool(now) and not now.get("empty")
+
+    async def _suggestion(self, p: Page, value: str) -> bool:
+        """Type a postal code and choose the suggestion with that code in the person's own country and state."""
+        await p.select_all()
+        await p.type_text(value)
+        for _ in range(5):
+            await self.sleep(1.5)
+            opts = (await p.run("menu-options") or {}).get("options") or []
+            idx = suggestion_choice([o["text"] for o in opts], value, self.answerer.facts.place())
+            if idx is not None and opts[idx]["inView"]:
+                await p.click_at(opts[idx]["x"], opts[idx]["y"])
+                await self.sleep(1)
+                return True
+        await self._close_menu(p)
+        return False
 
     @staticmethod
     async def _find(p: Page, f: dict, filled: bool = False) -> dict | None:
@@ -700,6 +734,11 @@ class Playbook:
                 return sub is not False
         await self._close_menu(p)
         return False
+
+    @staticmethod
+    async def _look(p: Page) -> tuple:
+        """Which page of the wizard this is."""
+        return ((await p.run("form-summary") or {}).get("url"), *[f.get("label") for f in (await p.fields()).get("fields", [])])
 
     async def _advance(self, p: Page) -> bool:
         hit = await p.click(text=NEXT_RE, exact=False, css="button,[role=button],input[type=submit],input[type=button],a")

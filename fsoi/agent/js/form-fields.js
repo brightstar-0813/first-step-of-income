@@ -99,6 +99,9 @@
       const isCombo = e.getAttribute('role') === 'combobox';
       const picked = isCombo && !!e.closest('[class*="__control"],[class*="-control"]')?.querySelector('[class*="single-value"],[class*="singleValue"],[class*="multi-value"],[class*="multiValue"]');
       f = { kind: isCombo ? 'combobox' : 'text', empty: !e.value && !picked, els: [e], inputType: type || 'text' };
+      // SmartRecruiters' postal code: typed text alone is refused, one of its suggestions has to be chosen.
+      const ac = e.getRootNode().host?.getRootNode().host;
+      if (isCombo && ac?.tagName === 'SPL-AUTOCOMPLETE') Object.assign(f, { suggest: true, empty: !e.value || ac.classList.contains('ng-invalid') });
     }
     if (!f) continue;
     seen.add(e);
@@ -134,5 +137,5 @@
   }
   return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
     fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, full: f.full, required: f.required, empty: f.empty,
-      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, terms: f.terms, inputType: f.inputType })).slice(0, 120) };
+      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, terms: f.terms, suggest: f.suggest, inputType: f.inputType })).slice(0, 120) };
 }

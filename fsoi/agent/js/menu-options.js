@@ -2,9 +2,12 @@
   // Read-only (apply tab). The dropdown that has the focus: is its menu open, where is the control (a second click
   // closes it on Greenhouse, where Escape does not), and its options with their centres on screen.
   const shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
-  const a = document.activeElement, id = a?.getAttribute?.('aria-controls') || a?.getAttribute?.('aria-owns');
-  const own = id && document.getElementById(id), said = a?.getAttribute?.('aria-expanded');
-  const all = [...(own || document).querySelectorAll('[role=option]')].filter(e => shown(e) && !e.closest('[aria-label="items selected" i],[data-automation-id="selectedItemList"]')), c = a?.getBoundingClientRect?.();
+  let a = document.activeElement;
+  while (a?.shadowRoot?.activeElement) a = a.shadowRoot.activeElement;      // SmartRecruiters
+  const byId = i => { for (let r = a.getRootNode(); r; r = r.host?.getRootNode()) { const e = r.getElementById?.(i); if (e) return e; } return null; };
+  const id = a?.getAttribute?.('aria-controls') || a?.getAttribute?.('aria-owns');
+  const own = id && byId(id), said = a?.getAttribute?.('aria-expanded');
+  const all = [...(own || document).querySelectorAll('[role=option],spl-select-option')].filter(e => shown(e) && !e.closest('[aria-label="items selected" i],[data-automation-id="selectedItemList"]')), c = a?.getBoundingClientRect?.();
   // Workday: a button opens the list and Escape closes it (a second click could land on a choice).
   const esc = !!a && (a.tagName === 'BUTTON' || /^(option|listbox)$/.test(a.getAttribute('role') || ''));
   return { open: said ? said === 'true' : all.length > 0, x: c ? c.x + c.width / 2 : 0, y: c ? c.y + c.height / 2 : 0, esc,
