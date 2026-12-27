@@ -119,6 +119,12 @@ class Autopilot:
         self._save()
         return True
 
+    def bot_loaded(self) -> None:
+        """Chrome has a freshly loaded bot: a Start that changed nothing in the old one says nothing about it."""
+        for me in self.data.values():
+            me.pop("started", None)
+        self._save()
+
     def load_first(self, person: str, waiting: bool) -> bool:
         """New bot code is loaded before the batch starts again: the agent knows only at its next look that the bot is free.
         Not for ever: when the code cannot be loaded, the batch goes on with the old one."""

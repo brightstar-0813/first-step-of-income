@@ -355,6 +355,14 @@ def test_the_start_waits_for_new_bot_code_but_not_for_ever(tmp_path):
     assert not a.load_first(P, True)
 
 
+def test_a_freshly_loaded_bot_is_started_at_once(tmp_path):
+    a = Autopilot(tmp_path, Clock())
+    a.started(P, st())
+    assert not a.start_due(P, st())
+    a.bot_loaded()
+    assert a.start_due(P, st())
+
+
 def test_a_job_that_never_ends_does_not_hold_up_new_bot_code(tmp_path):
     c = Clock()
     a = Autopilot(tmp_path, c)

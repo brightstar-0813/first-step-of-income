@@ -100,6 +100,8 @@ class Agent:
         try:
             cdp = await self.ensure_cdp()
             kept = await self.keeper.ensure(cdp, await cdp.targets(), free=self._bot_free())
+            if kept.reloaded:
+                self.orch.auto.bot_loaded()
             if kept.reloaded or kept.window_opened:
                 await asyncio.sleep(5)       # let the popup fill its menus before reading
             state["extension"] = kept.as_dict()
