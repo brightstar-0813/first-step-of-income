@@ -110,6 +110,14 @@
       const gh = e.id === 'resume' && e.closest('.file-upload[aria-labelledby="upload-label-resume"]');
       if (gh) Object.assign(f, { resume: '#resume', question: 'Resume/CV', required: gh.getAttribute('aria-required') === 'true',
         empty: f.empty && !/\.(pdf|docx?|txt|rtf)\b/i.test(gh.innerText) });
+      // Ashby empties the input as well; the box around it names the file.
+      const ash = e.closest('.ashby-application-form-field-entry');
+      if (ash) {
+        const name = clean((ash.innerText.match(/[^\n]+\.(pdf|docx?|txt|rtf)\b/i) || [''])[0]);
+        Object.assign(f, { empty: f.empty && !name, value: name });
+        if (e.id === '_systemfield_resume') f.resume = '#_systemfield_resume';
+        if (e.id === 'cover_letter') f.cover = '#cover_letter';
+      }
       // SmartRecruiters: the box under "Resume", not the one above it that only fills the form from a file.
       const sr = e.getRootNode().host?.closest?.('[data-test="resume-upload-container"]');
       if (sr) Object.assign(f, { resume: 'spl-dropzone[data-test="resume-upload"] >>> input[type=file]', question: 'Resume/CV',
@@ -171,5 +179,5 @@
   }
   return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
     fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, full: f.full, required: f.required, empty: f.empty,
-      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, terms: f.terms, suggest: f.suggest, inputType: f.inputType })).slice(0, 120) };
+      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, inputType: f.inputType })).slice(0, 120) };
 }

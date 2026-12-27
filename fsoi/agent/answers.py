@@ -358,6 +358,8 @@ def relocate_choice(options: list[str], value: str) -> int | None:
 def location_choice(options: list[str], at: dict) -> int | None:
     """The person's city in a place list ("Austin, Texas, United States"): same city and same state, never a near miss."""
     city = norm(at.get("city", ""))
+    if city in ("new york", "new york city") and at.get("abbr") == "NY" and [norm(o) for o in options or []].count("nyc") == 1:
+        return [norm(o) for o in options].index("nyc")
     for i, o in enumerate(options or []):
         parts = [norm(x) for x in o.split(",")]
         if city and parts[0] in (city, f"{city} city") and set(parts[1:]) & {norm(at.get("state", "")), norm(at.get("abbr", ""))} - {""}:

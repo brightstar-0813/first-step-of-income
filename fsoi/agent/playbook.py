@@ -71,7 +71,7 @@ def suggestion_choice(options: list[str], code: str, place: dict | None) -> int 
     return None
 
 
-def row_resume(job: dict, downloads: Path | None = None) -> str:
+def row_resume(job: dict, downloads: Path | None = None, what: str = "resume") -> str:
     """The resume the bot made for this very row. Row numbers repeat with every new list, so the folder comes from the bot's
     own link and must carry the row's number and company; anything unclear = no file."""
     rel = str(job.get("jobDir") or "").replace("\\", "/")
@@ -82,7 +82,7 @@ def row_resume(job: dict, downloads: Path | None = None) -> str:
     if not re.match(rf"{re.escape(str(job.get('csvRow') or 'x'))}_", name) or company[0] not in norm(name).split():
         return ""
     folder = (downloads or Path.home() / "Downloads") / rel
-    files = [f for f in folder.glob("*.pdf") if re.search(r"resume", f.name, re.I)] if folder.is_dir() else []
+    files = [f for f in folder.glob("*.pdf") if re.search(what, f.name, re.I)] if folder.is_dir() else []
     return str(files[0]) if len(files) == 1 else ""
 
 
@@ -487,6 +487,13 @@ class Playbook:
                 tid = self._task("handoff", "the resume could not be attached", "Attach it on this tab, then answer Retry row.", url=url)
                 return Outcome("handoff", "no resume attached", self.steps, tid)
             info = await p.fields()
+        for f in info.get("fields", []):             # the bot put the resume where the cover letter belongs
+            if f.get("cover") and "resume" in norm(f.get("value") or "").split() and (letter := row_resume(self.job, what=r"cover.?letter")):
+                await p.choose_file(f["cover"], letter)
+                await self.sleep(4)
+                now = next((x for x in (await p.fields()).get("fields", []) if x.get("cover")), {})
+                ok = norm(now.get("value") or "") == norm(Path(letter).name)
+                self.steps.append("replaced the file in the cover letter box" if ok else "FAILED to replace the cover letter")
         empty = missing(info.get("fields", []))
         if not self.held:
             empty += [f for f in info.get("fields", []) if f["kind"] == "text" and f.get("empty") and not f.get("required")

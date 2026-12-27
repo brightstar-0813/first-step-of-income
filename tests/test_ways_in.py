@@ -318,3 +318,35 @@ def test_not_a_protected_veteran_is_a_plain_no():
     q = {"i": 0, "kind": "radio", "label": "Are you a protected veteran?", "options": ["Yes", "No", "Prefer not to answer"]}
     assert a.decide(q).option == 1
     assert isinstance(a.decide({**q, "label": "Are you a veteran of the armed forces?"}), Ask)
+
+
+def test_nyc_is_new_york_for_who_lives_there():
+    from fsoi.agent.answers import location_choice
+    opts = ["NYC", "BOS", "US Remote"]
+    assert location_choice(opts, {"city": "New York", "state": "New York", "abbr": "NY"}) == 0
+    assert location_choice(opts, {"city": "Austin", "state": "Texas", "abbr": "TX"}) is None
+
+
+def test_the_resume_in_the_cover_letter_box_is_replaced(tmp_path, monkeypatch):
+    import fsoi.agent.playbook as mod
+    from fsoi.agent.answers import Answerer, Facts
+    folder = tmp_path / "1_x_Acme-Dev"
+    folder.mkdir()
+    for n in ("T_Resume.pdf", "T_Cover Letter.pdf"):
+        (folder / n).write_bytes(b"x")
+    job = {"csvRow": 1, "company": "Acme", "jobDir": folder.name}
+    assert mod.row_resume(job, tmp_path).endswith("T_Resume.pdf")
+    assert mod.row_resume(job, tmp_path, r"cover.?letter").endswith("T_Cover Letter.pdf")
+    box = {"i": 0, "kind": "file", "label": "Cover Letter", "cover": "#cover_letter", "value": "T_Resume.pdf", "required": False, "empty": False}
+    real = mod.row_resume
+    monkeypatch.setattr(mod, "row_resume", lambda job, downloads=None, what="resume": real(job, tmp_path, what))
+
+    class Form:
+        async def fields(self):
+            return {"fields": [dict(box)]}
+
+        async def choose_file(self, css, file):
+            box["value"] = file.replace("\\", "/").rsplit("/", 1)[-1]
+    pb = Playbook(None, scripts=None, tasks=TaskStore(tmp_path / "t.json"), bot=None, answerer=Answerer(Facts({})), person=P, row=1, job=job,
+                  target_id="T", submit_allowed=True, held=True, sleep=no_wait)
+    assert asyncio.run(pb._fill_rest(Form(), "https://x.test/")) is None and box["value"] == "T_Cover Letter.pdf"
