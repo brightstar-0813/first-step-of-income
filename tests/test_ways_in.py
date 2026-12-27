@@ -350,3 +350,28 @@ def test_the_resume_in_the_cover_letter_box_is_replaced(tmp_path, monkeypatch):
     pb = Playbook(None, scripts=None, tasks=TaskStore(tmp_path / "t.json"), bot=None, answerer=Answerer(Facts({})), person=P, row=1, job=job,
                   target_id="T", submit_allowed=True, held=True, sleep=no_wait)
     assert asyncio.run(pb._fill_rest(Form(), "https://x.test/")) is None and box["value"] == "T_Cover Letter.pdf"
+
+
+@pytest.mark.parametrize("after,pressed", [
+    ({"requests": 9, "calls": 1, "pressed": True}, False),        # only autosaves came
+    ({"requests": 9, "calls": 2, "pressed": False}, True),        # another call: sent
+    ({"requests": 9, "calls": None, "pressed": False}, True)])    # the record is full: no proof that it was not sent
+def test_ashbys_autosave_is_no_proof_of_submit(after, pressed):
+    was = {"url": "u", "requests": 5, "calls": 1}
+    assert Playbook._landed(was, {"url": "u", **after})["pressed"] is pressed
+
+
+def test_a_mailed_human_check_code_is_left_to_the_person(tmp_path):
+    from fsoi.agent.answers import Answerer, Facts
+    label = ["Security code"]
+
+    class Form:
+        async def fields(self):
+            return {"fields": [{"i": 0, "kind": "text", "label": label[0], "required": True, "empty": True}]}
+    tasks = TaskStore(tmp_path / "t.json")
+    pb = Playbook(None, scripts=None, tasks=tasks, bot=None, answerer=Answerer(Facts({})), person=P, row=1, job={}, target_id="T",
+                  submit_allowed=True, sleep=no_wait)
+    out = asyncio.run(pb._mailed_code(Form(), "https://x.test/"))
+    assert out.detail == "mailed code" and "e-mail" in tasks.open(P)[0]["title"]
+    label[0] = "Postal code"
+    assert asyncio.run(pb._mailed_code(Form(), "https://x.test/")) is None

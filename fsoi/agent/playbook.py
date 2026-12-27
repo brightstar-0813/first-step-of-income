@@ -188,6 +188,8 @@ class Playbook:
                                               "waits for it. The batch goes on with other sites.", options=["Done"], target=self.target_id,
                                        key=f"{self.person}:phone:{site}")
                     return Outcome("handoff", "phone check", self.steps, t["id"])
+                if (code := await self._mailed_code(p, url)) is not None:
+                    return code
                 if summ.get("captchaSolved") and not missing((await p.fields()).get("fields", [])):
                     panel_done = True                # filled in before; the solved CAPTCHA is only good for two minutes
                 if not panel_done and not summ.get("account"):       # never fill a sign-up or login page
@@ -762,6 +764,15 @@ class Playbook:
         hit = await p.click(text=NEXT_RE, exact=False, css="button,[role=button],input[type=submit],input[type=button],a")
         return bool(hit.get("clicked"))
 
+    async def _mailed_code(self, p: Page, url: str) -> Outcome | None:
+        """Greenhouse mails a code "to confirm you're a human" after Submit: the person's step, never the agent's."""
+        if not any(re.search(r"\b(security|verification) code\b", f.get("label") or "", re.I) for f in missing((await p.fields()).get("fields", []))):
+            return None
+        tid = self._task("handoff", "type the code from your e-mail, then Submit",
+                         "The form is filled in. The site mailed a security code to confirm that you are a human: open the screen, type the "
+                         "code and press Submit. The row is marked applied when the confirmation shows.", None, url)
+        return Outcome("handoff", "mailed code", self.steps, tid)
+
     async def _submit(self, p: Page, url: str) -> Outcome:
         if not self.submit_allowed:
             tid = self._task("handoff", "form complete — ready to submit (Allow auto submit is off)",
@@ -783,6 +794,8 @@ class Playbook:
             return Outcome("captcha", "after submit", self.steps, tid)
         if await self._confirmed(p, sent=True):
             return await self._finish(p, "submitted")
+        if (code := await self._mailed_code(p, url)) is not None:
+            return code
         # Messages in the inner parts of a page (SmartRecruiters) are seen only by the summary: refused, so nothing was sent.
         if not st.get("errors"):
             st = {**st, "errors": [e for e in (await p.run("form-summary") or {}).get("errors") or [] if e not in said]}
@@ -802,6 +815,9 @@ class Playbook:
     def _landed(was: dict, now: dict) -> dict:
         """A new request or address after the click also proves that the page got it."""
         moved = now.get("url") != was.get("url") or now.get("requests", 0) != was.get("requests", 0)
+        if now.get("calls") is not None and was.get("calls") is not None:        # Ashby: nothing but its autosaves = not sent
+            moved = now.get("url") != was.get("url") or now["calls"] != was["calls"]
+            now = {**now, "pressed": False}
         new = [e for e in now.get("errors") or [] if e not in (was.get("errors") or [])]
         return {**now, "pressed": bool(now.get("pressed") or moved), "errors": new}
 
@@ -827,7 +843,7 @@ class Playbook:
             st = self._landed(was, await p.run("submit-state", name) or {})
             if not st.get("pressed") and not st.get("busy") and not st.get("errors"):
                 await p.front()                      # a held-back click arrives now
-                await self.sleep(2)
+                await self.sleep(2 if st.get("calls") is None else 10)       # a call shows only once it has been answered
                 st = self._landed(was, await p.run("submit-state", name) or {})
             if st.get("pressed") or st.get("busy") or st.get("errors"):
                 break

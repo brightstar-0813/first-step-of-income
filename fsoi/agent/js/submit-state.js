@@ -9,8 +9,12 @@
   const said = [...document.querySelectorAll('[role=alert],[aria-live=assertive],[class*="error" i]')]
     .filter(e => vis(e) && !e.querySelector('input,select,textarea')).map(e => clean(e.innerText)).filter(t => t.length > 3);
   const errors = [...new Set(said)].filter((t, i, a) => !a.some((o, k) => k !== i && t.includes(o) && t !== o));
-  const requests = performance.getEntriesByType('resource').length;
-  return { url: location.href, requests, visible: document.visibilityState === 'visible', button: !!btn,
+  const all = performance.getEntriesByType('resource'), requests = all.length;
+  // Ashby saves every field by itself, and the click on Submit makes it save the last one: only another kind of call can be the
+  // form being sent. The browser's record is full at 250 entries; then it proves nothing.
+  const calls = /(^|\.)ashbyhq\.com$/i.test(location.hostname) && requests < 240
+    ? all.filter(e => /graphql/i.test(e.name) && !/op=Api(SetFormValue\w*|CreateFileUploadHandle|AutofillApplicationForm\w*)(&|$)/.test(e.name)).length : null;
+  return { url: location.href, requests, calls, visible: document.visibilityState === 'visible', button: !!btn,
     pressed: !btn || mute || document.activeElement === btn || btn.contains(document.activeElement),
     busy: !!btn && (btn.disabled || btn.getAttribute('aria-disabled') === 'true' || btn.getAttribute('aria-busy') === 'true'),
     errors: errors.map(t => t.slice(0, 160)).slice(0, 8) };
