@@ -432,6 +432,11 @@ class Playbook:
         if not self.held:
             return
         st = await p.panel()
+        for _ in range(5):                           # it comes a while after a new page
+            if st:
+                break
+            await self.sleep(2)
+            st = await p.panel()
         if not st:
             self.steps.append("no bot panel")
             return
@@ -458,8 +463,8 @@ class Playbook:
 
     async def _fill_rest(self, p: Page, url: str) -> Outcome | None:
         info = await p.fields()
-        if any(f.get("resume") for f in missing(info.get("fields", []))):
-            await self._attach_resume(p)
+        if box := next((f["resume"] for f in missing(info.get("fields", [])) if f.get("resume")), ""):
+            await self._attach_resume(p, box)
             info = await p.fields()
         empty = missing(info.get("fields", []))
         # Ticked by the bot, maybe under a wrong label: a statement only the user can make is never sent like that.
@@ -531,13 +536,13 @@ class Playbook:
             return Outcome("handoff", "fields still empty", self.steps, tid)
         return None
 
-    async def _attach_resume(self, p: Page) -> None:
-        """Workday's required Resume/CV box, when the bot left it empty."""
+    async def _attach_resume(self, p: Page, css: str) -> None:
+        """The required Resume/CV box of Workday or Greenhouse, when the bot left it empty."""
         path = row_resume(self.job)
         if not path:
             self.steps.append("no resume file found for this row")
             return
-        await p.choose_file('[data-fkit-id="resumeAttachments--attachments"] input[type=file]', path)
+        await p.choose_file(css, path)
         for _ in range(10):
             await self.sleep(2)
             if not any(f.get("resume") for f in missing((await p.fields()).get("fields", []))):

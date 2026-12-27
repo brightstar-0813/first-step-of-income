@@ -84,8 +84,12 @@
       f = { kind: 'file', empty: !(e.files && e.files.length), els: [e] };
       // Workday empties the input again after the upload; the file then shows as a row in the same field.
       const cv = e.closest('[data-automation-id^="formField"][data-fkit-id="resumeAttachments--attachments"]');
-      if (cv) Object.assign(f, { resume: true, question: 'Resume/CV', required: /\*/.test(cv.querySelector('label')?.textContent || ''),
+      if (cv) Object.assign(f, { resume: '[data-fkit-id="resumeAttachments--attachments"] input[type=file]', question: 'Resume/CV', required: /\*/.test(cv.querySelector('label')?.textContent || ''),
         empty: f.empty && !cv.querySelector('[data-automation-id="file-upload-item"],[data-automation-id="delete-file"]') && !/\.(pdf|docx?)\b/i.test(cv.innerText) });
+      // Greenhouse: the "required" mark sits on the group; an attached file takes the input's place.
+      const gh = e.id === 'resume' && e.closest('.file-upload[aria-labelledby="upload-label-resume"]');
+      if (gh) Object.assign(f, { resume: '#resume', question: 'Resume/CV', required: gh.getAttribute('aria-required') === 'true',
+        empty: f.empty && !/\.(pdf|docx?|txt|rtf)\b/i.test(gh.innerText) });
     }
     else if (tag === 'button') f = { kind: 'combobox', empty: !clean(e.innerText) || /^select one$/i.test(clean(e.innerText)), els: [e],     // Workday
       required: required || /\brequired$/i.test(e.getAttribute('aria-label') || '') };

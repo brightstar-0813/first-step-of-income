@@ -84,11 +84,11 @@ def test_an_empty_resume_box_gets_the_file(tmp_path, monkeypatch, takes):
         chosen = []
 
         async def fields(self):
-            return {"fields": [{"i": 0, "kind": "file", "resume": True, "label": "Resume/CV", "required": True,
+            return {"fields": [{"i": 0, "kind": "file", "resume": "#resume", "label": "Resume/CV", "required": True,
                                 "empty": not (takes and self.chosen)}]}
 
         async def choose_file(self, css, path):
-            self.chosen = [*self.chosen, path]
+            self.chosen = [*self.chosen, (css, path)]
 
         async def run(self, name, *a):
             return {}
@@ -97,7 +97,7 @@ def test_an_empty_resume_box_gets_the_file(tmp_path, monkeypatch, takes):
     pb = Playbook(None, scripts=None, tasks=tasks, bot=None, answerer=Answerer(Facts({})), person=P, row=1,
                   job={}, target_id="T", submit_allowed=True, sleep=no_wait)
     out = asyncio.run(pb._fill_rest(p, "https://x.test/"))
-    assert p.chosen == ["R.pdf"] and (out is None) == takes
+    assert p.chosen == [("#resume", "R.pdf")] and (out is None) == takes
 
 
 SMS = "Terms and Conditions: You agree to receive recurring automated text messages from us. Reply STOP to opt-out at any time."
