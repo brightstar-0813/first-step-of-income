@@ -58,17 +58,25 @@ class Site:
         return {"text": self.said} if name == "page-text" else {"inputs": 5, "account": None if self.view == "in" else True}
 
 
-def book(tmp_path, vault):
+def book(tmp_path, vault, confirm=False):
     async def now(s):
         pass
     acc = Accounts(tmp_path, "p", vault)
     facts = Facts({"profile": {"email": "test@example.test"}})
-    return acc, Playbook(None, scripts=None, tasks=TaskStore(tmp_path / "t.json"), bot=None, answerer=Answerer(facts), person="p", row=1,
+    pb = Playbook(None, scripts=None, tasks=TaskStore(tmp_path / "t.json"), bot=None, answerer=Answerer(facts), person="p", row=1,
                          job={}, target_id="T", submit_allowed=True, sleep=now, accounts=acc)
 
+    async def confirmed(p, site):                     # the link in the mail
+        if confirm and "mail" in p.said:
+            p.said = ""
+            return True
+        return False
+    pb._confirm = confirmed
+    return acc, pb
 
-def go(tmp_path, site, vault):
-    acc, pb = book(tmp_path, vault)
+
+def go(tmp_path, site, vault, confirm=False):
+    acc, pb = book(tmp_path, vault, confirm)
     return acc, pb, asyncio.run(pb._account(site, URL))
 
 
@@ -124,3 +132,23 @@ def test_an_account_of_the_user_is_left_to_the_user(tmp_path):
     (tmp_path / "b").mkdir()
     acc, _, out = go(tmp_path / "b", waiting, vault)
     assert out.detail == "waits for its e-mail" and waiting.pressed == [] and not vault
+
+
+def test_confirms_its_account_through_the_mail_and_signs_in(tmp_path):
+    site = Site(on_make="mail")
+    _, _, out = go(tmp_path, site, Vault(), confirm=True)
+    assert out is None and site.pressed == ["createAccountSubmitButton", "signInSubmitButton"]
+
+
+def test_the_bot_signs_in_to_an_account_it_made(tmp_path):
+    site, vault = Site(said="An email has been sent to you. Please verify your account."), Vault()
+    acc, pb = book(tmp_path, vault, confirm=True)
+    calls = []
+
+    async def bot_login(p):
+        calls.append(1)
+        return True
+    pb._bot_sign_in = bot_login
+    assert asyncio.run(pb._account(site, URL)) is None
+    assert asyncio.run(pb._account(site, URL)) is None                # signed out later: no second account
+    assert acc.info(SITE)["state"] == "bot" and len(calls) == 2 and site.pressed == [] and not vault

@@ -16,9 +16,11 @@ import asyncio
 import json
 import logging
 import re
+import time
 from pathlib import Path
 from urllib.parse import parse_qsl, urlparse
 
+from . import mail
 from .actuator import Page
 from .accounts import Accounts
 from .answers import Answerer, Facts
@@ -29,6 +31,7 @@ from .playbook import ACCOUNT_HELP, ROW_OPTIONS, SENT_RE, Playbook, card_fields,
 
 log = logging.getLogger("fsoi.orchestrator")
 MODES = ("off", "observe", "drive")
+MAIL_EVERY = 10 * 60
 WAITING_RE = re.compile(r"unfinished forms are already waiting", re.I)       # the bot's own limit (set-aside.js)
 RATE_RE = re.compile(r"rate limit|too many requests|429", re.I)
 EXCLUDED_HOSTS = ("chatgpt.com", "chat.openai.com", "claude.ai", "outlook.", "login.microsoftonline.com", "localhost",
@@ -91,6 +94,7 @@ class Orchestrator:
         self.turn: dict[str, asyncio.Lock] = {}      # one form at a time per person
         self.urls: dict[str, str] = {}               # apply tab -> last seen address
         self.auto = Autopilot(agent.cfg.home)
+        self.mail_at: dict[str, float] = {}         # last look into the inbox
         self.passed: set[tuple[str, int]] = set()    # rows the batch was sent past
         self.clear: dict[str, int] = {}              # CAPTCHA card -> looks in a row without its challenge
 
@@ -182,6 +186,8 @@ class Orchestrator:
         if await self._sent_by_user(person):
             return
         if mode == "drive" and await self._captcha_passed(person):
+            return
+        if mode == "drive" and await self._sent_by_mail(person, st.get("aside") or []):
             return
         aside = {int(a["row"]): a.get("at") or 0 for a in st.get("aside") or []}
         gone = set(self.aside.get(person, {})) - set(aside)
@@ -324,6 +330,40 @@ class Orchestrator:
                 self._spawn(person, row, lambda row=row, target=target: self._mark_sent(person, row, strict=True, sent_tab=target))
                 return True
         return False
+
+    async def _sent_by_mail(self, person: str, aside: list[dict]) -> bool:
+        """The user sent a waiting form and closed its tab: the employer's confirmation mail proves it. Looked up every ten minutes."""
+        at = {int(a["row"]): a.get("at") or 0 for a in aside}
+        rows = sorted({int(t["row"]) for t in self._cards(person)} & set(at))
+        if not rows or time.time() - self.mail_at.get(person, 0) < MAIL_EVERY:
+            return False
+        self.mail_at[person] = time.time()
+        bot, waiting = self.agent.botcontrol(), []
+        try:
+            targets = await self.agent.cdp.targets()
+            tid = await bot.bot_target(person)
+            ctx = next((t.get("browserContextId") for t in targets if t["targetId"] == tid), None)
+            mails = await mail.inbox(self.agent.cdp, self.agent.scripts, ctx)
+            for row in rows if mails else []:
+                job = (await bot.extra(person, row)).get("row") or {}
+                if job and not job.get("applied"):
+                    waiting.append({"row": row, "company": job.get("company"), "title": job.get("title"), "at": at[row]})
+        except Exception as e:  # noqa: BLE001 — no mail tab, or it does not answer: the cards stay
+            log.info("inbox not read: %s", type(e).__name__)
+            return False
+        done = mail.sent_rows(mails, waiting)
+        if done:
+            self.mail_at[person] = 0                 # the next one at the next look
+            self._spawn(person, done[0], lambda: self._mark_mailed(person, done[0]))
+        return bool(done)
+
+    async def _mark_mailed(self, person: str, row: int) -> None:
+        res = await self.agent.botcontrol().mark_applied(person, row, confirmed=True)
+        if res.get("applied"):
+            self._close_cards(person, row, "applied")
+            self.agent.event("applied", f"{person} row {row}: the employer confirmed it by mail, marked applied")
+        else:
+            self.mail_at[person] = time.time()
 
     @staticmethod
     def _opened_from(targets: list[dict], target: str) -> list[str]:

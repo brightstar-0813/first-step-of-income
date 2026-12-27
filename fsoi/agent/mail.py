@@ -1,12 +1,15 @@
 """Read-only job-mail scan of an enabled person's Outlook tab → ``M<n>`` cards for the user.
 
 Uses ``fsoi/agent/js/outlook-inbox.js`` (scrolls the list, opens nothing, changes nothing).
+``account_link`` is the one exception: it opens the confirmation mail of an account the agent is signing in to.
 Python never sends, moves, flags or deletes mail: replies stay with the ``mail-check`` skill / the
 user. Cards carry the subject and a masked preview only (no addresses, no phone numbers).
 """
 from __future__ import annotations
 
+import asyncio
 import re
+from urllib.parse import urlparse
 
 from .actuator import Page
 from .capture import mask
@@ -41,6 +44,64 @@ def outlook_targets(targets: list[dict], context_id: str | None) -> list[str]:
             if context_id is None or t.get("browserContextId") == context_id:
                 out.append(t["targetId"])
     return out
+
+
+async def account_link(cdp, scripts, site: str, context_id: str | None, *, old: str = "", tries: int = 12, sleep=asyncio.sleep) -> str:
+    """The confirmation link of a new account on ``site`` from the newest such mail in the inbox; "" = none.
+    ``old`` = a link known before: only a newer one counts then."""
+    tids = outlook_targets(await cdp.targets(), context_id)
+    if not tids:
+        return ""
+    async with Page(cdp, tids[0], scripts=scripts) as p:
+        at = urlparse(await p.url())
+        if not at.path.startswith("/mail/inbox") or not (await p.run("account-mail", site) or {}).get("list"):
+            await p.goto(f"https://{at.hostname}/mail/inbox")
+            await sleep(6)
+        for n in range(tries):
+            if n:
+                await sleep(5)
+            row = (await p.run("account-mail", site) or {}).get("row")
+            if not row:
+                continue
+            await p.front()
+            row = (await p.run("account-mail", site) or {}).get("row") or row
+            await p.click_at(row["x"], row["y"])
+            await sleep(3)
+            link = str((await p.run("account-mail", site) or {}).get("link") or "")
+            if link and link != old:
+                return link
+    return ""
+
+
+SENT_RE = re.compile(r"thank(s| you) for (applying|your (application|interest))|(received|got) your application|"
+                     r"application\b.{0,120}\b(submitted|received)|application was sent", re.I)
+FIRM_RE = re.compile(r"[,.]?\s*\b(inc|llc|ltd|corp|corporation|co|gmbh|plc|u s a|usa)\b\.?", re.I)
+
+
+def sent_rows(mails: list[dict], waiting: list[dict]) -> list[int]:
+    """Waiting rows ({row, company, title, at}) an employer has confirmed by mail since the form was filled in: the person sent it.
+    The company must stand in the sender or the subject; with two waiting rows of one company the title decides."""
+    plain = lambda s: " ".join(re.sub(r"[^a-z0-9]+", " ", str(s or "").lower()).split())
+    out = []
+    for w in waiting:
+        firm = plain(FIRM_RE.sub(" ", str(w.get("company") or "")))
+        twins = [x for x in waiting if plain(FIRM_RE.sub(" ", str(x.get("company") or ""))) == firm]
+        for m in mails if len(firm) > 2 and w.get("at") else []:
+            head = plain(f"{m.get('from', '')} {m.get('subject', '')}")
+            text = f"{m.get('subject', '')} {m.get('preview', '')}"
+            if (m.get("when") or 0) > w["at"] and re.search(rf"\b{re.escape(firm)}\b", head) and SENT_RE.search(text) \
+                    and not NEGATIVE.search(text) and (len(twins) == 1 or plain(w.get("title")) in plain(text)):
+                out.append(int(w["row"]))
+                break
+    return out
+
+
+async def inbox(cdp, scripts, context_id: str | None) -> list[dict]:
+    tids = outlook_targets(await cdp.targets(), context_id)
+    if not tids:
+        return []
+    async with Page(cdp, tids[0], scripts=scripts) as p:
+        return (await p.run("outlook-inbox", timeout=60) or {}).get("rows") or []
 
 
 async def scan(cdp, scripts, tasks, person: str, context_id: str | None) -> dict:

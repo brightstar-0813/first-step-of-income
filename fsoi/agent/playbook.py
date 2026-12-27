@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from urllib.parse import parse_qs, urlparse
 
+from . import mail
 from .accounts import MAX_FAILS, Accounts, site_of
 from .actuator import Page
 from .answers import DECLINE_RE, PLACEHOLDER_RE, Answer, Answerer, Ask, classify, clear_choice, location_choice, norm
@@ -239,7 +240,14 @@ class Playbook:
         if self._accounted > 2 or info.get("fails", 0) >= MAX_FAILS:
             return stop("the sign-in does not work", "Sign in on this tab yourself, then answer Retry row. The agent stops here so that "
                         "the site does not lock the account.")
-        if not login and re.search(VERIFY_RE, await text(), re.I):
+        if not login and (info.get("state") == "bot" or re.search(VERIFY_RE, await text(), re.I)):
+            if info.get("state") != "bot" and not await self._confirm(p, site):
+                return stop("waits for its e-mail", VERIFY_HELP)
+            if await self._bot_sign_in(p):           # the bot made this account and knows its login
+                acc.note(site, state="bot", fails=0)
+                self.steps.append(f"signed in to {site} (the bot's login)")
+                return None
+            acc.note(site, fails=info.get("fails", 0) + 1)
             return stop("waits for its e-mail", VERIFY_HELP + " This account was not made by the agent, so sign in on the tab as well.")
         making = not login or info.get("state") == "started"
         if making:
@@ -261,7 +269,7 @@ class Playbook:
                 return stop("the account was not made", "The site did not take the sign-up form. Open the tab to see why.")
             acc.note(site, state="made", fails=0)
             self.steps.append(f"made an account on {site}")
-            if not ok and re.search(VERIFY_RE, said, re.I):
+            if not ok and re.search(VERIFY_RE, said, re.I) and not await self._confirm(p, site):
                 return stop("waits for its e-mail", VERIFY_HELP)
         else:
             ok = False
@@ -272,6 +280,8 @@ class Playbook:
             ok = await send(login, False)
             if not ok:
                 if re.search(VERIFY_RE, await text(), re.I):
+                    if await self._confirm(p, site):
+                        return await self._account(p, url)
                     return stop("waits for its e-mail", VERIFY_HELP)
                 acc.note(site, fails=info.get("fails", 0) + 1)
                 return stop("the sign-in does not work", "Open the tab to see what the site says, then answer Retry row.")
@@ -282,6 +292,44 @@ class Playbook:
             await p.goto(f"https://{site}{back.split('?')[0].rstrip('/').removesuffix('/apply')}/apply/applyManually")
             await self._loaded(p)
         return None
+
+    async def _confirm(self, p: Page, site: str) -> bool:
+        """Confirm a new account through the link in the site's mail, then come back to the form. Once per run."""
+        if getattr(self, "_confirmed_mail", False):
+            return False
+        self._confirmed_mail = True
+        ctx = next((t.get("browserContextId") for t in await self.cdp.targets() if t["targetId"] == self.target_id), None)
+        here, again, old = await p.url(), '[data-automation-id="informationalBlurbButton"]', ""
+        if (await p.locate(css=again)).get("found"):     # the first link may have run out after a day: ask for a new one
+            old = await mail.account_link(self.cdp, self.scripts, site, ctx, tries=1, sleep=self.sleep)
+            await p.front()
+            await p.click(css=again)
+        link = await mail.account_link(self.cdp, self.scripts, site, ctx, old=old, sleep=self.sleep)
+        await p.front()
+        if not link:
+            return False
+        await p.goto(link)
+        await self.sleep(5)
+        self.steps.append(f"confirmed the account on {site}")
+        await p.goto(here)
+        await self._loaded(p)
+        return True
+
+    async def _bot_sign_in(self, p: Page) -> bool:
+        if not self.held:
+            return False
+        if (await p.locate(css='[data-automation-id="verifyPassword"]')).get("found"):       # the sign-up form comes first
+            await p.click(css='[data-automation-id="signInLink"]')
+            await self.sleep(3)
+        if (await p.locate(css='[data-automation-id="verifyPassword"]')).get("found"):
+            return False
+        await self._panel(p)
+        for _ in range(4):
+            s = await p.run("form-summary") or {}
+            if not s.get("account") and s.get("inputs"):
+                return True
+            await self.sleep(3)
+        return False
 
     async def _open_form(self, p: Page) -> Outcome | None:
         """Get from a job page to the application form, in the same tab: a job board's apply link, an employer page's
