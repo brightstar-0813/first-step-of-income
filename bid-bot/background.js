@@ -3614,7 +3614,7 @@ async function parkSite(host, tabId, csvRow) {
   const { added, sites } = await blockSite(host, { tabId, csvRow });
   if (!added && sites[host]?.tabId !== tabId) await closeApplyTab(tabId).catch(() => false);
   const n = waitingBySite(await getQueue(), sites)[host] || 1;
-  await setStatus(`${host} shows a bot check: ${n} job${n === 1 ? "" : "s"} there wait. Pass it in the open tab. Continuing with other sites…`);
+  await setStatus(`${host} wants a check by you: ${n} job${n === 1 ? "" : "s"} there wait. Pass it in the open tab. Continuing with other sites…`);
 }
 
 /** Start with an old bot-check tab of a row: the first one per site stays for the user, the others close. */

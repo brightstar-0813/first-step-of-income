@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   isCheckDetail, isCheckTitle, isOnBlockedSite, refreshBlockedSites, releaseCheckRows, forgetClosedSites,
-  siteHost, waitingBySite, withBlockedSite
+  siteHost, waitingBySite, withBlockedSite, PHONE_CHECK_DETAIL
 } from "../site-check.js";
 
 const WALL = 'CAPTCHA / bot protection: the site shows a bot-check page ("Just a moment..."). Solve it in this tab, then retry.';
@@ -26,6 +26,18 @@ test("only a real check page counts", () => {
   assert.equal(isCheckDetail(WALL), true);
   assert.equal(isCheckDetail(`10 unfinished forms are already waiting for you. ${WALL}`), true);
   assert.equal(isCheckDetail("A CAPTCHA is on the page. Solve it, then retry."), false);
+});
+
+test("a site that wants the phone verified is parked until its tab no longer asks", async () => {
+  assert.equal(isCheckDetail(PHONE_CHECK_DETAIL), true);
+  const store = fakeChrome({ 1: { status: "complete", title: "Staff Engineer - Acme | Built In", url: "https://builtin.test/job/1" } }, { "builtin.test": { tabId: 1, csvRow: 1, at: 1 } });
+  let asks = true;
+  globalThis.chrome.scripting = { executeScript: async () => [{ result: asks }] };
+  assert.deepEqual((await refreshBlockedSites()).passed, []);
+  assert.deepEqual(Object.keys(store.blocked_sites), ["builtin.test"]);
+  asks = false;
+  assert.deepEqual((await refreshBlockedSites()).passed, ["builtin.test"]);
+  delete globalThis.chrome;
 });
 
 test("jobs of a parked site wait, others do not, and the first tab stays the site's tab", () => {

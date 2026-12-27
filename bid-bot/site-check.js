@@ -10,7 +10,9 @@
 export const BLOCKED_SITES_KEY = "blocked_sites";
 
 const TITLE_RE = /^(?:just a moment|attention required!?(?: \| cloudflare)?|additional verification required|access denied|please verify you are (?:a )?human|security check|one more step|are you a robot)\b|\| cloudflare$/i;
-const DETAIL_RE = /^(?:\d+ unfinished forms are already waiting for you\. )?CAPTCHA \/ bot protection: the site shows a bot-check page/i;
+const DETAIL_RE = /^(?:\d+ unfinished forms are already waiting for you\. )?(?:CAPTCHA \/ bot protection: the site shows a bot-check page|Phone check: the site wants a verified phone number)/i;
+/** Built In 2026-12-26: the Apply button only opens "verify your phone number"; every job there stops at it. */
+export const PHONE_CHECK_DETAIL = "Phone check: the site wants a verified phone number before Apply. Verify it once on the open tab.";
 
 export function siteHost(url) {
   try {
@@ -80,13 +82,27 @@ export async function forgetClosedSites() {
   await chrome.storage.local.set({ [BLOCKED_SITES_KEY]: left });
 }
 
+/** Read-only: does this page's visible Apply button ask for a phone check? */
+export async function tabWantsPhone(tabId) {
+  const res = await chrome.scripting
+    ?.executeScript({
+      target: { tabId },
+      func: () =>
+        [...document.querySelectorAll("button, a")].some(
+          (b) => b.offsetParent && /verify your phone( number)? to apply/i.test(`${b.getAttribute("aria-label") || ""} ${b.innerText || ""}`)
+        )
+    })
+    .catch(() => null);
+  return Boolean(res?.[0]?.result);
+}
+
 /** Sites whose tab got past the check are open again; a closed tab keeps its site parked until Start. */
 export async function refreshBlockedSites() {
   const sites = await readBlockedSites();
   const passed = [];
   for (const [host, info] of Object.entries(sites)) {
     const tab = info?.tabId ? await chrome.tabs.get(info.tabId).catch(() => null) : null;
-    if (tab?.status === "complete" && tab.title && siteHost(tab.url) === host && !isCheckTitle(tab.title)) passed.push(host);
+    if (tab?.status === "complete" && tab.title && siteHost(tab.url) === host && !isCheckTitle(tab.title) && !(await tabWantsPhone(info.tabId))) passed.push(host);
   }
   if (!passed.length) return { sites, passed, tabs: [] };
   const left = Object.fromEntries(Object.entries(sites).filter(([h]) => !passed.includes(h)));

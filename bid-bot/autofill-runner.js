@@ -148,7 +148,7 @@ import {
 } from "./job-docs-db.js";
 import { csvRowFromFolderName, folderFitsJob, folderSegment } from "./job-folder.js";
 import { skippedCoverFields } from "./resume-only-apply.js";
-import { tabStaysOnCheck } from "./site-check.js";
+import { PHONE_CHECK_DETAIL, tabStaysOnCheck, tabWantsPhone } from "./site-check.js";
 import { applyStallToSummary, limitPageFill, runFillStep } from "./fill-limit.js";
 
 const LAST_DOCS_KEY = "last_generated_docs";
@@ -4204,6 +4204,13 @@ export async function startMultiStepApplyOnTab(
       if (pick?.blocked === "linkedin") {
         summary.status = "skipped";
         summary.detail = `${board.label} apply link goes to LinkedIn — LinkedIn jobs are never batch-applied.`;
+        summary.tabId = currentTabId;
+        return summary;
+      }
+      if (!pick?.url && board.id === "builtin" && (await tabWantsPhone(currentTabId))) {
+        // Only the person can pass it: the background parks the site and goes on with other jobs.
+        summary.status = "needs_review";
+        summary.detail = PHONE_CHECK_DETAIL;
         summary.tabId = currentTabId;
         return summary;
       }
