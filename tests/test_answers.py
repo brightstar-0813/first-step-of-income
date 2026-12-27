@@ -118,3 +118,10 @@ def test_entries_of_a_list_are_answered_from_their_own_resume_entry():
     wrong = lambda label, value: a.entry_wrong({"label": label, "value": value, "near": {"name": label.split(":")[0]}})
     assert wrong("Education 2: Degree*", "Doctorate") and not wrong("Education 2: Degree*", "Masters")
     assert wrong("Education 2: School*", "NYU") and not wrong("Education 3: School*", "MIT") and not wrong("Education 1: Degree*", "")
+
+
+def test_sms_sign_up_with_consent_options_follows_the_saved_answer():
+    f = {"label": "Never miss a new career opportunity! Sign up to receive SMS text notifications of next steps", "kind": "combobox",
+         "options": ["Select One", "I consent", "I do not consent"]}
+    assert Answerer(Facts({"sms_consent": "No"})).decide(f).value == "I do not consent"
+    assert Answerer(Facts({"sms_consent": "Yes"})).decide(f).value == "I consent"

@@ -37,7 +37,7 @@ DEFAULT_SALARY_MONTH = 12_500
 # (category, pattern) — first match wins; order matters (specific before generic).
 CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in [
     ("sms", r"\b(sms|text message|texts?)\b.*\b(consent|opt|receive|agree)|\bopt.?in\b.*\btext|"
-            r"\b(agree|consent|permission|may)\b.*\b(sms|whatsapp|text messages?)\b"),
+            r"\b(agree|consent|permission|may|sign up)\b.*\b(sms|whatsapp|text messages?)\b"),
     ("agreement", r"\barbitrat|\b(certify|attest|affirm|declare)\b.{0,220}\b(true|accurate|complete|correct|withheld|misrepresent\w*|"
                   r"falsif\w*|omission|omitted)\b|\brel(y|ies) on my answers\b|"
                   r"\bif any (answer|information|statement)s?\b.{0,40}\b(inaccurate|incomplete|false|untrue)\b"),
@@ -276,6 +276,10 @@ def pick_option(options: list[str], value: str, *, allow_any: bool = False) -> i
             first = norm(o).split(" ")[0] if norm(o) else ""
             if first == yesno or norm(o) in (YES if yesno == "yes" else NO):
                 return i
+        said = {i: "no" if re.match(r"i (do not|don t) (consent|agree)\b", norm(o)) else "yes" for i, o in cands
+                if re.match(r"i (do not |don t )?(consent|agree)\b", norm(o))}      # "I consent" / "I do not consent"
+        if len(said) == len(cands) and list(said.values()).count(yesno) == 1:
+            return next(i for i, x in said.items() if x == yesno)
     starts = [i for i, o in cands if norm(o).startswith(v) or v.startswith(norm(o))]
     if len(starts) == 1:
         return starts[0]
