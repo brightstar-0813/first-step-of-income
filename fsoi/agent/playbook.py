@@ -1205,6 +1205,7 @@ class Playbook:
 
     async def _pick(self, p: Page, value: str, at: dict | None = None, other: bool = False) -> bool:
         """Click the one option of the open menu that means ``value``; type to narrow a long or search menu."""
+        seen_texts: list[str] = []
         for typed in dict.fromkeys(("", value[:60], (at or {}).get("city") or "")):
             if typed:
                 await p.type_text(typed)
@@ -1218,6 +1219,7 @@ class Playbook:
                 menu = await p.run("menu-options") or {}
             opts = menu.get("options") or []
             texts = [o["text"] for o in opts]
+            seen_texts += texts
             same = [i for i, t in enumerate(texts) if norm(t) == norm(value)]
             idx = same[0] if same else location_choice(texts, at) if at else clear_choice(texts, value)
             if idx is not None and not opts[idx]["inView"] and menu.get("esc"):      # a plain list: scroll to it
@@ -1239,6 +1241,19 @@ class Playbook:
                 sub = await self._sublist(p, texts, value, other) if (await p.run("menu-options") or {}).get("open") else None
                 await self._close_menu(p)
                 return sub is not False
+        country, city = norm((at or {}).get("country") or ""), norm((at or {}).get("city") or "")
+        if country and city and not any(city in norm(t) for t in seen_texts):        # "Location" with nothing but countries (Virta Health)
+            await p.select_all()
+            await p.type_text(at["country"])
+            await self.sleep(1.2)
+            menu = await p.run("menu-options") or {}
+            opts = menu.get("options") or []
+            hit = [o for o in opts if norm(o["text"]) == country and o["inView"]]
+            if len(hit) == 1 and not any("," in o["text"] for o in opts):
+                await p.click_at(hit[0]["x"], hit[0]["y"])
+                await self.sleep(0.4)
+                await self._close_menu(p)
+                return True
         if menu.get("open") or menu.get("shut"):     # what was typed would stand there as if it were chosen
             await p.select_all()
             await p.key("Backspace")

@@ -58,7 +58,7 @@ CATEGORIES: list[tuple[str, re.Pattern]] = [(c, re.compile(p, re.I)) for c, p in
     ("orientation", r"sexual orientation|lgbt|transgender"),
     ("applied_before", r"^\W*are you (a |an )?(current|existing) .{0,120}\bemployee\b|(previously|ever|before|past).{0,40}(appl|employ|contracted|work(ed)? ((full|part)[- ]?time )?(for|at|here|with))|"
                        r"(appl|employ|work(ed)?).{0,30}(before|previously|in the past)|former employee"),
-    ("relatives", r"relative|family member|related to (any|an) (employee|someone)"),
+    ("relatives", r"\brelatives?\b|family member|\bfamil(y|ial) relation(ship)?s?\b|related to (any|an) (employee|someone)"),
     ("noncompete", r"non.?compete|non.?solicit|restrictive covenant"),
     ("client", r"(employed|work(ing)?) (by|for) (a |any )?(client|partner|customer|vendor)"),
     ("how_heard", r"how did you (first )?(hear|find|learn)|where (did|have) you (first )?(hear|heard|find|found|see|seen|learn|learned)|referral source|source of (this )?application"),
@@ -744,6 +744,9 @@ class Answerer:
             idx = next((i for w in ("remote", "hybrid", "") for i, o in enumerate(options) if re.match(rf"\W*yes\b.*{w}", o, re.I)), None)
             if idx is not None:
                 return Answer(options[idx], "standard", idx)
+        if cat == "relatives" and kind in ("text", "textarea") and self.facts.saved.get(norm(label)) is None \
+                and re.search(r"\bif (you have )?(no|none|not)\b.{0,60}\b(write|type|enter|put)\b.{0,5}\bn/?a\b", full, re.I):
+            return Answer("N/A", "standard")
         if own_words(f) and self.only_user(f):
             return Ask("the employer wants this written by you, without AI", "agreement")
         if self.facts.saved.get(norm(label)) is None and not self.facts.qa(label) and options and (said := self._routine(f, full, options)) is not None:

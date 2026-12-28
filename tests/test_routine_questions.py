@@ -214,3 +214,38 @@ def test_data_consent_how_heard_and_remote_work():
     assert not Answerer(Facts(dict(FACTS))).only_user({"label": "How did you first learn about TRM or this role?", "options": places, "kind": "combobox"})
     assert said("Have you previously worked in a remote or hybrid environment?", YN, "radio") == "Yes"
     assert said("Have you previously worked in a remote or hybrid environment?", ["Yes, fully remote", "Yes, hybrid", "No"], "radio") == "Yes, fully remote"
+
+
+# ---- Virta Health ----
+
+def test_relatives_there_and_the_follow_up():
+    assert said("Do you have any familial relationships with current Virta employees?", ["No", "Yes"], "radio", "Virta Health") == "No"
+    more = "If you have a familial relationship to a current Virta employee, please provide their name. If you have no familial relationships please write 'n/a'."
+    assert said(more, kind="textarea", company="Virta Health") == "N/A"
+
+
+@pytest.mark.parametrize("places,want", [
+    (["United States", "United Arab Emirates", "Palestine"], "United States"),               # nothing but countries
+    (["New York, Missouri, United States", "United States"], None),                          # cities: a near miss is no answer
+    (["Austin, Texas, United States", "United States"], None)])
+def test_a_location_list_of_countries_gets_the_country(places, want):
+    from fsoi.agent.playbook import Playbook
+
+    class List:
+        typed, clicked = "", None
+        async def select_all(self): self.typed = ""
+        async def key(self, k): self.typed = ""
+        async def type_text(self, t): self.typed = t
+
+        async def click_at(self, x, y): self.clicked = self.hits()[y]
+
+        def hits(self): return [o for o in places if self.typed and set(self.typed.lower().replace(",", "").split()) & set(o.lower().replace(",", "").split())]
+
+        async def run(self, name, *a):
+            return {"open": self.clicked is None, "x": 1, "y": 1, "options": [{"text": o, "x": 1, "y": i, "inView": True} for i, o in enumerate(self.hits())]}
+    pb, p = Playbook.__new__(Playbook), List()
+
+    async def nothing(*_, **__): pass
+    pb.sleep = pb._unfold = pb._close_menu = nothing
+    at = {"city": "New York", "state": "New York", "abbr": "NY", "country": "United States"}
+    assert asyncio.run(pb._pick(p, "New York, United States", at)) is (want is not None) and p.clicked == want
