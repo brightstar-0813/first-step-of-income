@@ -115,7 +115,8 @@
   // Built In: its Apply button only asks for a code sent to the person's phone.
   const phoneCheck = all('button,a').some(b => vis(b) && /verify your phone( number)? to apply/i.test(`${b.getAttribute('aria-label') || ''} ${b.innerText || ''}`)) || undefined;
   const errors = [...new Set(all('[role=alert]').filter(e => e.getClientRects().length).map(e => (e.innerText || '').replace(/\s+/g, ' ').trim()).filter(t => t.length > 3 && t.length < 2000).map(t => t.slice(0, 300)))].slice(0, 8);
-  return { errors, url: location.href.slice(0, 150), inputs: inputs.length, asGuest, account, phoneCheck, resumeAsk: (!!document.querySelector('.upload-resume-dropzone') && all('[role=dialog] button').some(b => vis(b) && /^i acknowledge$/i.test((b.innerText || '').trim()))) || undefined, cookieBar: all('#onetrust-banner-sdk').some(vis) || all('#onetrust-banner-sdk button').some(vis) || undefined, board, follow, title: document.title.slice(0, 80),
+  const closed = !inputs.length && /\b(this|the) (job|position|role|posting|job posting|requisition)( posting)? (is|has been|was) (no longer (available|open|active|accepting applications)|closed|filled|expired|removed)\b/i.test((document.body?.innerText || '').slice(0, 3000)) || undefined;
+  return { closed, errors, url: location.href.slice(0, 150), inputs: inputs.length, asGuest, account, phoneCheck, resumeAsk: (!!document.querySelector('.upload-resume-dropzone') && all('[role=dialog] button').some(b => vis(b) && /^i acknowledge$/i.test((b.innerText || '').trim()))) || undefined, cookieBar: all('#onetrust-banner-sdk').some(vis) || all('#onetrust-banner-sdk button').some(vis) || undefined, board, follow, title: document.title.slice(0, 80),
     emptyRequired: [...new Set(empty.map(lab))].slice(0, 30),
     panel: document.querySelector('[data-brightstar-autofill-panel]')?.innerText.slice(0, 800),
     captcha: kinds.length > 0, captchaSolved: solved.length > 0 || undefined,

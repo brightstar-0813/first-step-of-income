@@ -1,7 +1,7 @@
 """Jobs taken out of the bot's queue for now, so that they never stop the batch (the user's wish, 2026-12-27).
 
 ``question``: a fact about the person is missing. The questions of all such jobs stand on one card; once they are answered,
-the job goes back into the queue. ``gap``: the agent cannot handle this form yet; it goes back with new agent code.
+the job goes back into the queue, also when new agent code can answer them itself. ``gap``: the agent cannot handle this form yet; it goes back with new agent code.
 ``sent``: the form was complete and its tab is closed, so it may have been sent; it goes back only when the user says it was not.
 Kept in ``<home>/parked.json``: labels and choices only, never a value.
 """
@@ -61,6 +61,10 @@ class Parked:
                 have["options"] += [o for o in f.get("options") or [] if o not in have["options"]]
         return list(out.values())
 
-    def ready(self, person: str, known, ver: str) -> list[dict]:
-        return [r for r in self.of(person) if (all(norm(f["label"]) in known for f in r["fields"]) if r["why"] == "question"
+    def ready(self, person: str, known, ver: str, learned=None) -> list[dict]:
+        """``learned(record, field)``: this version of the agent has an answer. It counts once per version: a job that still
+        does not work out is parked again with the new version and then stays."""
+        def answered(r: dict, f: dict) -> bool:
+            return norm(f["label"]) in known or norm(f"{r['company']} {f['label']}") in known or bool(learned and r["ver"] != ver and learned(r, f))
+        return [r for r in self.of(person) if (all(answered(r, f) for f in r["fields"]) if r["why"] == "question"
                                                 else bool(r.get("back")) if r["why"] == "sent" else r["ver"] != ver)]

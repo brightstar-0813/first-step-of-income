@@ -23,6 +23,8 @@ def test_a_posting_with_a_search_box_leads_to_its_form(tmp_path, follow, went):
         at, gone = JOB, []
 
         async def run(self, name, *a):
+            if name == "job-links":                      # no list of jobs here
+                return {"links": []}
             assert name == "form-summary"
             return {"url": self.at, "inputs": 3, "follow": follow.get(self.at)}
 

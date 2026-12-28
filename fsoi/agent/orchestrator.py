@@ -641,8 +641,10 @@ class Orchestrator:
             except Exception as e:  # noqa: BLE001 — older bot: the facts file alone still works
                 log.info("bot profile not read: %s", type(e).__name__)
             llm = ag.llm_for(extra.get("aiProvider"))
+            answerer = Answerer(facts, llm=llm, profile_summary=facts.get("summary") or "")
+            answerer.company = str(job.get("company") or "")
             pb = Playbook(ag.cdp, scripts=ag.scripts, tasks=ag.tasks, bot=bot,
-                          answerer=Answerer(facts, llm=llm, profile_summary=facts.get("summary") or ""),
+                          answerer=answerer,
                           person=person, row=row, job=job, target_id=target, submit_allowed=bool(extra.get("submit")),
                           panel=panel, held=bool(extra.get("heldTabs")),
                           accounts=Accounts(ag.cfg.home, person) if facts.data.get("create_accounts") is True else None)
@@ -765,7 +767,14 @@ class Orchestrator:
 
     async def _unpark(self, person: str) -> bool:
         """Put jobs back into the queue whose questions are answered now, or that new agent code may manage."""
-        ready = self.parked.ready(person, Facts.load(self.agent.cfg.home, person).saved, self.auto.ver)
+        facts = Facts.load(self.agent.cfg.home, person)
+        if any(r["ver"] != self.auto.ver for r in self.parked.of(person, "question")):
+            try:
+                facts.data = {**facts.data, "profile": await self.agent.botcontrol().profile(person)}
+            except Exception as e:  # noqa: BLE001 — without it fewer questions count as answered
+                log.info("bot profile not read: %s", type(e).__name__)
+        answerer = Answerer(facts)
+        ready = self.parked.ready(person, facts.saved, self.auto.ver, lambda r, f: answerer.manages(f, r["company"]))
         for rec in ready:
             back = await self.agent.botcontrol().undo_skip(person, rec["row"], rec["link"])
             self.parked.drop(person, rec)

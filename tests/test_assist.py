@@ -89,6 +89,7 @@ def test_no_answer_becomes_a_question(tmp_path):
     ({}, "I admire Globex a lot.", "Globex", ""),            # the job the batch worked on last
     ({"question": "the user types"}, "x", "Acme", ""),
     ({"busy": True}, "x", "Acme", ""),
+    ({"question": "Why us? (This question is from the application to Globex for Engineer, not from any other job.)"}, "I like Acme.", "Acme", "I like Acme."),
 ])
 def test_apply_assist_box(monkeypatch, start, answer, last, want):
     st = {"found": True, "open": False, "question": "", "answer": "", "busy": False, **start}
@@ -102,7 +103,7 @@ def test_apply_assist_box(monkeypatch, start, answer, last, want):
         async def locate(self, **q): return {"found": True}
         async def type_text(self, t): st["question"] = t
 
-        async def click(self, *, css):
+        async def click(self, *, css, **k):
             clicks.append(css)
             if css == "#customQaGenerate":
                 st["answer"] = answer
@@ -119,7 +120,7 @@ def test_apply_assist_box(monkeypatch, start, answer, last, want):
     async def extra(person): return {"lastCompany": last}
     ctl.bot_target, ctl.extra = target, extra
     assert asyncio.run(ctl.assist("p", WHY, company="Acme", title="Engineer")) == want
-    assert (clicks == []) if start else clicks[-1] == "#customQaClear"
+    assert (clicks == []) if start and not want else clicks[-1] == "#customQaClear"
 
 
 SKILLS = [

@@ -128,6 +128,9 @@ class BotControl:
         self._lock(person)
         async with Page(self.cdp, await self.bot_target(person), check_url=False) as p:
             st = await p.run("assist-state") or {}
+            if st.get("found") and not st.get("busy") and str(st.get("question") or "").rstrip().endswith(", not from any other job.)"):
+                await p.click(css="#customQaClear", settle=1)      # the agent's own last question, left behind
+                st = await p.run("assist-state") or {}
             if not st.get("found") or st.get("busy") or st.get("question"):      # the user is using it
                 return ""
             if not (await p.locate(css="#customQaPage")).get("found"):

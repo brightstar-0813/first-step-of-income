@@ -198,6 +198,21 @@
     }
     seen.add(e);
     f.label = f.question || labelOf(e);
+    // Lever: the employer's own questions stand beside the controls; the control itself is only called cards[...][field0].
+    const lv = /^cards\[/.test(e.name || '') && clean(e.closest('.application-question')?.querySelector('.application-label')?.innerText);
+    if (lv) f.label = lv.replace(/\s*\u2731\s*$/, ' *').slice(0, 1500);
+    // Lever's resume: the site reads it and fills in boxes of its own, so it counts once that is over.
+    if (e.id === 'resume-upload-input') { const li = e.closest('.application-question'), busy = li?.querySelector('.resume-upload-working');
+      Object.assign(f, { resume: '#resume-upload-input', question: 'Resume/CV', required: !!li?.querySelector('.required'),
+        empty: !clean(li?.querySelector('.filename')?.innerText) && !e.files?.length || !!busy && busy.offsetHeight > 0 }); }
+    // Lever's city: only a chosen suggestion counts, typed text alone is wiped after some seconds.
+    const place = e.matches('input.location-input') && e.parentElement?.querySelector('input[name=selectedLocation]');
+    if (place) Object.assign(f, { city: true, empty: !e.value || !place.value });
+    // Greenhouse: the text under a question ("AI Policy") says what one agrees to.
+    const more = /^question_/.test(e.id) && clean(document.getElementById(`${e.id}-description`)?.innerText);
+    if (more && !f.full) f.full = `${f.label}: ${more}`.slice(0, 1500);
+    // "If you answered Yes, ...": what the question before it was answered with.
+    if (/^if you (answered|selected|said)\b/i.test(f.label)) f.before = clean(e.closest('.field-wrapper')?.previousElementSibling?.querySelector('.select__single-value')?.innerText).slice(0, 160) || undefined;
     // Eightfold puts gender, race and orientation under one and the same heading: the choices say which it is.
     if (/^self-id questions$/i.test(f.label) && f.options) f.label += ': ' + (f.options.some(o => /^(wo)?man$/i.test(o)) ? 'gender' : f.options.some(o => /^white\b/i.test(o)) ? 'race and ethnicity' :
       f.options.some(o => /^heterosexual\b/i.test(o)) ? 'sexual orientation' : 'other');
@@ -238,5 +253,5 @@
   }
   return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
     fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, full: f.full, required: f.required, empty: f.empty,
-      options: f.options, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, street: f.street, long: f.long, letters: f.letters, swap: f.swap, fresh: f.fresh, town: f.town, listed: f.listed, words: f.words, inputType: f.inputType })).slice(0, 120) };
+      options: f.options, before: f.before, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, city: f.city, street: f.street, long: f.long, letters: f.letters, swap: f.swap, fresh: f.fresh, town: f.town, listed: f.listed, words: f.words, inputType: f.inputType })).slice(0, 120) };
 }

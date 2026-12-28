@@ -26,7 +26,7 @@ from urllib.parse import parse_qs, urlparse
 from . import mail
 from .accounts import MAX_FAILS, Accounts, site_of
 from .actuator import Page
-from .answers import ai_use_statement, assist_may_answer, skill_question, DECLINE_RE, PLACEHOLDER_RE, Answer, Answerer, Ask, classify, clear_choice, degree_choice, location_choice, norm, street_parts
+from .answers import ai_use_statement, own_words, NO_ANSWER_RE, assist_may_answer, skill_question, DECLINE_RE, PLACEHOLDER_RE, Answer, Answerer, Ask, classify, clear_choice, degree_choice, location_choice, norm, street_parts
 from .guards import GuardViolation, is_linkedin
 
 log = logging.getLogger("fsoi.playbook")
@@ -50,7 +50,7 @@ def is_advert(url: str) -> bool:
 # Said on a page after sending, never in a posting (the check that runs without the user saying "Submitted").
 SENT_RE = re.compile(r"application (was |has been )?(successfully )?(received|submitted|sent)|"
                      r"(thank you|thanks) for (applying|your application|submitting)|received your application|(thank you|thanks) for your (online )?job (application|submission)|"
-                     r"successfully submitted|/wizard/success", re.I)
+                     r"successfully submitted|/wizard/success|\bgreenhouse\.io/\S*/confirmation\b", re.I)
 
 # What the user can do with a row's card. Every row has at most one open card (key ``row_key``).
 ROW_OPTIONS = ["Submitted", "Retry row", "Skip row"]
@@ -454,7 +454,7 @@ class Playbook:
         out = await self._leave_board(p)
         if out is not None:
             return out
-        if await self._gone(p):
+        if (await p.run("form-summary") or {}).get("closed") or await self._gone(p):
             return Outcome("closed", "the job is no longer open", self.steps)
         seen: set[str] = set()
         for _ in range(3):                           # board -> careers page -> form
@@ -463,7 +463,7 @@ class Playbook:
                 await self._loaded(p)
                 self.steps.append("applies without an account")
                 summ = await p.run("form-summary") or {}
-            link = str(summ.get("follow") or "")
+            link = str(summ.get("follow") or "") or (await self._on_the_list(p) if not seen else "")
             if not link or link in seen:
                 return None
             seen.add(link)
@@ -476,6 +476,30 @@ class Playbook:
             if is_linkedin(await p.url()):
                 return self._to_linkedin()
         return None
+
+    async def _on_the_list(self, p: Page) -> str:
+        """A board's link ended on the company's list of jobs (Coalition): the one job there with exactly this title, in the
+        candidate's country. Several that fit, or none: "" and nothing is opened."""
+        title, links = norm(self.job.get("title") or ""), (await p.run("job-links") or {}).get("links") or []
+        if not title or not links:
+            return ""
+        start = await p.url()
+        host = urlparse(start).hostname
+        same = list(dict.fromkeys(x["href"] for x in links if norm(x["text"]) == title and urlparse(x["href"]).hostname == host))
+        country = self.answerer.facts.place().get("country") if 0 < len(same) <= 4 and start.split("#")[0] not in same else ""
+        if not country:
+            return ""
+        fits = []
+        for href in same:
+            await p.goto(href)
+            await self._loaded(p)
+            text = norm((await p.run("job-links") or {}).get("text") or "")
+            at = text.find(title)
+            if at >= 0 and re.search(rf"\b({re.escape(norm(country))}{'|usa' if country == 'United States' else ''})\b", text[at + len(title):at + len(title) + 120]):
+                fits.append(href)
+        await p.goto(fits[0] if len(fits) == 1 else start)
+        await self._loaded(p)
+        return fits[0] if len(fits) == 1 else ""
 
     async def _gone(self, p: Page) -> bool:
         """The site sends the job's own address on to its general list: the job was taken down."""
@@ -802,7 +826,7 @@ class Playbook:
         # Ticked by the bot, maybe under a wrong label: a statement only the user can make is never sent like that.
         unsure = [f for f in info.get("fields", []) if not f.get("empty") and self.answerer.only_user(f)]
         for f in info.get("fields", []):             # the bot wrote something else there: the user's own answer counts
-            if not f.get("empty") and f["kind"] in ("text", "textarea", "radio") and f not in unsure and self.answerer.personal(f):
+            if not f.get("empty") and f["kind"] in ("text", "textarea", "radio") and f not in unsure and (self.answerer.personal(f) or f["kind"] == "textarea" and norm(f["label"]) in self.answerer.facts.saved):
                 ans = self.answerer.decide(f)
                 if isinstance(ans, Answer) and not await self._apply(p, f, ans):
                     unsure.append(f)
@@ -922,6 +946,8 @@ class Playbook:
     async def _assisted(self, f: dict, ask: Ask) -> Answer | Ask:
         """What the facts do not say about work and skills, Apply Assist answers from the resume (the user's decision,
         2026-12-27). Of a list it has to name real choices, else the question stays open."""
+        if own_words(f):
+            return Ask("the employer wants this written by you, without AI", "agreement")
         full, options, kind = f.get("full") or f["label"], [o for o in f.get("options") or [] if not PLACEHOLDER_RE.match(o)], f["kind"]
         if options or kind == "text":
             if not assist_may_answer(full) and not skill_question(full):
@@ -947,10 +973,19 @@ class Playbook:
         return Answer(" | ".join(real[i] for i in picks), "assist", picks[0], picks if many else [])
 
     async def _assist(self, f: dict, how: str = "") -> str:
-        """Ask the bot's Apply Assist."""
+        """Ask the bot's Apply Assist. While the batch writes with it, it gives no answer: try again a little later."""
         try:
-            return await self.bot.assist(self.person, (f.get("full") or f["label"])[:1000] + how, company=self.job.get("company", ""),
-                                         title=self.job.get("title", ""))
+            for n in range(3):
+                if n:
+                    await self.sleep(15)
+                text = await self.bot.assist(self.person, (f.get("full") or f["label"])[:1000] + how, company=self.job.get("company", ""),
+                                             title=self.job.get("title", ""))
+                if text and NO_ANSWER_RE.search(text):
+                    log.info("Apply Assist wrote about what the resume lacks: not used")
+                    return ""
+                if text:
+                    return text
+            return ""
         except Exception as e:  # noqa: BLE001 — no answer is no reason to leave the form: it becomes a question
             log.info("Apply Assist gave no answer: %s", type(e).__name__)
             return ""
@@ -980,6 +1015,9 @@ class Playbook:
             await p.key("Escape")
             await p.type_keys(ans.value[:30])
             await p.key("Enter")
+        elif f.get("city"):
+            if not await self._city(p):
+                return False
         elif f.get("suggest"):
             if not await self._suggestion(p, ans.value, street=bool(f.get("street"))):
                 return False
@@ -1048,6 +1086,20 @@ class Playbook:
                 await self.sleep(1.5)
                 now = next((x for x in (await p.fields()).get("fields", []) if x.get("town")), {})
                 return location_choice([now.get("value") or ""], at) is not None
+        return False
+
+    async def _city(self, p: Page) -> bool:
+        """Lever: key by key, and its suggestion clicked before the site wipes the text."""
+        at = self.answerer.facts.place()
+        if not at.get("city") or not at.get("abbr"):
+            return False
+        await p.select_all()
+        await p.key("Backspace")
+        await p.type_keys(f"{at['city']}, {at['abbr']}")
+        for _ in range(6):
+            await self.sleep(0.6)
+            if (await p.click(css=".dropdown-location", text=rf"^\s*{re.escape(at['city'])}, {at['abbr']}, (USA|United States)\s*$", settle=1)).get("clicked"):
+                return True
         return False
 
     async def _suggestion(self, p: Page, value: str, street: bool = False) -> bool:
