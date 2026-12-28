@@ -433,6 +433,19 @@ def relocate_choice(options: list[str], value: str) -> int | None:
     return clear_choice(options, value)
 
 
+NEAR_RE = re.compile(r"\b(live|reside|located|based)\b.{0,40}\b(within|in)\b.{0,30}\b(miles?|mi|km|kilometers?|radius|commut\w+)\b", re.I)
+
+
+def lives_near(text: str, at: dict) -> bool:
+    """"Do you live within 60 miles of Brooklyn, NY, San Francisco, CA ...?": the person's own city stands there, with its state.
+    Any other place says nothing: how far it is, the agent does not know."""
+    city, abbr = norm(at.get("city", "")), at.get("abbr", "")
+    if not city or not abbr or not NEAR_RE.search(text):
+        return False
+    names = ["new york city", "new york", "nyc", "brooklyn", "manhattan", "queens", "the bronx", "bronx", "staten island"] if city in ("new york", "new york city") and abbr == "NY" else [city]
+    return bool(re.search(rf"\b({'|'.join(map(re.escape, names))}),? ({abbr}|{re.escape(at.get('state') or abbr)})\b", text, re.I))
+
+
 def location_choice(options: list[str], at: dict) -> int | None:
     """The person's city in a place list ("Austin, Texas, United States"): same city and same state, never a near miss."""
     city = norm(at.get("city", ""))
@@ -552,6 +565,12 @@ class Answerer:
         if self.facts.data.get("accept_agreements") is not True or ai_use_statement(text) or kind not in ("radio", "checkbox", "select", "combobox"):
             return None
         real = [i for i, o in enumerate(options) if not PLACEHOLDER_RE.match(o or "")]
+        # The box itself names what is agreed to, and that is an NDA or a privacy notice (the user's standing decision). What the text
+        # around it says about contact later ("if you wish not to be contacted") changes nothing.
+        if len(real) == 1 and re.match(r"\W*(yes,? )?I (have read|acknowledge|agree|understand|confirm|accept)\b.*\b(confidentiality|privacy)\b", options[real[0]], re.I) \
+                and not re.search(r"\b(not|don.?t|decline|marketing)\b", options[real[0]], re.I) \
+                and not re.search(r"\b(waiv\w*|arbitrat\w*|biometric\w*|sell|non.?compet\w*|non.?solicit\w*)\b", text, re.I):
+            return real[0]
         if len(real) == 1 and re.match(r"\W*(yes\W*$|acknowledge|confirm|((yes|by checking this box),? )?I (have read|acknowledge|agree|understand|confirm))", options[real[0]], re.I) \
                 and re.search(r"(?<![a-z])(privacy|personal data|gdpr|data protection|(contact|check)\b.{0,40}\breferences?)(?![a-z])", text, re.I) \
                 and not re.search(r"\b(not|don.?t|decline|refuse|opt.?out|waiv\w*|arbitrat\w*|biometric\w*|sell|marketing)\b", text, re.I):
@@ -744,6 +763,10 @@ class Answerer:
             idx = next((i for w in ("remote", "hybrid", "") for i, o in enumerate(options) if re.match(rf"\W*yes\b.*{w}", o, re.I)), None)
             if idx is not None:
                 return Answer(options[idx], "standard", idx)
+        if options and self.facts.saved.get(norm(label)) is None and lives_near(full, self.facts.place()):
+            yes = [i for i, o in enumerate(options) if norm(o) == "yes"]
+            if len(yes) == 1:
+                return Answer(options[yes[0]], "facts", yes[0])
         if cat == "relatives" and kind in ("text", "textarea") and self.facts.saved.get(norm(label)) is None \
                 and re.search(r"\bif (you have )?(no|none|not)\b.{0,60}\b(write|type|enter|put)\b.{0,5}\bn/?a\b", full, re.I):
             return Answer("N/A", "standard")
@@ -905,7 +928,7 @@ class Answerer:
         if value is not None:
             if options and cat == "identity" and norm(value) == norm(self.facts.place().get("state") or "") and self.facts.place()["abbr"] in options:
                 value = self.facts.place()["abbr"]      # a list of two-letter states
-            if cat == "race" and options and all(re.search(r"hispanic|latin[oax]", o, re.I) or PLACEHOLDER_RE.match(o) or DECLINE_RE.search(o) for o in options):
+            if cat == "race" and options and not any(re.search(r"\b(white|black|asian|pacific|two or more)\b", o, re.I) for o in options) and all(re.search(r"hispanic|latin[oax]", o, re.I) or PLACEHOLDER_RE.match(o) or DECLINE_RE.search(o) for o in options):
                 cat, value = "hispanic", self.facts.get("hispanic") or ""      # "Please identify your ethnicity": only this one is meant
                 if not value:
                     return Ask("EEO / self-ID answer not in the person's facts", cat)

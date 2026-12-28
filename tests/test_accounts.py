@@ -1,6 +1,8 @@
 """Accounts on employers' Workday sites: only there, one saved random password each, and no endless sign-ins."""
 import asyncio
 
+import pytest
+
 from fsoi.agent.accounts import Accounts, new_password, site_of
 from fsoi.agent.answers import Answerer, Facts
 from fsoi.agent.playbook import Playbook
@@ -152,3 +154,42 @@ def test_the_bot_signs_in_to_an_account_it_made(tmp_path):
     assert asyncio.run(pb._account(site, URL)) is None
     assert asyncio.run(pb._account(site, URL)) is None                # signed out later: no second account
     assert acc.info(SITE)["state"] == "bot" and len(calls) == 2 and site.pressed == [] and not vault
+
+
+def test_a_site_that_first_asks_how_to_sign_in(tmp_path):
+    class Choice(Site):
+        """Etsy: Apple, Google, LinkedIn or e-mail, under a cookie notice."""
+        chosen = ()
+
+        def has(self, name):
+            return name in ("SignInWithEmailButton", "legalNoticeDeclineButton") and name not in self.chosen if self.view == "ways" else super().has(name)
+
+        async def click(self, css):
+            hit, name = await super().click(css), css.split('"')[1]
+            if hit["found"] and name in ("SignInWithEmailButton", "legalNoticeDeclineButton"):
+                self.chosen = (*self.chosen, name)
+                self.view = "sign" if name == "SignInWithEmailButton" else self.view
+            return hit
+    site = Choice()
+    site.view = "ways"
+    acc, pb, out = go(tmp_path, site, Vault())
+    assert out is None and site.chosen == ("legalNoticeDeclineButton", "SignInWithEmailButton")
+    assert site.pressed == ["createAccountSubmitButton"] and acc.info(SITE)["state"] == "signed in"
+
+
+@pytest.mark.parametrize("files,left", [(["R.pdf"] * 3, 1), (["R.pdf"], 1), (["R.pdf", "Letter.pdf"], 2), (["Other.pdf"] * 2, 2)])
+def test_only_extra_copies_of_the_resume_are_removed(tmp_path, monkeypatch, files, left):
+    import fsoi.agent.playbook as mod
+    monkeypatch.setattr(mod, "row_resume", lambda job, **k: "C:/jobs/1/R.pdf")
+    files = list(files)
+
+    class Upload:
+        async def run(self, name, *a):
+            return {"sameFiles": {"name": files[0], "n": len(files)} if len(files) > 1 and len(set(files)) == 1 else None}
+
+        async def click(self, css, settle):
+            files.pop(0)
+            return {"clicked": True}
+    _, pb = book(tmp_path, Vault())
+    asyncio.run(pb._once(Upload()))
+    assert len(files) == left

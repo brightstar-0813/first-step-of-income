@@ -352,6 +352,12 @@ class Playbook:
             await p.click(css=box("createAccountSubmitButton" if make else "signInSubmitButton"))
             return await inside()
 
+        if (await p.locate(css=box("SignInWithEmailButton"))).get("found"):     # first the choice between Apple, Google, LinkedIn and e-mail
+            if (await p.locate(css=box("legalNoticeDeclineButton"))).get("found"):
+                await p.click(css=box("legalNoticeDeclineButton"))      # the cookie notice may lie over it
+                await self.sleep(1)
+            await p.click(css=box("SignInWithEmailButton"))
+            await self.sleep(3)
         self._accounted = getattr(self, "_accounted", 0) + 1
         info, login = acc.info(site), acc.login(site)
         if self._accounted > 2 or info.get("fails", 0) >= MAX_FAILS:
@@ -766,7 +772,23 @@ class Playbook:
                 await p.key("Tab")
                 await self.sleep(0.5)
 
+    async def _once(self, p: Page) -> None:
+        """The resume lies there several times (Workday, one copy per visit): keep one. Another file is never touched."""
+        path = row_resume(self.job)
+        for _ in range(8):
+            same = (await p.run("form-summary") or {}).get("sameFiles") or {}
+            if not path or norm(same.get("name") or "") != norm(Path(path).name) or same.get("n", 0) < 2:
+                return
+            if not (await p.click(css='[data-automation-id="file-upload-item"] [data-automation-id="delete-file"]', settle=2)).get("clicked"):
+                return
+            left = ((await p.run("form-summary") or {}).get("sameFiles") or {}).get("n", 1)
+            if left >= same["n"]:
+                return                               # it did not go: leave it
+            self.steps.append("removed a second copy of the resume")
+
     async def _fill_rest(self, p: Page, url: str, again_: bool = False) -> Outcome | None:
+        if site_of(url):
+            await self._once(p)
         if (urlparse(url).hostname or "") == "smartapply.indeed.com":
             await self._misplaced_resume(p)
         await self._entries(p, url)

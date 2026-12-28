@@ -249,3 +249,27 @@ def test_a_location_list_of_countries_gets_the_country(places, want):
     pb.sleep = pb._unfold = pb._close_menu = nothing
     at = {"city": "New York", "state": "New York", "abbr": "NY", "country": "United States"}
     assert asyncio.run(pb._pick(p, "New York, United States", at)) is (want is not None) and p.clicked == want
+
+
+@pytest.mark.parametrize("q,near", [
+    ("Do you live within a 60 miles radius of the following locations: Brooklyn, NY, San Francisco, CA, or Dublin, IE?*", True),
+    ("Do you live within 25 miles of New York, NY?", True),
+    ("Do you live within 60 miles of San Francisco, CA or Brooklyn, MI?", False),
+    ("Do you live within 60 miles of Newark, NJ?", False)])          # near, but the agent does not know distances
+def test_living_near_a_named_city(q, near):
+    a = said(q, ["Select One", *YN])
+    assert a == "Yes" if near else isinstance(a, Ask)
+
+
+# ---- Etsy ----
+
+def test_a_race_list_that_says_not_hispanic_everywhere_is_still_about_race():
+    races = ["Select One", "Asian (Not Hispanic or Latino) (United States of America)", "Hispanic or Latino (United States of America)",
+             "White (Not Hispanic or Latino) (United States of America)"]
+    assert said("Please select your race:*", races) == races[3]
+
+
+def test_confidentiality_terms_and_privacy_policy_in_one_box():
+    box, text = "Yes, I understand and agree to Etsy\u2019s Confidentiality Terms and Candidate Privacy Policy.*", "Terms and Conditions: If you wish not to be contacted, request to delete your information."
+    assert said("Terms and Conditions", [box], "checkbox", "Etsy", full=text, terms=418) == box
+    assert Answerer(Facts(dict(FACTS)))._routine({"kind": "checkbox"}, text + " Disputes go to binding arbitration.", [box]) is None
