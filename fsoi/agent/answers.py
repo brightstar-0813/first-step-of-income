@@ -287,9 +287,9 @@ class Facts:
                  "identity": [(r"ssn|social security|birth|\bdob\b|github|middle name", None), (r"e ?mail", pr.get("email")),
                               (r"phone|mobile", pr.get("phone")), (r"linkedin", pr.get("linkedin")),
                               (r"portfolio|website", pr.get("portfolio") or self.get("portfolio")),
-                              (r"(last|family) name", last), (r"(first|preferred|given) name", first),
+                              (r"\bfull name\b", pr.get("name")), (r"(last|family) name", last), (r"(first|preferred|given) name", first),
                               (r"\b(full|legal) name|^(your )?name$", pr.get("name")), (r"\bzip|postal", pr.get("zip")),
-                              (r"address line 2|\b(apt|suite|unit)\b", None), (r"permanent legal address|\b(full|complete) address", self.whole_address()), (r"address", pr.get("address")),
+                              (r"address line 2|\b(apt|suite|unit)\b", None), (r"permanent legal address|\b(full|complete|physical mailing) address", self.whole_address()), (r"address", pr.get("address")),
                               (r"\bcity\b", at.get("city")), (r"\bstate\b", at.get("state")), (r"\bcountry\b", at.get("country"))],
                  "education": [(r"gpa|graduat", None), (r"major|field of study|discipline", pr.get("major")), (r"degree", pr.get("degree")),
                                (r"university|college|school", pr.get("school"))],
@@ -446,6 +446,21 @@ def lives_near(text: str, at: dict) -> bool:
     return bool(re.search(rf"\b({'|'.join(map(re.escape, names))}),? ({abbr}|{re.escape(at.get('state') or abbr)})\b", text, re.I))
 
 
+def lives_elsewhere(text: str, at: dict) -> bool:
+    """"Do you reside in the San Francisco, CA or Seattle, WA area?": every place named lies in another state than the person's."""
+    if not at.get("abbr") or not re.match(r"\W*(do|are) you (currently |presently )?(live|living|reside|residing|located|based)\b.{0,20}\bin\b", text, re.I):
+        return False
+    named = re.findall(r"[A-Z][a-z.]+,? ([A-Z]{2})\b", text)
+    return bool(named) and all(a in US_STATES and a != at["abbr"] for a in named) and not re.search(r"\b(relocat\w*|willing|within|or remote)\b", text, re.I)
+
+
+def apply_where(options: list[str], at: dict) -> int | None:
+    """Which of the job's locations to apply for: the person's own city, else the one remote choice."""
+    own = location_choice(options, at)
+    far = [i for i, o in enumerate(options) if re.match(r"\W*remote\b(?!.*\b(canada|uk|europe|india|emea|apac)\b)", o, re.I)]
+    return own if own is not None else far[0] if len(far) == 1 else None
+
+
 def location_choice(options: list[str], at: dict) -> int | None:
     """The person's city in a place list ("Austin, Texas, United States"): same city and same state, never a near miss."""
     city = norm(at.get("city", ""))
@@ -471,6 +486,8 @@ def degree_choice(options: list[str], value: str) -> int | None:
     level = lambda s: next((n for n, rx in enumerate(DEGREES) if rx.search(norm(s))), None)
     want = level(value)
     same = [i for i, o in enumerate(options or []) if want is not None and level(o) == want]
+    if want == 0 and len(same) > 1:                  # "Doctorate (Academic)" next to "Doctorate (Professional)" and "Post-Doctorate"
+        same = [i for i in same if not re.search(r"\b(professional|post)\b", norm(options[i]))]
     if not same and want in (0, 2, 3):               # "Master's Degree or Higher" holds a PhD as well
         up = [(level(o), i) for i, o in enumerate(options or []) if level(o) is not None and level(o) >= want and re.search(r"\bor (higher|above)\b", o, re.I)]
         return min(up)[1] if up else None
@@ -631,6 +648,8 @@ class Answerer:
         if n > len(rows):
             return None
         x = rows[n - 1]
+        if part.endswith(".day"):
+            return x.get("start") if part.startswith("Begin") else x.get("end") or ""
         if part.endswith((".month", ".year")):
             day = x.get("start" if part.startswith("Begin") else "end") or ""
             if not day:
@@ -642,6 +661,10 @@ class Answerer:
         if part == "StudyLevel":
             idx = degree_choice(f.get("options") or [], x.get("degree") or "")
             return None if idx is None else f["options"][idx]
+        if part == "Program" and f.get("options"):       # "Electrical Engineering and Computer Science": the list has one subject a line
+            major = norm(x.get("major") or "")
+            hits = [o for o in f["options"] if norm(o) and re.search(rf"\b{re.escape(norm(o))}\b", major)]
+            return min(hits, key=lambda o: (norm(o) != major, major.index(norm(o)))) if hits else None
         if part.startswith("UDFEducation_Did"):
             return "Yes" if x.get("end") and datetime.strptime(x["end"], "%m/%d/%Y").year < today.year else None
         return {"Institution": x.get("school"), "Program": (x.get("major") or "")[:50] or None}.get(part)
@@ -767,6 +790,22 @@ class Answerer:
             yes = [i for i, o in enumerate(options) if norm(o) == "yes"]
             if len(yes) == 1:
                 return Answer(options[yes[0]], "facts", yes[0])
+        if options and self.facts.saved.get(norm(label)) is None and lives_elsewhere(full, self.facts.place()) and {"yes", "no"} == {norm(o) for o in options}:
+            no = [norm(o) for o in options].index("no")
+            return Answer(options[no], "facts", no)
+        if len(options) > 1 and re.search(r"\blocations?\b.{0,30}\b(like|want|wish) to apply\b", full, re.I) and (at := apply_where(options, self.facts.place())) is not None:
+            return Answer(options[at], "facts", at)
+        if not options and kind == "text" and self.facts.saved.get(norm(label)) is None and re.match(r"\W*(expected |anticipated )?graduation (date|year)\b", label, re.I) \
+                and (year := str((self.facts.data.get("profile") or {}).get("schoolEnd") or "")):
+            return Answer(year, "facts")             # only the year is known; a box for text takes it
+        if kind == "text" and self.facts.saved.get(norm(label)) is None:
+            digits = re.sub(r"\D", "", str((self.facts.data.get("profile") or {}).get("phone") or ""))[-10:]
+            if len(digits) == 10 and re.search(r"\barea code\b", label, re.I):
+                return Answer(digits[:3], "facts")
+            if len(digits) == 10 and f.get("split"):     # the area code has a box of its own
+                return Answer(digits[3:], "facts")
+            if f.get("day") and re.match(r"\W*today.?s date\b", label, re.I):
+                return Answer(datetime.now().strftime("%m/%d/%Y"), "standard")
         if cat == "relatives" and kind in ("text", "textarea") and self.facts.saved.get(norm(label)) is None \
                 and re.search(r"\bif (you have )?(no|none|not)\b.{0,60}\b(write|type|enter|put)\b.{0,5}\bn/?a\b", full, re.I):
             return Answer("N/A", "standard")

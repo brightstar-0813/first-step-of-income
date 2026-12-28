@@ -1,7 +1,7 @@
 async () => { // re-reads for up to ~4 s: Workday's "Application Submitted" dialog loads late (2026-11-29)
   // Ashby "Your application was successfully submitted" / "We have successfully received your application", Breezy "Application Submitted", Manatal "Thank you for your application!", Dice "on its way" + /wizard/success
   // Never a bare "thank you": Jobicy's menu has a "Thank You Email Generator" (2026-12-25).
-  const re = /.{0,80}((thank you|thanks) for (applying|submitting|your ((online )?job )?(application|interest|submission))|application (was |has been )?(successfully )?(received|submitted|sent)|we.ve received your application|we have received|successfully (submitted|received)|your application is on its way).{0,80}/i;
+  const re = /.{0,80}((thank you|thanks)( so much| very much)? for (applying|submitting|your ((online )?job )?(application|interest|submission))|application (was |has been )?(successfully )?(received|submitted|sent)|we.ve received your application|we have received|successfully (submitted|received)|your application is on its way).{0,80}/i;
   // Greenhouse goes to .../confirmation only once it has the application; the text there is the company's own (Asana: "Task complete!").
   const green = () => /(^|\.)greenhouse\.io$/i.test(location.hostname) && /\/confirmation\/?$/i.test(location.pathname);
   const ok = () => /\/wizard\/success(?:[/?#]|$)/i.test(location.href) || green();

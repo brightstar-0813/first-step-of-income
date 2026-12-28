@@ -3,7 +3,7 @@ import asyncio
 
 import pytest
 
-from fsoi.agent.accounts import Accounts, new_password, site_of
+from fsoi.agent.accounts import Accounts, new_password, sf_site, site_of
 from fsoi.agent.answers import Answerer, Facts
 from fsoi.agent.playbook import Playbook
 from fsoi.agent.tasks import TaskStore
@@ -193,3 +193,95 @@ def test_only_extra_copies_of_the_resume_are_removed(tmp_path, monkeypatch, file
     _, pb = book(tmp_path, Vault())
     asyncio.run(pb._once(Upload()))
     assert len(files) == left
+
+
+SF = "https://career4.successfactors.com/careers?company=AcmeP&site=&lang=en_US"
+
+
+class SfSite:
+    """SuccessFactors: a page to sign in, one to sign up; ``ok`` = the site takes what is sent."""
+
+    def __init__(self, ok=True, said=""):
+        self.view, self.box, self.typed, self.pressed, self.ok, self.said, self.read = "sign", "", {}, [], ok, said, False
+
+    def has(self, css):
+        up = ("fbclc_userName", "fbclc_emailConf", "fbclc_pwd", "fbclc_pwdConf", "fbclc_fName", "fbclc_lName", "fbclc_createAccountButton", "dataPrivacyId")
+        name = css.strip('[]#').removeprefix("id=").strip('"')
+        return name in {"make": up, "sign": ("username", "password"), "in": ()}[self.view]
+
+    async def locate(self, css):
+        return {"found": self.has(css)}
+
+    async def click(self, css, text="", settle=0):
+        if text:
+            if "create an account" in text:
+                self.view = "make"
+            elif "accept" in text:
+                self.read = True
+            elif css == "button":
+                self.pressed.append("sign")
+                self.view = "in" if self.ok else self.view
+            else:
+                self.view = "sign"
+            return {"found": True, "clicked": True}
+        if not self.has(css):
+            return {"found": False}
+        self.box = css.strip('[]#').removeprefix("id=").strip('"')
+        if self.box == "fbclc_createAccountButton":
+            self.pressed.append("make")
+            self.view = "in" if self.ok and self.read else self.view
+        return {"found": True, "clicked": True}
+
+    async def select_all(self):
+        pass
+
+    async def type_text(self, text):
+        self.typed[self.box] = text
+
+    async def fields(self):
+        return {"fields": [{"i": 0, "kind": "select", "label": "Country/Region of Residence:*"}]}
+
+    async def run(self, name, *a):
+        return {"text": self.said} if name == "page-text" else {"inputs": 5, "account": None if self.view == "in" else True}
+
+
+def sf(tmp_path, site, vault):
+    acc, pb = book(tmp_path, vault)
+    pb.answerer.facts.data.update(profile={"email": "test@example.test", "name": "Test Person", "location": "New York, United States"}, state="New York")
+
+    async def apply(p, f, ans):
+        p.typed["country"] = ans.value
+        return True
+    pb._apply = apply
+    return acc, pb, asyncio.run(pb._sf_account(site, sf_site(SF), SF))
+
+
+def test_successfactors_accounts_belong_to_one_employer():
+    assert sf_site(SF) == "career4.successfactors.com/AcmeP"
+    for no in ("https://career4.successfactors.com/careers", "https://career4.successfactors.com.evil.test/careers?company=AcmeP",
+               "http://career4.successfactors.com/careers?company=AcmeP", "https://career4.successfactors.com/careers?company=../x", URL):
+        assert sf_site(no) is None
+
+
+def test_successfactors_signs_up_once_and_signs_in_later(tmp_path):
+    site, vault = SfSite(), Vault()
+    acc, pb, out = sf(tmp_path, site, vault)
+    pw = acc.login("career4.successfactors.com/AcmeP")[1]
+    assert out is None and site.pressed == ["make"] and site.read and len(pw) <= 18
+    assert site.typed["fbclc_pwd"] == site.typed["fbclc_pwdConf"] == pw and site.typed["country"] == "United States" and site.typed["fbclc_lName"] == "Person"
+    assert all(pw not in f.read_text(encoding="utf-8") for f in tmp_path.iterdir()) and pw not in str(pb.steps)
+    again = SfSite()
+    _, _, out = sf(tmp_path, again, vault)
+    assert out is None and again.pressed == ["sign"] and again.typed["password"] == pw
+
+
+def test_successfactors_stops_when_the_address_is_known_or_the_login_is_refused(tmp_path):
+    _, _, out = sf(tmp_path, SfSite(ok=False, said="This e-mail address is already registered"), Vault())
+    assert out.detail == "has an account already"
+    vault = Vault()
+    acc, _, _ = sf(tmp_path / "b" if (tmp_path / "b").mkdir() is None else None, SfSite(), vault)
+    for _ in range(3):
+        bad = SfSite(ok=False)
+        _, _, out = sf(tmp_path / "b", bad, vault)
+        assert out.detail == "the sign-in does not work"
+    assert bad.pressed == []                          # after two refusals nothing is typed any more

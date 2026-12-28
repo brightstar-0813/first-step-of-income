@@ -62,7 +62,7 @@
   const login = !guest && inputs.length > 0 && inputs.length <= 4 && all('form').some(f =>
     inputs.some(e => f.contains(e)) && [...f.querySelectorAll('button,input[type=submit]')].some(b => says(b, /^(log ?in|sign ?in)$/i)));
   // Workday (Etsy) first asks how to sign in: Apple, Google, LinkedIn or e-mail. There is no box to fill in yet.
-  const account = login || all('[data-automation-id="SignInWithEmailButton"]').some(vis) || /\/(sign-?up|register|registration|create-?account|onboarding|my-profile)(\/|$)/i.test(location.pathname) ||
+  const account = login || all('#fbclc_createAccountButton').some(vis) || all('[data-automation-id="SignInWithEmailButton"]').some(vis) || /\/(sign-?up|register|registration|create-?account|onboarding|my-profile)(\/|$)/i.test(location.pathname) ||
     (inputs.length > 0 && inputs.length <= 8 && all('button,input[type=submit]').some(b => vis(b) &&
       /^(create (an |my |your )?account|sign up|register)$/i.test((b.innerText || b.value || '').trim()))) || undefined;
   // Himalayas is a job board: its job page only leads to the employer's form ("I'm ready to apply", after Apply now).

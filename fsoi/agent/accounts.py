@@ -1,4 +1,4 @@
-"""Accounts the agent makes for a person on employers' Workday sites (``create_accounts = true`` in the person's facts).
+"""Accounts the agent makes for a person on employers' Workday and SuccessFactors sites (``create_accounts = true`` in the facts).
 
 One random password per site. It is kept in Windows Credential Manager under ``FSOI:<person>:<site>`` and nowhere else:
 never in a log, a card, the hub or a file. ``accounts.json`` holds only site, state and failed sign-ins.
@@ -14,10 +14,11 @@ import secrets
 import string
 import sys
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 MAX_FAILS = 2                    # wrong sign-ins before the agent stops: the site would lock the account
 SITE_RE = re.compile(r"^[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com$")
+SF_RE = re.compile(r"^career\d*\.(successfactors\.(com|eu)|sapsf\.com)$")
 
 
 def site_of(url: str) -> str | None:
@@ -25,6 +26,17 @@ def site_of(url: str) -> str | None:
     u = urlparse(url or "")
     name = (u.hostname or "").lower()
     return name if u.scheme == "https" and SITE_RE.match(name) else None
+
+
+def sf_form(url: str) -> bool:
+    return bool(SF_RE.match((urlparse(url or "").hostname or "").lower()))
+
+
+def sf_site(url: str) -> str | None:
+    """SuccessFactors (user, 2026-12-28): many employers share one host, and each has accounts of its own."""
+    u = urlparse(url or "")
+    name, company = (u.hostname or "").lower(), (parse_qs(u.query).get("company") or [""])[0]
+    return f"{name}/{company}" if u.scheme == "https" and SF_RE.match(name) and re.fullmatch(r"[A-Za-z0-9_-]{2,40}", company) else None
 
 
 def new_password(length: int = 20) -> str:
@@ -93,9 +105,9 @@ class Accounts:
     def login(self, site: str) -> tuple[str, str] | None:
         return self.vault.read(self._name(site))
 
-    def new(self, site: str, email: str) -> tuple[str, str]:
+    def new(self, site: str, email: str, length: int = 20) -> tuple[str, str]:
         """A fresh login, saved before it is typed anywhere: an account nobody can open must not exist."""
-        self.vault.write(self._name(site), email, new_password())
+        self.vault.write(self._name(site), email, new_password(length))
         self.note(site, state="started", fails=0)
         got = self.login(site)
         if not got or got[0] != email:

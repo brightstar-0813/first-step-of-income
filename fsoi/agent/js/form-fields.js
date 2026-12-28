@@ -73,6 +73,17 @@
     return false; };
   const listed = e => { const m = /-(\d+)-frm[-:]dv_cs_(education|experience)_(\w+?)(?:\.(month|year))?$/.exec(e.id);
     return m && { name: `${m[2] === 'education' ? 'Education' : 'Work Experience'} ${+m[1] + 1}`, part: m[3] + (m[4] ? '.' + m[4] : '') }; };
+  // Meta marks nothing as required and names no radio button: the group around the choices is the question.
+  const meta = /(^|\.)metacareers\.com$/i.test(location.hostname);
+  const metaBox = e => meta && /^(radio|checkbox)$/.test(e.type) && e.closest(e.type === 'radio' ? '[role=radiogroup]' : '[role=group]');
+  // SuccessFactors: which job or school a box belongs to is the place of its row in the section around it.
+  const sfs = /(^|\.)(successfactors\.(com|eu)|sapsf\.com)$/i.test(location.hostname);
+  const rowOf = (e, name) => {
+    let h = e; while (h && !/_sectionComponent$/.test(h.id || '')) h = h.parentElement || h.getRootNode().host;
+    const box = h?.closest('.rcmFormSection'), head = clean(box?.innerText), kind = /^previous employment/i.test(head) ? 'Work Experience' : /^education\b/i.test(head) ? 'Education' : '';
+    const part = [[/^company/i, 'Employer'], [/^title/i, 'JobFunction'], [/^start date/i, 'BeginDate.day'], [/^end date/i, 'EndDate.day'], [/^institution/i, 'Institution'], [/^highest degree/i, 'StudyLevel'], [/^major/i, 'Program'], [/^city/i, 'City']].find(x => x[0].test(name))?.[1] || '';
+    return kind && { name: `${kind} ${[...box.querySelectorAll('[id$="_sectionComponent"]')].indexOf(h) + 1}`, part, box: box.id };
+  };
   const fields = [], seen = new Set();
   for (const r of roots) for (const e of r.querySelectorAll('input,select,textarea,spl-radio-group,[role=combobox],ul.cx-select-pills-container[role=radiogroup],[data-automation-id^="formField"] button[aria-haspopup=listbox]')) {
     const choice = e.type === 'checkbox' && [...(entry(e)?.querySelectorAll('button[class*="_option_"]') || [])].some(vis);   // Ashby hides the box behind Yes / No
@@ -111,7 +122,8 @@
       // Workday's tick boxes have no name at all; the field around them is the question.
       const wd = e.closest('[data-automation-id^="formField"]');
       const boxes = type === 'checkbox' ? [...((entry(e) || wd || e.closest('.ant-checkbox-group'))?.querySelectorAll('input[type=checkbox]') || [])] : [];
-      const grp = boxes.length > 1 ? boxes : e.name ? [...e.getRootNode().querySelectorAll(`input[name="${CSS.escape(e.name)}"]`)] : [e];
+      const mb = metaBox(e);
+      const grp = mb ? [...mb.querySelectorAll(`input[type=${type}]`)] : boxes.length > 1 ? boxes : e.name ? [...e.getRootNode().querySelectorAll(`input[name="${CSS.escape(e.name)}"]`)] : [e];
       grp.forEach(g => seen.add(g));
       f = { kind: type, question: grp.length > 1 && wd && wdQ(e) || groupQ(e), options: grp.map(optLabel), empty: !grp.some(g => g.checked), els: grp, value: type === 'radio' ? optLabel(grp.find(g => g.checked) || grp[0]) : undefined,
         required: required || grp.some(g => g.required || g.getAttribute('aria-required') === 'true') };
@@ -174,6 +186,29 @@
           empty: f.empty && !said }); }
       if (e.id === 'locationDropdownInput-EasyApply') Object.assign(f, { town: true, value: e.value });
     }
+    if (sfs) {
+      const name = labelOf(e).replace(/^\W+/, ''), at = rowOf(e, name);
+      f.question = at ? `${at.name}: ${name}` : name;
+      if (e.placeholder === 'MM/DD/YYYY') f.day = true;
+      if (at) Object.assign(f, { listed: at, value: e.value });
+      if (f.kind === 'combobox') Object.assign(f, { value: e.value });
+      if (/^home phone/i.test(name) && roots.some(r => [...r.querySelectorAll('input')].some(x => /area code/i.test(labelOf(x))))) f.split = true;
+    }
+    if (meta) {
+      const mb = metaBox(e), own = mb && clean(byId(e, (mb.getAttribute('aria-labelledby') || '').split(/\s+/)[0])?.innerText || mb.getAttribute('aria-label'));
+      if (mb && e.type === 'radio') Object.assign(f, { question: own || f.question, required: own !== 'Select an option' });     // that one: how to sign in to an account nobody has to make
+      if (mb && e.type === 'checkbox') Object.assign(f, { question: 'Locations where you would like to apply', required: true });
+      if (type === 'file') { let b = e; for (let i = 0; i < 6 && b.parentElement; i++) b = b.parentElement;
+        Object.assign(f, { resume: 'input[type=file]', question: 'Resume/CV', required: true, empty: f.empty && !/[\w)-]\.(pdf|docx?)\b/i.test(b.innerText) }); }
+      if (tag === 'input' && f.kind === 'combobox') {        // what is chosen leaves the list and stands beside the box as a button
+        let b = e; for (let i = 0; i < 3 && b.parentElement; i++) b = b.parentElement;
+        const tags = [...b.querySelectorAll('[role=button],button')].map(t => clean(t.innerText)).filter(Boolean);
+        Object.assign(f, { empty: !tags.length, value: tags.join(' | ') });
+      }
+      if (/^(text|combobox)$/.test(f.kind) && !/^website\b/i.test(labelOf(e))) f.required = true;
+    }
+    // SmartRecruiters: the box is called only "*"; what it is about (the privacy notice) stands in the box around it.
+    if (e.id === 'noPolicy' && /(^|\.)smartrecruiters\.com$/i.test(location.hostname)) Object.assign(f, { question: clean(e.getRootNode().host?.innerText).slice(0, 1500) || f.question, options: ['I acknowledge'] });
     // Dayforce refuses the slash of "N/A" in a name.
     if (/^jobPostingApplication_personalInfo_\w*name$/i.test(e.id)) Object.assign(f, { letters: true, empty: f.empty || e.value.includes('/') });
     // Breezy: the question stands above its controls; the chosen file's name stands on the Upload Resume button.
@@ -197,6 +232,8 @@
       Object.assign(f, { empty: !tags.length, value: tags.join(' | ') });
     }
     seen.add(e);
+    // Ashby's date box takes a whole date only: a year alone looks filled in, but jumps to December of the year before.
+    if (f.kind === 'text' && /ashby-application-form-input-date/.test(e.className)) Object.assign(f, { day: true, empty: !/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(e.value.trim()) });
     f.label = f.question || labelOf(e);
     // Lever: the employer's own questions stand beside the controls; the control itself is only called cards[...][field0].
     const lv = /^cards\[/.test(e.name || '') && clean(e.closest('.application-question')?.querySelector('.application-label')?.innerText);
@@ -253,5 +290,5 @@
   }
   return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
     fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, full: f.full, required: f.required, empty: f.empty,
-      options: f.options, before: f.before, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, city: f.city, street: f.street, long: f.long, letters: f.letters, swap: f.swap, fresh: f.fresh, town: f.town, listed: f.listed, words: f.words, inputType: f.inputType })).slice(0, 120) };
+      options: f.options, before: f.before, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, city: f.city, street: f.street, long: f.long, letters: f.letters, swap: f.swap, fresh: f.fresh, day: f.day, split: f.split, town: f.town, listed: f.listed, words: f.words, inputType: f.inputType })).slice(0, 120) };
 }

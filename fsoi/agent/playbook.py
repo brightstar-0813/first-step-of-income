@@ -24,7 +24,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import mail
-from .accounts import MAX_FAILS, Accounts, site_of
+from .accounts import MAX_FAILS, Accounts, sf_form, sf_site, site_of
 from .actuator import Page
 from .answers import ai_use_statement, own_words, NO_ANSWER_RE, assist_may_answer, skill_question, DECLINE_RE, PLACEHOLDER_RE, Answer, Answerer, Ask, classify, clear_choice, degree_choice, location_choice, norm, street_parts
 from .guards import GuardViolation, is_linkedin
@@ -49,7 +49,7 @@ def is_advert(url: str) -> bool:
 
 # Said on a page after sending, never in a posting (the check that runs without the user saying "Submitted").
 SENT_RE = re.compile(r"application (was |has been )?(successfully )?(received|submitted|sent)|"
-                     r"(thank you|thanks) for (applying|your application|submitting)|received your application|(thank you|thanks) for your (online )?job (application|submission)|"
+                     r"(thank you|thanks)( so much| very much)? for (applying|your application|submitting)|received your application|(thank you|thanks) for your (online )?job (application|submission)|"
                      r"successfully submitted|/wizard/success|\bgreenhouse\.io/\S*/confirmation\b", re.I)
 
 # What the user can do with a row's card. Every row has at most one open card (key ``row_key``).
@@ -250,6 +250,12 @@ class Playbook:
                         return out
                     panel_done = not self.panel      # signed in: a new page for the bot
                     continue
+                if summ.get("account") and self.accounts and sf_site(url):
+                    out = await self._sf_account(p, sf_site(url), url)
+                    if out is not None:
+                        return out
+                    panel_done = not self.panel
+                    continue
                 if summ.get("account"):
                     site = urlparse(url).hostname or "the site"
                     tid = self._task("handoff", f"{site} needs an account",
@@ -414,6 +420,79 @@ class Playbook:
         if back.startswith("/") and "/job/" in back and "/apply" not in urlparse(await p.url()).path:
             await p.goto(f"https://{site}{back.split('?')[0].rstrip('/').removesuffix('/apply')}/apply/applyManually")
             await self._loaded(p)
+        return None
+
+    async def _sf_account(self, p: Page, site: str, url: str) -> Outcome | None:
+        """The same on SuccessFactors: one page to sign in, one to sign up. The way back to the job is in the page's address."""
+        acc, pr = self.accounts, self.answerer.facts.data.get("profile") or {}
+
+        def stop(title: str, detail: str) -> Outcome:
+            return Outcome("handoff", title, self.steps, self._task("handoff", f"{site}: {title}", detail, url=url))
+
+        async def fill(pairs) -> None:
+            for name, value in pairs:
+                if not (await p.click(css=f'[id="{name}"]')).get("found"):
+                    raise RuntimeError(f"the sign-in page has no {name} box")
+                await p.select_all()
+                await p.type_text(value)
+                await self.sleep(0.3)
+
+        async def inside() -> bool:
+            for _ in range(8):
+                await self.sleep(2)
+                s = await p.run("form-summary") or {}
+                if s.get("account") is None and not s.get("captcha") and (s.get("inputs") or s.get("deepRoots")):     # the form has its sections closed
+                    return True
+            return False
+
+        self._accounted = getattr(self, "_accounted", 0) + 1
+        info, login = acc.info(site), acc.login(site)
+        if self._accounted > 2 or info.get("fails", 0) >= MAX_FAILS:
+            return stop("the sign-in does not work", "Sign in on this tab yourself, then answer Retry row. The agent stops here so that "
+                        "the site does not lock the account.")
+        up = '[id="fbclc_createAccountButton"]'
+        if not login or info.get("state") == "started":
+            email, name = str(pr.get("email") or ""), str(pr.get("name") or "").split()
+            country = str(self.answerer.facts.place().get("country") or "")
+            if "@" not in email or len(name) < 2 or not country:
+                return stop("e-mail, full name or country missing in the profile", "Add it in the bot's profile, then answer Retry row.")
+            if not (await p.locate(css=up)).get("found"):
+                await p.click(css="a", text=r"^create an account$", settle=5)
+            if not (await p.locate(css=up)).get("found"):
+                return stop("needs an account", ACCOUNT_HELP)
+            login = login or acc.new(site, email, 16)            # the site takes 8 to 18 characters
+            await fill([("fbclc_userName", email), ("fbclc_emailConf", email), ("fbclc_pwd", login[1]), ("fbclc_pwdConf", login[1]),
+                        ("fbclc_fName", name[0]), ("fbclc_lName", " ".join(name[1:]))])
+            row = next((f for f in (await p.fields()).get("fields", []) if f["kind"] == "select" and "country" in f["label"].lower()), None)
+            if not row or not await self._apply(p, row, Answer(country, "facts")):
+                return stop("the country could not be chosen", "Finish the sign-up on this tab, then answer Retry row.")
+            if (await p.locate(css="#dataPrivacyId")).get("found"):       # nothing can be sent before this statement was opened and accepted
+                await p.click(css="#dataPrivacyId", settle=4)
+                if not (await p.click(css="button,input[type=button],a[role=button]", text=r"^(i )?(accept|agree|acknowledge)$", settle=2)).get("clicked"):
+                    return stop("the privacy statement did not open", "Accept it on this tab and create the account, then answer Retry row.")
+            await p.click(css=up)
+            if not await inside():
+                said = str((await p.run("page-text", 6000) or {}).get("text") or "")
+                if re.search(EXISTS_RE, said, re.I):
+                    return stop("has an account already", "This e-mail address already has an account there. Sign in on this tab yourself "
+                                "(or use Forgot your password), then answer Retry row.")
+                if (await p.locate(css=up)).get("found"):
+                    return stop("the account was not made", "The site did not take the sign-up form. Open the tab to see why.")
+                if re.search(VERIFY_RE, said, re.I):
+                    acc.note(site, state="made", fails=0)
+                    return stop("waits for its e-mail", VERIFY_HELP)
+                return stop("the page after the sign-up is unknown", "Open the tab to see it, then answer Retry row.")
+            self.steps.append(f"made an account on {site}")
+        else:
+            if (await p.locate(css=up)).get("found"):
+                await p.click(css="a", text=r"sign in$", settle=5)
+            await fill([("username", login[0]), ("password", login[1])])
+            await p.click(css="button", text=r"^sign in$")
+            if not await inside():
+                acc.note(site, fails=info.get("fails", 0) + 1)
+                return stop("the sign-in does not work", "Open the tab to see what the site says, then answer Retry row.")
+            self.steps.append(f"signed in to {site}")
+        acc.note(site, state="signed in", fails=0)
         return None
 
     async def _confirm(self, p: Page, site: str) -> bool:
@@ -664,6 +743,8 @@ class Playbook:
                 left = [x["id"] for x in await p.run("entry-tiles") or []]
                 self.steps.append(f"{'filled' if ok and tile['id'] not in left else 'FAILED'} entry {tile['text'][:50]}")
             return
+        if sf_form(url):
+            return await self._sf_entries(p)
         if await self._dayforce_page(p, url):
             return await self._dayforce_import(p)
         if not site.endswith(".taleo.net"):
@@ -696,6 +777,60 @@ class Playbook:
             await self.sleep(1.5 if now["kind"] == "checkbox" else 0.3)
             now = next((x for x in (await p.fields()).get("fields", []) if x["label"] == f["label"]), {})
             self.steps.append(f"{'filled' if ok and norm(now.get('value') or '') == norm(said) else 'FAILED'} {f['label'][:50]}")
+
+    async def _sf_entries(self, p: Page) -> None:
+        """SuccessFactors: opens the sections, attaches the resume and types in the jobs of the last five years and the last school."""
+        if len((await p.fields()).get("fields", [])) < 6:
+            await p.click(text=r"^expand all sections", settle=5)
+        here = {"css": '[id$="_attachDownloadLabel"]', "text": r"\.(pdf|docx?)\b"}
+        path = row_resume(self.job)
+        if path and not (await p.locate(**here)).get("found"):
+            for _ in range(3):                       # the first plus sign is the resume's; a click on it closes a box that is open
+                if (await p.locate(css="input.fileUpload")).get("found"):
+                    break
+                await p.click(css=".addAttachments", nth=0, settle=3)
+            await p.choose_file("input.fileUpload[type=file]", path)
+            for _ in range(10):
+                await self.sleep(2)
+                if (await p.locate(**here)).get("found"):
+                    break
+            ok = (await p.locate(**here)).get("found")
+            self.steps.append("attached the resume" if ok else "FAILED to attach the resume")
+        jobs = (self.answerer.facts.data.get("profile") or {}).get("jobs") or []
+        now = datetime.now()
+        want = next((n for n, x in enumerate(jobs, 1) if x.get("start") and (now - datetime.strptime(x["start"], "%m/%d/%Y")).days > 5 * 366), len(jobs))
+        work = lambda fs: [f for f in fs if f.get("listed") and f["listed"]["name"].startswith("Work")]
+        for _ in range(want):
+            fs = work((await p.fields()).get("fields", []))
+            if not fs or len({f["listed"]["name"] for f in fs}) >= want:
+                break
+            await p.click(within=f'[id="{fs[0]["listed"]["box"]}"]', css="a,button,[role=button]", text=r"^\W*add$", settle=3)
+        fs, was = (await p.fields()).get("fields", []), None
+        for _ in range(8):                           # the site reads the resume and makes entries of its own from it, some of them wrong
+            if was == len(fs):
+                break
+            was = len(fs)
+            await self.sleep(4)
+            fs = (await p.fields()).get("fields", [])
+        for f in [x for x in fs if (x.get("listed") or {}).get("part")]:
+            if (f := await self._find(p, f, filled=True)) is None:
+                continue
+            if f["listed"]["part"] == "City":        # "United States" as the city of a job
+                if norm(f.get("value") or "") == "united states" and await p.click_field(f["i"]):
+                    await p.select_all()
+                    await p.key("Backspace")
+                    self.steps.append(f"emptied {f['label'][:50]}")
+                continue
+            if f["kind"] == "combobox":
+                f = {**f, "options": await self._menu(p, f)}
+            said = self.answerer.listed(f)
+            if said and norm(f.get("value") or "") != norm(said):
+                ok = await self._apply(p, f, Answer(said, "facts"))
+                now = await self._find(p, f, filled=True) or {}
+                self.steps.append(f"{'filled' if ok and norm(now.get('value') or '') == norm(said) else 'FAILED'} {f['label'][:50]}")
+        phone = next((x for x in (await p.fields()).get("fields", []) if x.get("split") and not x.get("empty")), None)
+        if phone and isinstance(ans := self.answerer.decide(phone), Answer):
+            await self._apply(p, phone, ans)         # the whole number stood there
 
     @staticmethod
     async def _dayforce_page(p: Page, url: str) -> bool:
@@ -1049,6 +1184,11 @@ class Playbook:
             at = self.answerer.facts.place() if classify(f["label"]) == "location" and ans.source != "you" else None
             if not await self._pick(p, ans.value, at, other=classify(f["label"]) == "how_heard") and not f.get("search"):
                 return False
+        elif f.get("day"):                           # a calendar: only the year is known, so it gets that year's first day
+            await p.select_all()
+            await p.type_text(f"01/01/{ans.value}" if re.fullmatch(r"\d{4}", ans.value) else ans.value)
+            await self.sleep(0.5)
+            await p.key("Tab")
         else:
             await p.select_all()
             await p.type_text(ans.value.replace("/", "") if f.get("letters") else ans.value)             # no Tab: it opens the next dropdown on Greenhouse
@@ -1178,7 +1318,10 @@ class Playbook:
         if not await p.click_field(f["i"]):
             return []
         await self.sleep(0.6)
-        if typed:
+        if typed and (await p.run("menu-options") or {}).get("keys"):
+            await p.type_keys(typed[:60])
+            await self.sleep(2)
+        elif typed:
             await p.type_text(typed[:60])
             await self.sleep(1.5)
         else:
@@ -1228,8 +1371,12 @@ class Playbook:
     async def _pick(self, p: Page, value: str, at: dict | None = None, other: bool = False) -> bool:
         """Click the one option of the open menu that means ``value``; type to narrow a long or search menu."""
         seen_texts: list[str] = []
+        menu: dict = {}
         for typed in dict.fromkeys(("", value[:60], (at or {}).get("city") or "")):
-            if typed:
+            if typed and menu.get("keys"):           # SuccessFactors looks for what is typed key by key, and loads long lists in parts
+                await p.type_keys(typed)
+                await self.sleep(2)
+            elif typed:
                 await p.type_text(typed)
                 await self.sleep(1.2)
             else:
@@ -1244,6 +1391,9 @@ class Playbook:
             seen_texts += texts
             same = [i for i, t in enumerate(texts) if norm(t) == norm(value)]
             idx = same[0] if same else location_choice(texts, at) if at else clear_choice(texts, value)
+            if idx is None and not at:               # Ashby's schools: "New York University United States nyu.edu", next to its campus in Paris
+                here = [i for i, t in enumerate(texts) if norm(t).startswith(norm(value) + " united states ")]
+                idx = here[0] if len(here) == 1 else None
             if idx is not None and not opts[idx]["inView"] and menu.get("esc"):      # a plain list: scroll to it
                 hit = await p.click(css="[role=option]", text=f"^{re.escape(texts[idx])}$")
                 if hit.get("clicked"):

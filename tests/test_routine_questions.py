@@ -273,3 +273,52 @@ def test_confidentiality_terms_and_privacy_policy_in_one_box():
     box, text = "Yes, I understand and agree to Etsy\u2019s Confidentiality Terms and Candidate Privacy Policy.*", "Terms and Conditions: If you wish not to be contacted, request to delete your information."
     assert said("Terms and Conditions", [box], "checkbox", "Etsy", full=text, terms=418) == box
     assert Answerer(Facts(dict(FACTS)))._routine({"kind": "checkbox"}, text + " Disputes go to binding arbitration.", [box]) is None
+
+
+NY = {"profile": {"location": "New York, United States", "schoolEnd": "2009", "address": "1 Test St", "zip": "10001", "name": "Test Person"},
+      "state": "New York", "accept_agreements": True}
+
+
+def told(label, options=(), kind="radio", **more):
+    return Answerer(Facts(dict(NY))).decide({"label": label, "kind": kind, "options": list(options), "required": True, "empty": True, **more})
+
+
+def test_lives_in_none_of_the_places_named():
+    q = "Do you reside in the San Francisco, CA or Seattle, WA area?"
+    assert told(q, ["Yes", "No"]).value == "No"
+    for ask in ("Do you reside in the New York, NY or Seattle, WA area?", "Do you live in the Bay Area?",
+                "Do you live in Austin, TX or are you willing to relocate?", "Do you live in the Buffalo, NY area?"):
+        got = told(ask, ["Yes", "No"])
+        assert not (isinstance(got, Answer) and got.value == "No"), ask
+
+
+def test_applies_for_the_remote_location_or_the_own_city():
+    q = "Locations where you would like to apply"
+    assert told(q, ["Menlo Park, CA", "Remote, US"], "checkbox").value == "Remote, US"
+    assert told(q, ["New York, NY", "Remote, US"], "checkbox").value == "New York, NY"
+    assert isinstance(told(q, ["Menlo Park, CA", "Remote, Canada"], "checkbox"), Ask)
+
+
+def test_graduation_year_and_the_whole_mailing_address():
+    assert told("Graduation Date or Anticipated Graduation Date", kind="text", inputType="text").value == "2009"
+    assert "10001" in told("Physical Mailing Address", kind="textarea").value and "New York" in told("Physical Mailing Address", kind="textarea").value
+
+
+def test_smartrecruiters_privacy_box():
+    text = ("Please be informed that your application to this job offer will trigger some processing of your personal data by the recruiting "
+            "company, the data controller. For more information, please refer to the recruiting company's privacy notice.")
+    assert told(text[:160], ["I acknowledge"], "checkbox", full=text).option == 0
+
+
+def test_lists_that_the_site_made_from_the_resume():
+    facts = Facts({"profile": {"phone": "+1 (212) 555-0100", "name": "Test Person", "jobs": [{"company": "Acme", "title": "Engineer", "start": "11/01/2024", "end": ""}],
+                               "schools": [{"school": "MIT", "degree": "PhD", "major": "Electrical Engineering and Computer Science"}]}})
+    who = Answerer(facts)
+    row = lambda part, options=(), kind="Education": who.listed({"listed": {"name": f"{kind} 1", "part": part}, "options": list(options)})
+    assert row("Program", ["Computer Science", "Education", "Electrical Engineering"]) == "Electrical Engineering"
+    assert row("Program", ["Art", "Law"]) is None
+    assert row("StudyLevel", ["Doctorate (Academic)", "Doctorate (Professional)", "Post-Doctorate"]) == "Doctorate (Academic)"
+    assert row("BeginDate.day", kind="Work Experience") == "11/01/2024" and row("EndDate.day", kind="Work Experience") == ""
+    ask = lambda label, **more: who.decide({"label": label, "kind": "text", "options": [], "required": True, "empty": True, **more}).value
+    assert ask("Home/Area Code") == "212" and ask("Home Phone #", split=True) == "5550100"
+    assert ask("Electronic Signature : Please sign with your full name (first name and last name or surname)") == "Test Person"
