@@ -87,7 +87,7 @@ async () => {
   }
   if (scroller) scroller.scrollTop = 0;
 
-  const seg = (location.pathname.split('/')[3] || '').toLowerCase();
+  const seg = /\/junkemail(\/|$)/i.test(location.pathname) ? 'junkemail' : (location.pathname.split('/')[3] || '').toLowerCase();
   const total = first ? +first.getAttribute('aria-setsize') || undefined : 0;
   const labels = [...document.querySelectorAll('button')].map((b) => clean(b.getAttribute('aria-label') || b.title || b.textContent));
   const sort = labels.find((t) => /^sort/i.test(t)) || '';     // expected: 'Sorted: By Date'

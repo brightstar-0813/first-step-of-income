@@ -35,6 +35,7 @@ from .playbook import ACCOUNT_HELP, CODE_RE, ROW_OPTIONS, SENT_RE, Playbook, car
 log = logging.getLogger("fsoi.orchestrator")
 MODES = ("off", "observe", "drive")
 MAIL_EVERY = 10 * 60
+JUNK_EVERY = 60 * 60               # employers' mail that Outlook took for junk
 ASK_SENT_AFTER = 30 * 60          # no confirmation mail by then: only the user knows whether the form was sent
 WAITING_RE = re.compile(r"unfinished forms are already waiting", re.I)       # the bot's own limit (set-aside.js)
 RATE_RE = re.compile(r"rate limit|too many requests|429", re.I)
@@ -125,6 +126,7 @@ class Orchestrator:
         self.urls: dict[str, str] = {}               # apply tab -> last seen address
         self.auto = Autopilot(agent.cfg.home)
         self.mail_at: dict[str, float] = {}         # last look into the inbox
+        self.junk_at: dict[str, float] = {}         # last look into the Junk folder
         self.passed: set[tuple[str, int]] = set()    # rows the batch was sent past
         self.tab_seen: dict[tuple, int] = {}         # (person, row, tab) -> the Chrome connection it was last seen open in
         self.hold_done: set[tuple] = set()
@@ -227,6 +229,8 @@ class Orchestrator:
             return
         if mode == "drive" and await self._sent_by_mail(person, st.get("aside") or []):
             return
+        if mode == "drive":
+            await self._junk_alerts(person)
         aside = {int(a["row"]): a.get("at") or 0 for a in st.get("aside") or []}
         gone = set(self.aside.get(person, {})) - set(aside)
         self.aside[person] = aside
@@ -443,7 +447,7 @@ class Orchestrator:
                 extra = await bot.extra(person, row)
                 job = extra.get("row") or {}
                 if job and not job.get("applied"):
-                    waiting.append({"row": row, "company": job.get("company"), "title": job.get("title"), "at": at[row],
+                    waiting.append({"row": row, "company": job.get("company"), "title": job.get("title"), "link": job.get("link"), "at": at[row],
                                     "siblings": extra.get("siblings") or 0})
         except Exception as e:  # noqa: BLE001 — no mail tab, or it does not answer: the cards stay
             log.info("inbox not read: %s", type(e).__name__)
@@ -457,6 +461,22 @@ class Orchestrator:
             self.mail_at[person] = 0                 # the next one at the next look
             self._spawn(person, done[0], lambda: self._mark_mailed(person, done[0]))
         return bool(done)
+
+    async def _junk_alerts(self, person: str) -> None:
+        """Once an hour: an interview or a test from an employer the person applied to may lie in the Junk folder."""
+        if time.time() - self.junk_at.get(person, 0) < JUNK_EVERY:
+            return
+        self.junk_at[person] = time.time()
+        try:
+            bot = self.agent.botcontrol()
+            tid = await bot.bot_target(person)
+            ctx = next((t.get("browserContextId") for t in await self.agent.cdp.targets() if t["targetId"] == tid), None)
+            rows = await mail.junk(self.agent.cdp, self.agent.scripts, ctx)
+            cards = mail.junk_cards(self.agent.tasks, person, rows, (await bot.extra(person)).get("sentTo") or []) if rows else []
+        except Exception as e:  # noqa: BLE001 — no mail tab, or it does not answer: again in an hour
+            log.info("Junk folder not read: %s", type(e).__name__)
+            return
+        log.info("Junk folder: %s mails, %s about an application", len(rows), len(cards))
 
     async def _mark_mailed(self, person: str, row: int, rec: dict | None = None) -> None:
         res = await self.agent.botcontrol().mark_applied(person, row, confirmed=True)

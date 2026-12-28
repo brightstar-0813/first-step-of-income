@@ -270,7 +270,8 @@ class Agent:
         if action == "mail.scan":
             bot_tid = await self.botcontrol().bot_target(person)
             ctx = next((t.get("browserContextId") for t in await cdp.targets() if t["targetId"] == bot_tid), None)
-            return await mail_mod.scan(cdp, self.scripts, self.tasks, person, ctx)
+            sent_to = (await self.botcontrol().extra(person)).get("sentTo") or []
+            return await mail_mod.scan(cdp, self.scripts, self.tasks, person, ctx, sent_to)
         bot = self.botcontrol()
         if action == "bot.start":
             self.orch.auto.hold(person, False)
