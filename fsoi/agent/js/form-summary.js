@@ -1,10 +1,10 @@
 () => {
   // Read-only form summary for an apply tab. Walks the page, open shadow roots (SmartRecruiters oneclick) and
   // same-origin iframes (iCIMS content frame, embedded boards); cross-origin frames stay invisible to it.
-  const roots = [];
+  const roots = [], seenRoots = new Set();      // TEKsystems (Salesforce) nests 25 deep, and one part can be reached in two ways
   const walk = (root, depth) => {
-    if (!root || depth > 8 || roots.length > 3000) return; // SmartRecruiters oneclick: ~1800 shadow roots, 10 ms
-    roots.push(root);
+    if (!root || depth > 40 || roots.length > 3000 || seenRoots.has(root)) return; // SmartRecruiters oneclick: ~1800 shadow roots, 10 ms
+    roots.push(root); seenRoots.add(root);
     for (const el of root.querySelectorAll('*')) {
       if (el.shadowRoot) walk(el.shadowRoot, depth + 1);
       else if (el.tagName === 'IFRAME') { try { if (el.contentDocument) walk(el.contentDocument, depth + 1); } catch (e) {} }

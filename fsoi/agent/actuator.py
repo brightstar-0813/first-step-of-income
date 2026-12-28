@@ -9,6 +9,7 @@ import asyncio
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from .cdp import CDPClient, CDPError
 from .guards import GuardViolation, assert_not_linkedin, assert_read_only_script
@@ -77,6 +78,16 @@ class Page:
             await self.cdp.send("Page.bringToFront", session_id=self.sid)
         except CDPError:
             pass
+
+    async def back(self) -> bool:
+        """The browser's Back button, within the same site. False = there is nothing to go back to."""
+        h = await self.cdp.send("Page.getNavigationHistory", {}, session_id=self.sid)
+        at, entries = h.get("currentIndex") or 0, h.get("entries") or []
+        if at < 1 or urlparse(entries[at - 1]["url"]).hostname != urlparse(entries[at]["url"]).hostname:
+            return False
+        await self.cdp.send("Page.navigateToHistoryEntry", {"entryId": entries[at - 1]["id"]}, session_id=self.sid)
+        await asyncio.sleep(1)
+        return True
 
     async def goto(self, url: str) -> None:
         """Open an address in this tab, as a click on its link would."""
@@ -151,7 +162,13 @@ class Page:
     async def choose_file(self, css: str, path: str) -> None:
         """Choose a local file in the page's own file input (what the file dialog does)."""
         outer, _, inner = css.partition(" >>> ")     # an input inside the open shadow root of the first one
-        expr = f"document.querySelector({json.dumps(outer)})" + (f"?.shadowRoot?.querySelector({json.dumps(inner)})" if inner else "")
+        if css.startswith("deep: "):                 # somewhere inside nested shadow roots (TEKsystems)
+            outer, inner = "", ""
+            expr = ("(sel=>{const seen=new Set();const f=r=>{if(seen.has(r))return null;seen.add(r);const e=r.querySelector(sel);if(e)return e;"
+                    "for(const x of r.querySelectorAll('*')){const y=x.shadowRoot&&f(x.shadowRoot);if(y)return y}return null};return f(document)})"
+                    f"({json.dumps(css[6:])})")
+        else:
+            expr = f"document.querySelector({json.dumps(outer)})" + (f"?.shadowRoot?.querySelector({json.dumps(inner)})" if inner else "")
         res = await self.cdp.send("Runtime.evaluate", {"expression": expr}, session_id=self.sid)
         oid = res.get("result", {}).get("objectId")
         if not oid:

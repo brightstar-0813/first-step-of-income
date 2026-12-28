@@ -627,8 +627,11 @@ class Playbook:
         if site == "jobicy.com":
             for _ in range(3):                       # a full-screen advert can lie over the button and take the click
                 if "google_vignette" in (at := await p.url()):
-                    await p.goto(at.split("#")[0])      # without the "#" part it loads anew
-                    await self.sleep(5)
+                    # Back, like the user would: a page loaded anew shows its advert again at the next click (seen 2026-12-28).
+                    if not await p.back() or "google_vignette" in await p.url():
+                        await p.goto(at.split("#")[0])
+                        await self.sleep(3)
+                    await self.sleep(2)
                     board = (await p.run("form-summary") or {}).get("board") or {}
                 if not (board.get("listing") and board.get("button")):
                     board = {}
@@ -979,6 +982,10 @@ class Playbook:
         if not self.held:
             empty += [f for f in info.get("fields", []) if f["kind"] == "text" and f.get("empty") and not f.get("required")
                       and re.fullmatch(r"(your )?linkedin( profile)?( url| link)?", norm(f["label"])) and (self.answerer.facts.data.get("profile") or {}).get("linkedin")]
+        # Not marked as required, but the person's facts answer it, and a blank looks like a reason to turn them down (Standard Bots).
+        empty += [f for f in info.get("fields", []) if f["kind"] == "radio" and f.get("empty") and not f.get("required") and f not in empty
+                  and classify(f.get("full") or f["label"]) in ("sponsorship", "authorization")
+                  and isinstance(a := self.answerer.decide(f), Answer) and a.source in ("facts", "you")]
         wrongly = lambda x: self.answerer.lives_wrong(x) or self.answerer.says_no(x) or self.answerer.self_id_wrong(x) or self.answerer.code_wrong(x)
         # Ticked by the bot, maybe under a wrong label: a statement only the user can make is never sent like that.
         unsure = [f for f in info.get("fields", []) if not f.get("empty") and self.answerer.only_user(f)]
@@ -1157,6 +1164,10 @@ class Playbook:
                 if not await p.click_field(i, o):
                     return False
                 await self.sleep(0.2)
+            now = next((x for x in (await p.fields()).get("fields", []) if x["i"] == i and x["label"] == f["label"]), None)
+            if kind == "radio" and now and now.get("empty"):       # the page moved under the click (TEKsystems): once more
+                await self.sleep(0.8)
+                return await p.click_field(i, ans.option)
             return True
         if kind == "date" and not (when := date_parts(ans.value, f.get("parts") or [])):
             return False
@@ -1395,7 +1406,7 @@ class Playbook:
                 here = [i for i, t in enumerate(texts) if norm(t).startswith(norm(value) + " united states ")]
                 idx = here[0] if len(here) == 1 else None
             if idx is not None and not opts[idx]["inView"] and menu.get("esc"):      # a plain list: scroll to it
-                hit = await p.click(css="[role=option]", text=f"^{re.escape(texts[idx])}$")
+                hit = await p.click(css=menu.get("css") or "[role=option]", text=f"^{re.escape(texts[idx])}$")
                 if hit.get("clicked"):
                     await self._close_menu(p)
                     return True

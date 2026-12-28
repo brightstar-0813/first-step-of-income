@@ -22,7 +22,8 @@ async def no_wait(_s):
     (JOB, "https://jobicy.com/sign-in", "T", [], "handoff"),
     (JOB, "https://ads.test/?gclid=1", "T", [], "handoff"),                              # an advert is never opened as the form
     (JOB, "https://stranger.test/1", "T", ["https://stranger.test/1", JOB], "handoff"),  # nor a page that does not name the company
-    (JOB + "#google_vignette", "https://jobs.x.test/1", "T", [JOB, "https://jobs.x.test/1"], None)])
+    (JOB + "#google_vignette", "https://jobs.x.test/1", "T", ["back", "https://jobs.x.test/1"], None),
+    (JOB + "?new#google_vignette", "https://jobs.x.test/1", "T", [JOB + "?new", "https://jobs.x.test/1"], None)])     # nothing to go back to
 def test_jobicy_is_left_through_its_button(tmp_path, start, popup, opener, went, result):
     tabs, closed = [{"targetId": "T", "url": start}], []
 
@@ -45,6 +46,12 @@ def test_jobicy_is_left_through_its_button(tmp_path, start, popup, opener, went,
 
         async def goto(self, url):
             self.gone, self.at = [*self.gone, url], url
+
+        async def back(self):                        # out of the advert: loading the page anew would only bring the next one
+            if "?new" in self.at:
+                return False
+            self.gone, self.at = [*self.gone, "back"], self.at.split("#")[0]
+            return True
 
         async def click(self, css):
             assert css == "#_w_12"

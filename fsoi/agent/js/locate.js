@@ -2,10 +2,10 @@
   // Read-only. Finds one visible element: q = {css?, text?, within?, exact?, nth?}. Text matches innerText,
   // value, aria-label or title (case-insensitive regex source). Scrolls it into view and returns its centre in
   // top-window coordinates for a real mouse click, plus disabled / checked / aria-pressed state.
-  const roots = [];
+  const roots = [], seenRoots = new Set();      // TEKsystems (Salesforce) nests 25 deep, and one part can be reached in two ways
   const walk = (root, depth) => {
-    if (!root || depth > 8 || roots.length > 3000) return;
-    roots.push(root);
+    if (!root || depth > 40 || roots.length > 3000 || seenRoots.has(root)) return;
+    roots.push(root); seenRoots.add(root);
     for (const el of root.querySelectorAll('*')) {
       if (el.shadowRoot) walk(el.shadowRoot, depth + 1);
       else if (el.tagName === 'IFRAME') { try { if (el.contentDocument) walk(el.contentDocument, depth + 1); } catch (e) {} }

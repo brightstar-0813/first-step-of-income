@@ -3,10 +3,10 @@
   // pick = {i, option?} -> scrolls that field (or one radio/checkbox option of it) into view and returns its
   // centre in top-window coordinates, so the agent can click it with real input events.
   // Only the whitelisted kinds below are listed: secret fields are never read.
-  const roots = [];
+  const roots = [], seenRoots = new Set();      // TEKsystems (Salesforce) nests 25 deep, and one part can be reached in two ways
   const walk = (root, depth) => {
-    if (!root || depth > 8 || roots.length > 3000) return;
-    roots.push(root);
+    if (!root || depth > 40 || roots.length > 3000 || seenRoots.has(root)) return;
+    roots.push(root); seenRoots.add(root);
     for (const el of root.querySelectorAll('*')) {
       if (el.shadowRoot) walk(el.shadowRoot, depth + 1);
       else if (el.tagName === 'IFRAME') { try { if (el.contentDocument) walk(el.contentDocument, depth + 1); } catch (e) {} }
@@ -84,8 +84,13 @@
     const part = [[/^company/i, 'Employer'], [/^title/i, 'JobFunction'], [/^start date/i, 'BeginDate.day'], [/^end date/i, 'EndDate.day'], [/^institution/i, 'Institution'], [/^highest degree/i, 'StudyLevel'], [/^major/i, 'Program'], [/^city/i, 'City']].find(x => x[0].test(name))?.[1] || '';
     return kind && { name: `${kind} ${[...box.querySelectorAll('[id$="_sectionComponent"]')].indexOf(h) + 1}`, part, box: box.id };
   };
+  // TEKsystems (Salesforce): every control sits alone in a part of its own; the question and the name stand some parts further out.
+  const outer = (e, tag) => { for (let h = e.getRootNode().host, i = 0; h && i < 8; h = h.getRootNode().host, i++) if (h.tagName === tag) return h; return null; };
+  const deepAll = (root, sel) => [...root.querySelectorAll(sel), ...[...root.querySelectorAll('*')].flatMap(x => x.shadowRoot ? deepAll(x.shadowRoot, sel) : [])];
+  const tekNames = { firstName: 'First Name', lasttName: 'Last Name', lastName: 'Last Name', phone: 'Phone Number', email: 'Email Address', street1: 'Street Address', city: 'City', zipcode: 'Zip/Postal Code',
+    state: 'State', country: 'Country', phoneType: 'Phone Type' };
   const fields = [], seen = new Set();
-  for (const r of roots) for (const e of r.querySelectorAll('input,select,textarea,spl-radio-group,[role=combobox],ul.cx-select-pills-container[role=radiogroup],[data-automation-id^="formField"] button[aria-haspopup=listbox]')) {
+  for (const r of roots) for (const e of r.querySelectorAll('input,select,textarea,spl-radio-group,[role=combobox],ul.cx-select-pills-container[role=radiogroup],[data-automation-id^="formField"] button[aria-haspopup=listbox],button.slds-button[aria-haspopup=true]')) {
     const choice = e.type === 'checkbox' && [...(entry(e)?.querySelectorAll('button[class*="_option_"]') || [])].some(vis);   // Ashby hides the box behind Yes / No
     if (seen.has(e) || !(vis(e) || choice)) continue;
     // react-select's own "required" helper; but Workable hides the real radio behind its YES / NO the same way
@@ -93,10 +98,23 @@
     const tag = e.tagName.toLowerCase(), type = (e.getAttribute('type') || '').toLowerCase();
     const required = e.required || e.getAttribute('aria-required') === 'true' || (type !== 'file' && marked(e));
     let f = null;
+    const tekQ = outer(e, 'C-AS-APPLY-QUESTION'), tekMenu = tag === 'button' && outer(e, 'C-LWC-DROP-DOWN-MENU');
+    if (tag === 'button' && e.matches('.slds-button') && !tekMenu) continue;
     const yesNo = type === 'checkbox' ? [...(entry(e)?.querySelectorAll('button[class*="_option_"]') || [])] : [];
     if (yesNo.length) f = { kind: 'radio', question: clean(title(e)?.innerText).slice(0, 1500), options: yesNo.map(b => clean(b.innerText)),
       empty: !yesNo.some(b => /_active_/.test(b.className) || b.getAttribute('aria-pressed') === 'true'), els: yesNo, value: clean(yesNo.find(b => /_active_/.test(b.className) || b.getAttribute('aria-pressed') === 'true')?.innerText),
       required: required || /(^|_|\s)required/i.test(title(e)?.className || '') };
+    else if (tekQ && /^(radio|checkbox)$/.test(type)) {
+      const els = deepAll(tekQ.shadowRoot, `input[type=${type}]`), h = tekQ.shadowRoot.querySelector('.as-question-title');
+      els.forEach(x => seen.add(x));
+      f = { kind: type, question: clean(h?.innerText).replace(/\s*\*$/, '').slice(0, 1500), options: els.map(optLabel), empty: !els.some(x => x.checked), els,
+        value: type === 'radio' ? optLabel(els.find(x => x.checked) || els[0]) : undefined, required: required || /\*\s*$/.test(clean(h?.innerText)) };
+    }
+    else if (tekMenu) {
+      const box = tekMenu.shadowRoot, said = clean(box.querySelector('lightning-button-menu')?.getAttribute('label')), id = tekMenu.getAttribute('data-id') || '';
+      f = { kind: 'combobox', question: tekNames[id] || clean(box.querySelector('.labelTextDropDown')?.childNodes[0]?.data) || id, empty: !said || /^select\b/i.test(said), value: /^select\b/i.test(said) ? '' : said, els: [e],
+        required: !!box.querySelector('.asterisk') };
+    }
     else if (tag === 'spl-radio-group') {      // SmartRecruiters' own radio buttons: no input behind them
       const els = [...e.querySelectorAll('spl-radio')], box = e.closest('[data-test="question-container"]');
       if (els.length) f = { kind: 'radio', question: clean(box?.innerText).replace(/\s*\(definitions\)$/, '').slice(0, 1500), options: els.map(o => clean(o.getAttribute('label') || o.innerText)),
@@ -148,6 +166,9 @@
         if (e.id === '_systemfield_resume') f.resume = '#_systemfield_resume';
         if (e.id === 'cover_letter') f.cover = '#cover_letter';
       }
+      // TEKsystems: the file's name takes the place of "Click to browse & upload".
+      const tek = outer(e, 'C-LWC-FILE-UPLOAD') || e.getRootNode().host?.tagName === 'C-LWC-FILE-UPLOAD' && e.getRootNode().host;
+      if (tek) Object.assign(f, { resume: 'deep: input[type=file][id^="file-upload-input"]', question: 'Resume/CV', required: true, empty: f.empty && !/[\w)-]\.(pdf|docx?|txt|rtf)\b/i.test(tek.shadowRoot.textContent.replace(/<style.*?<\/style>/gs, '')) });
       // SmartRecruiters: the box under "Resume", not the one above it that only fills the form from a file.
       const sr = e.getRootNode().host?.closest?.('[data-test="resume-upload-container"]');
       if (sr) Object.assign(f, { resume: 'spl-dropzone[data-test="resume-upload"] >>> input[type=file]', question: 'Resume/CV',
@@ -231,6 +252,10 @@
       const tags = [...(h.shadowRoot?.querySelectorAll('spl-tags-list') || [])].flatMap(l => [...(l.shadowRoot?.querySelectorAll('spl-tag[label]') || [])]).map(t => clean(t.getAttribute('label')));
       Object.assign(f, { empty: !tags.length, value: tags.join(' | ') });
     }
+    const tekBox = f.kind === 'text' && outer(e, 'C-LWC-TEXT-INPUTS')?.getAttribute('data-id');       // its only label is an example ("90210")
+    if (tekBox) f.question = tekNames[tekBox] || labelOf(e);
+    // TEKsystems careers: the country code has a box of its own, and Next does not go on with "+1 ..." in this one.
+    if (e.id === 'phoneWidget1.phoneNumber') Object.assign(f, { national: true, empty: f.empty || /^\s*\+/.test(e.value) });
     seen.add(e);
     // Ashby's date box takes a whole date only: a year alone looks filled in, but jumps to December of the year before.
     if (f.kind === 'text' && /ashby-application-form-input-date/.test(e.className)) Object.assign(f, { day: true, empty: !/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(e.value.trim()) });
@@ -253,7 +278,7 @@
     // Eightfold puts gender, race and orientation under one and the same heading: the choices say which it is.
     if (/^self-id questions$/i.test(f.label) && f.options) f.label += ': ' + (f.options.some(o => /^(wo)?man$/i.test(o)) ? 'gender' : f.options.some(o => /^white\b/i.test(o)) ? 'race and ethnicity' :
       f.options.some(o => /^heterosexual\b/i.test(o)) ? 'sexual orientation' : 'other');
-    if (tag === 'button' && f.kind === 'combobox') Object.assign(f, { value: f.empty ? '' : clean(e.innerText) });
+    if (tag === 'button' && f.kind === 'combobox' && !tekMenu) Object.assign(f, { value: f.empty ? '' : clean(e.innerText) });
     if (/^(question_|spl-form-element_)/.test(f.label)) {
       f.label = srQ(e) || f.label;
       if (f.options?.length === 1 && !/\w/.test(f.options[0])) Object.assign(f, { options: ['I agree'] });
@@ -290,5 +315,5 @@
   }
   return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
     fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, full: f.full, required: f.required, empty: f.empty,
-      options: f.options, before: f.before, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, city: f.city, street: f.street, long: f.long, letters: f.letters, swap: f.swap, fresh: f.fresh, day: f.day, split: f.split, town: f.town, listed: f.listed, words: f.words, inputType: f.inputType })).slice(0, 120) };
+      options: f.options, before: f.before, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, city: f.city, street: f.street, long: f.long, letters: f.letters, swap: f.swap, fresh: f.fresh, day: f.day, split: f.split, national: f.national, town: f.town, listed: f.listed, words: f.words, inputType: f.inputType })).slice(0, 120) };
 }

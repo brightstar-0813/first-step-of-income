@@ -11,7 +11,10 @@ async () => { // re-reads for up to ~4 s: Workday's "Application Submitted" dial
     const t = document.body.innerText, set = t.match(/you.re all set, [^!\n]{1,60}!/i);
     const today = new Date().toLocaleDateString('en-US'), on = [...t.matchAll(/applied on (\d{1,2}\/\d{1,2}\/\d{4})/gi)].filter(x => x[1] === today);
     return set ? ['Application submitted: ' + set[0]] : /\/my-profile/i.test(location.pathname) && on.length === 1 ? ['Application submitted: ' + on[0][0]] : null; };
+  // TEKsystems: "THANK YOU! We have everything needed for the time being." takes the form's place.
+  // Its careers site goes to .../applythankyou, where only the page's title says it.
+  const tek = () => /(^|\.)teksystems\.com$/i.test(location.hostname) && (/\/applythankyou\/?$/i.test(location.pathname) && /^thank you for applying\b/i.test(document.title) ? [document.title] : document.body.innerText.match(/thank you!?\s+we have everything needed for the time being/i) || null);
   let m = null;
-  for (let i = 0; i < 9 && !m && !urlOk; i++) { if (i) await new Promise((r) => setTimeout(r, 500)); urlOk = ok(); m = document.body.innerText.match(re) || oracle(); }
+  for (let i = 0; i < 9 && !m && !urlOk; i++) { if (i) await new Promise((r) => setTimeout(r, 500)); urlOk = ok(); m = document.body.innerText.match(re) || oracle() || tek(); }
   if (urlOk && !m) m = document.body.innerText.match(re);
   return { url: location.href.slice(0, 150), confirmed: urlOk || !!m, text: m?.[0] || (urlOk ? green() ? 'Greenhouse /confirmation' : 'Dice /wizard/success' : undefined) }; }

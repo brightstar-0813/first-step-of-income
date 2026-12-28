@@ -695,6 +695,14 @@ class Answerer:
         ans = self.decide(f)
         return isinstance(ans, Answer) and norm(ans.value) != norm(f["value"])
 
+    @staticmethod
+    def sms_pair(options: list[str]) -> list[int]:
+        """[yes, no] of "I agree to receive text messages" / "I do not want to receive text messages": the choices say what is asked."""
+        if len(options) != 2 or not all(re.search(r"\b(text messages?|texts|sms)\b", o, re.I) for o in options):
+            return []
+        no = [bool(re.search(r"\b(not|don.?t|decline|opt.?out)\b", o, re.I)) for o in options]
+        return [no.index(False), no.index(True)] if sum(no) == 1 else []
+
     def code_wrong(self, f: dict) -> bool:
         """The phone's country code: the first "+1" of the list is "United States Minor Outlying Islands"."""
         if f.get("empty") or f.get("kind") != "combobox" or not f.get("value") or not re.match(r"country code\W*$", f.get("label") or "", re.I):
@@ -705,7 +713,8 @@ class Answerer:
     def self_id_wrong(self, f: dict) -> bool:
         """Gender, race, veteran, disability ...: what the bot chose is not what the person's facts say."""
         full = f.get("full") or f.get("label") or ""
-        if f.get("empty") or not f.get("value") or f.get("kind") not in ("radio", "select", "combobox") or len(f.get("options") or []) < 2 or classify(full) not in EEO:
+        if f.get("empty") or not f.get("value") or f.get("kind") not in ("radio", "select", "combobox") or len(f.get("options") or []) < 2 \
+                or classify(full) not in EEO and not self.sms_pair(f["options"]):
             return False
         ans = self.decide(f)
         return isinstance(ans, Answer) and ans.source in ("facts", "you") and norm(ans.value) != norm(f["value"])
@@ -765,6 +774,9 @@ class Answerer:
             cat = "agreement"                        # said further down in a long statement
         if cat == "unknown" and kind == "radio" and re.match(r"\W*(are you (currently )?(subject to|bound by)|do you have an(y)? agreements? in place)\b", full, re.I) and classify(full) == "noncompete":
             cat = "noncompete"                       # its example "(a non-compete ...)" stands at the end
+        if kind == "radio" and (pair := self.sms_pair(options)) and self.facts.saved.get(norm(label)) is None:
+            idx = pair[0 if norm(self.facts.get("sms_consent") or "No") in YES else 1]
+            return Answer(options[idx], "facts", idx)
         key = next((k for k, rx in OWN_FACTS if rx.search(full)), None)
         if key and (own := self.facts.get(key)) and self.facts.saved.get(norm(label)) is None:
             idx = pick_option(options, own) if options else None
@@ -802,6 +814,8 @@ class Answerer:
             digits = re.sub(r"\D", "", str((self.facts.data.get("profile") or {}).get("phone") or ""))[-10:]
             if len(digits) == 10 and re.search(r"\barea code\b", label, re.I):
                 return Answer(digits[:3], "facts")
+            if len(digits) == 10 and f.get("national"):  # the country code has a box of its own
+                return Answer(digits, "facts")
             if len(digits) == 10 and f.get("split"):     # the area code has a box of its own
                 return Answer(digits[3:], "facts")
             if f.get("day") and re.match(r"\W*today.?s date\b", label, re.I):
