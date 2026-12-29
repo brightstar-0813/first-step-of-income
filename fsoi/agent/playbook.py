@@ -24,14 +24,14 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import mail
-from .accounts import MAX_FAILS, Accounts, sf_form, sf_site, site_of
+from .accounts import MAX_FAILS, Accounts, pc_site, sf_form, sf_site, site_of
 from .actuator import Page
-from .answers import ai_use_statement, own_words, NO_ANSWER_RE, assist_may_answer, skill_question, DECLINE_RE, PLACEHOLDER_RE, Answer, Answerer, Ask, classify, clear_choice, degree_choice, location_choice, norm, street_parts
+from .answers import TIME_ZONES, ai_use_statement, own_words, NO_ANSWER_RE, assist_may_answer, skill_question, DECLINE_RE, PLACEHOLDER_RE, Answer, Answerer, Ask, classify, clear_choice, degree_choice, location_choice, norm, street_parts
 from .guards import GuardViolation, is_linkedin
 
 log = logging.getLogger("fsoi.playbook")
 
-NEXT_RE = r"^(next|continue|continue to (contact information|resume|(employer |self identification )?questions|self identification|review)|save (and|&) continue|save (and|&) next|next step|proceed|review( (your )?application)?|continue to next step)$"
+NEXT_RE = r"^(next|continue|continue to (application|contact information|resume|(employer |self identification )?questions|self identification|review)|save (and|&) continue|save (and|&) next|next step|proceed|review( (your )?application)?|continue to next step)$"
 SUBMIT_RE = r"^(submit( application| my application| your application)?|send( my)? application|finish|complete application)$"
 APPLY_RE = r"^apply( now)?$"         # only without a real Submit: on Greenhouse it is a link at the top that jumps to the form
 
@@ -238,6 +238,11 @@ class Playbook:
                     panel_done = True                # filled in before; the solved CAPTCHA is only good for two minutes
                 if (urlparse(url).hostname or "").endswith(".taleo.net") and await p.run("attached-files"):
                     panel_done = True                # the agent does this page itself: the same file twice makes the site ask
+                if (urlparse(url).hostname or "").endswith("paycomonline.net") and "/applications" in url:
+                    if not panel_done and not summ.get("account"):
+                        await self._panel(p)         # uploads both files; the site then offers to read the resume
+                    await self._paycom_import(p)
+                    panel_done = True                # the bot would write over what the site has read
                 if await self._dayforce_page(p, url):
                     panel_done = True                # a second upload would list every job twice
                 if not panel_done and not summ.get("account"):       # never fill a sign-up or login page
@@ -252,6 +257,12 @@ class Playbook:
                     continue
                 if summ.get("account") and self.accounts and sf_site(url):
                     out = await self._sf_account(p, sf_site(url), url)
+                    if out is not None:
+                        return out
+                    panel_done = not self.panel
+                    continue
+                if summ.get("account") and self.accounts and pc_site(url):
+                    out = await self._pc_account(p, pc_site(url), url)
                     if out is not None:
                         return out
                     panel_done = not self.panel
@@ -304,6 +315,12 @@ class Playbook:
                     if await self._confirmed(p):
                         return await self._finish(p, "confirmation after Next")
                     said = (await p.run("form-summary") or {}).get("errors") or []
+                    if self.accounts and pc_site(url) and any(re.search(r"\balready registered\b", x, re.I) for x in said):
+                        out = await self._pc_account(p, pc_site(url), url)          # started here before: that made an account
+                        if out is not None:
+                            return out
+                        panel_done, refused, same = not self.panel, 0, 0
+                        continue
                     refused = refused + 1 if said and await self._look(p) == was else 0
                     same = same + 1 if await self._look(p) == was else 0
                     if refused == 2 or same == 3:                 # the same page again: pressing on would change nothing
@@ -318,6 +335,20 @@ class Playbook:
                         continue
                     tid = self._task("handoff", "the resume could not be attached", "Attach it on this tab, then answer Retry row.", url=url)
                     return Outcome("handoff", "no resume attached", self.steps, tid)
+                if pc_site(url):                     # last of all: a change above takes the tick away
+                    ack = "#CheckboxOuterID-authorization-acknowledge-disclosure-field"
+                    for n in range(4):               # the page may still be saving, and then forgets the tick
+                        if str((await p.locate(css=ack)).get("checked")).lower() != "false":
+                            break
+                        await p.click(css=ack, settle=3)
+                        if not n:
+                            self.steps.append("accepted the statement at the end")
+                    name = str((self.answerer.facts.data.get("profile") or {}).get("name") or "")
+                    if name and (await p.locate(css="canvas")).get("found") and (await p.click(css="button", text=r"^type$", settle=2)).get("clicked"):
+                        await p.click(css="div:has(> canvas) input")         # the signature box, there only after the tick
+                        await p.type_text(name)
+                        await self.sleep(1)
+                        self.steps.append("signed with the person's name")
                 return await self._submit(p, url)
             tid = self._task("handoff", f"wizard did not end after {self.max_steps} steps", url=await p.url())
             return Outcome("handoff", "too many steps", self.steps, tid)
@@ -495,6 +526,76 @@ class Playbook:
         acc.note(site, state="signed in", fails=0)
         return None
 
+    async def _pc_account(self, p: Page, site: str, url: str) -> Outcome | None:
+        """Sign in to an employer's Paycom site. Starting an application there makes an account without a password; Paycom mails a
+        link to choose one. Only such an account is opened: a password somebody has set before is never reset. None = signed in."""
+        acc, key = self.accounts, site.rsplit("/", 1)[1]
+
+        def stop(title: str, detail: str) -> Outcome:
+            return Outcome("handoff", title, self.steps, self._task("handoff", f"paycomonline.net: {title}", detail, url=url))
+
+        async def head(text: str) -> bool:
+            """Is this button in the page's head? A narrow window keeps them behind a menu button."""
+            for n in range(2):
+                if (await p.locate(css="button", text=text)).get("found"):
+                    return True
+                if n or (await p.locate(css="button", text=r"^careers$")).get("found"):
+                    return False
+                await p.click(css="button.icon-button-inherit", settle=2)
+            return False
+
+        self._accounted = getattr(self, "_accounted", 0) + 1
+        info, login = acc.info(site), acc.login(site)
+        if self._accounted > 2 or info.get("fails", 0) >= MAX_FAILS:
+            return stop("the sign-in does not work", "Sign in on this tab yourself, then answer Retry row. The agent stops here so that "
+                        "the site does not lock the account.")
+        job = url if re.search(r"/jobs/\d+", url) else getattr(self, "_pc_job", "")
+        if not job:
+            return stop("the way back to the job is not known", "Open the job on this tab, then answer Retry row.")
+        self._pc_job = job
+        if not login or info.get("state") == "started":
+            email = str((self.answerer.facts.data.get("profile") or {}).get("email") or "")
+            ctx = next((t.get("browserContextId") for t in await self.cdp.targets() if t["targetId"] == self.target_id), None)
+            link = await mail.paycom_link(self.cdp, self.scripts, key, ctx, sleep=self.sleep) if "@" in email else ""
+            await p.front()
+            if not link:
+                return stop("has an account already", "This e-mail address has an account there and no mail to choose a password came. Sign in "
+                            "on this tab yourself (or use Forgot your password), then answer Retry row.")
+            login = acc.new(site, email, 16)         # the link sets it anew, whatever an earlier try had typed
+            await p.goto(link)
+            await self.sleep(5)
+            await p.click(css="button", text=r"^x$", settle=2)       # the cookie bar lies over the second box; X accepts nothing
+            for box in ("confirmNewPassword", "newPassword"):        # the first one's list of rules opens over the second
+                if not (await p.click(css=f"#{box}")).get("clicked"):
+                    return stop("the page to choose a password is unknown", "Open the tab to see it, then answer Retry row.")
+                await p.select_all()
+                await p.type_text(login[1])
+            await p.key("Tab")
+            await p.click(css="button", text=r"^save$", settle=5)
+            if (await p.locate(css="#confirmNewPassword")).get("found"):
+                return stop("the password was not taken", "Open the tab to see what the site says, then answer Retry row.")
+            acc.note(site, state="made", fails=0)
+            self.steps.append("chose a password for the Paycom account")
+        if not await head(r"^(my account|sign out)$"):
+            await p.goto(f"https://www.paycomonline.net/v4/ats/web.php/portal/{key}/career-page")
+            await self.sleep(5)
+        if not await head(r"^(my account|sign out)$"):
+            if await head(r"^sign in$"):
+                await p.click(css="button", text=r"^sign in$", settle=3)
+            for box, value in (("email", login[0]), ("password", login[1])):
+                if not (await p.click(css=f"[role=dialog] #{box}")).get("clicked"):
+                    return stop("the sign-in page is unknown", "Sign in on this tab yourself, then answer Retry row.")
+                await p.type_text(value)
+            await p.click(css="[role=dialog] button", text=r"^sign in$", settle=6)
+            if not await head(r"^(my account|sign out)$"):
+                acc.note(site, fails=info.get("fails", 0) + 1)
+                return stop("the sign-in does not work", "Open the tab to see what the site says, then answer Retry row.")
+        acc.note(site, state="signed in", fails=0)
+        self.steps.append("signed in to the Paycom site")
+        await p.goto(job)
+        await self._loaded(p)
+        return await self._open_form(p)
+
     async def _confirm(self, p: Page, site: str) -> bool:
         """Confirm a new account through the link in the site's mail, then come back to the form. Once per run."""
         if getattr(self, "_confirmed_mail", False):
@@ -548,6 +649,20 @@ class Playbook:
                 await self._loaded(p)
                 self.steps.append("applies without an account")
                 summ = await p.run("form-summary") or {}
+            if summ.get("applyBox") and (await p.click(text=r"^\s*apply\s*$", css="button", settle=1)).get("clicked"):
+                await self._loaded(p)
+                self.steps.append("opened the form")
+                return None
+            if summ.get("trackBox"):                 # Paycom, signed in: the draft is opened from the list of applications
+                await p.click(css="button", text=r"^track application$", settle=6)
+                more = await p.locate(css="button", text=r"^complete application$")
+                if more.get("count") != 1 or not (await p.click(css="button", text=r"^complete application$", settle=6)).get("clicked"):
+                    tid = self._task("handoff", "an application for this job is there already",
+                                     "It was begun or sent before. Open the tab to see which, then mark the row or answer Retry row.", url=await p.url())
+                    return Outcome("handoff", "begun or sent before", self.steps, tid)
+                await self._loaded(p)
+                self.steps.append("opened the unfinished application")
+                return None
             link = str(summ.get("follow") or "") or (await self._on_the_list(p) if not seen else "")
             if not link or link in seen:
                 return None
@@ -606,7 +721,7 @@ class Playbook:
         await self.sleep(4)
         for _ in range(9):
             s = await p.run("form-summary") or {}
-            if s.get("inputs") or s.get("follow") or s.get("account") or s.get("captcha") or s.get("asGuest"):
+            if s.get("inputs") or s.get("follow") or s.get("account") or s.get("captcha") or s.get("asGuest") or s.get("applyBox") or s.get("trackBox"):
                 break
             await self.sleep(3)
         await self.sleep(2)
@@ -835,6 +950,96 @@ class Playbook:
         if phone and isinstance(ans := self.answerer.decide(phone), Answer):
             await self._apply(p, phone, ans)         # the whole number stood there
 
+    async def _paycom_import(self, p: Page) -> None:
+        """Paycom: two boxes lie over the form and take every click. The site reads schools and jobs from the resume itself. The tax
+        questionnaire is voluntary and asks for the Social Security number: switched off. No references are known: said so."""
+        dialog = ".uiLibModal button"
+        jobs = len((self.answerer.facts.data.get("profile") or {}).get("jobs") or [])
+
+        async def entries() -> int:
+            return sum(1 for f in (await p.fields()).get("fields", []) if re.search(r": Job Title\W*$", f["label"]))
+
+        async def start_box() -> None:
+            for _ in range(8):                       # while the site still reads, the first click does nothing
+                if not (await p.click(css=dialog, text=r"^apply manually$", settle=2)).get("clicked"):
+                    break
+                if not (await p.locate(css=dialog, text=r"^apply manually$")).get("found"):
+                    self.steps.append("closed the start box")
+                    break
+
+        await self._settled(p)
+        if not (await p.locate(css=dialog, text=r"^yes, replace all existing entries")).get("found"):
+            await start_box()
+        shown = await entries()
+        path = row_resume(self.job)
+        if jobs > 1 and shown < 2 and path and not getattr(self, "_reread", False) and not (await p.locate(css=dialog)).get("found"):
+            self._reread = True                      # a draft opened again has lost what the site read: the same file once more
+            if (await p.locate(css="p", text=rf"^{re.escape(Path(path).name)}$")).get("found"):
+                await p.click(css='[data-testid="dropdown"] button', settle=2)
+                await p.click(css="button", text=r"^delete$", settle=2)
+                await p.click(css=dialog, text=r"^delete$", settle=4)
+            if not (await p.locate(css="p", text=rf"^{re.escape(Path(path).name)}$")).get("found"):
+                await p.choose_file('input[type=file][accept*=".pdf"]', path)
+                for _ in range(12):
+                    await self.sleep(2)
+                    if (await p.locate(css=dialog)).get("found"):
+                        break
+        if (await p.click(css=dialog, text=r"^yes, replace all existing entries", settle=2)).get("clicked"):
+            for _ in range(15):
+                if not (await p.locate(css=dialog, text=r"^yes, replace all existing entries")).get("found"):
+                    break
+                await self.sleep(2)
+            for _ in range(10):                      # the entries come some seconds later, and with them every box is filled anew
+                if await entries() > 1:
+                    break
+                await self.sleep(2)
+            await self.sleep(3)
+            await self._settled(p)
+            self.steps.append("the site read the resume")
+        await start_box()
+        at = await p.run("paycom-entries") or {}
+        done = 0
+        if self.answerer.facts.place().get("country") == "United States":
+            blank = [x["n"] for x in at.get("countries") or [] if not x["text"]]
+            for css, ns in (('button[aria-label^="Country combo box"]', blank),
+                            ('button[data-testid="international-phone-button"]', [x["n"] for x in at.get("phones") or []] if blank else [])):
+                for n in ns:                         # the resume says "United States" for each of them
+                    if (await p.click(css=css, nth=n, settle=1)).get("clicked"):
+                        await p.type_text("United States")
+                        await self.sleep(1)
+                        done += bool((await p.click(css='li[data-testid^="country-list-item-United States of America"]', settle=0.8)).get("clicked"))
+            if done:
+                self.steps.append("chose the country of past jobs and schools again")
+        dates = [f for f in (await p.fields()).get("fields", []) if f.get("past") and f.get("value")]
+        first = min((f["past"]["n"] for f in dates if not f["past"]["work"]), default=1)
+        fixed = 0
+        for f in dates:
+            want = self.answerer.past_date(f, first)
+            if want and want.zfill(2) != f["value"].zfill(2) and await p.click_field(f["i"]):
+                await p.select_all()
+                await p.type_keys(want)
+                fixed += 1
+        for f in [f for f in (await p.fields()).get("fields", []) if f.get("spot")]:
+            want = self.answerer.spot(f)
+            if want and norm(want) != norm(f.get("value") or ""):
+                opts = f.get("options") or []
+                fixed += await self._apply(p, f, Answer(want, "you", opts.index(want) if want in opts else None))
+        if fixed:
+            await p.key("Tab")
+            self.steps.append("corrected dates and places of past jobs and schools")
+        zone = next((f for f in (await p.fields()).get("fields", []) if f["kind"] == "select" and re.match(r"preferred time zone", f["label"], re.I)), None)
+        name = next((z for z, states in TIME_ZONES.items() if self.answerer.facts.place().get("abbr") in states), None)
+        if zone and name:                            # the site takes the computer's own time zone
+            hit = [i for i, o in enumerate(zone.get("options") or []) if re.search(rf"\b{name} time\b", o, re.I)]
+            if len(hit) == 1:
+                await self._apply(p, zone, Answer(zone["options"][hit[0]], "facts", hit[0]))
+        for css, want in (("#CheckboxOuterID-tax-credit-opt-in-questionnaire", False), ("#CheckboxOuterID-personal-reference-has-opted-out-checkbox-1", True),
+                          ("#CheckboxOuterID-reference-has-opted-out-checkbox-1", True)):
+            at = await p.locate(css=css)
+            if at.get("found") and (str(at.get("checked")).lower() == "true") != want:
+                await p.click(css=css, settle=1.5)
+                await p.click(css=dialog, text=r"^confirm$", settle=1.5)     # "Are you sure you want to opt-out ...?"
+
     @staticmethod
     async def _dayforce_page(p: Page, url: str) -> bool:
         return (urlparse(url).hostname or "").endswith(".dayforcehcm.com") and bool(await p.run("entry-records"))
@@ -1052,6 +1257,10 @@ class Playbook:
                 open_fields.append(f)
                 continue
             ok = await self._apply(p, f, ans)
+            if not ok and f["kind"] == "text" and not any(f.get(k) for k in ("search", "suggest", "city")):
+                await self.sleep(2)                  # an answer above opened a new question, and the page moved under the click
+                f = await self._find(p, f) or f
+                ok = await self._apply(p, f, ans)
             self.steps.append(f"{'filled' if ok else 'FAILED'} {f['label'][:50]} ({ans.source})")
             if not ok:
                 asks.append(f"{f['label'][:90]} — could not set the answer")
@@ -1088,6 +1297,8 @@ class Playbook:
         if not path:
             self.steps.append("no resume file found for this row")
             return False
+        if css == "#resumator-resume-value":         # JazzHR shows its file box only after this
+            await p.click(css="#resumator-choose-upload", settle=1)
         drop = css.startswith(".upload-resume-dropzone")
         ack = {"css": "[role=dialog] button", "text": r"^i acknowledge$", "settle": 2}      # Eightfold takes the file only after this
         if not (drop and (await p.click(**ack)).get("clicked")):      # the bot's upload may be waiting behind it already
@@ -1120,6 +1331,8 @@ class Playbook:
             how = "" if kind == "textarea" else " Answer in at most two short sentences, or only the number or name when one is asked for."
             text = await self._assist(f, " Use only facts from the resume; no new figures, employers or products." + how)
             text = re.sub(r"\s+", " ", text).strip() if kind == "text" else text
+            if re.fullmatch(r"\W*(yes|no|n/?a|none)\W*", text, re.I) and self.answerer.too_short({**f, "words": len(text.split())}):
+                return ask                           # "No" is no answer to "Please indicate education, training, or experience"
             return Answer(text[:400] if kind == "text" else text, "assist") if text else ask
         if not 2 <= len(options) <= 40 or kind not in ("radio", "select", "combobox", "checkbox") or ai_use_statement(" ".join([full, *options])):
             return ask
@@ -1205,7 +1418,19 @@ class Playbook:
             await p.type_text(ans.value.replace("/", "") if f.get("letters") else ans.value)             # no Tab: it opens the next dropdown on Greenhouse
         await self.sleep(0.4)
         cur = (await p.fields()).get("fields", [])
-        now = next((x for x in cur if x["kind"] == kind and x["label"] == f["label"]), None)
+        now = next((x for x in cur if x["kind"] == kind and x["label"] == f["label"] and x["i"] == i), None) \
+            or next((x for x in cur if x["kind"] == kind and x["label"] == f["label"]), None)
+        if kind == "select" and now and ans.value in (opts := now.get("options") or []) and now.get("chosen") in opts and now["chosen"] != ans.value:
+            step = opts.index(ans.value) - opts.index(now["chosen"])     # typed too slowly, "New York" ends at "New Hampshire": go there line by line
+            if not await p.click_field(now["i"]):
+                return False
+            await p.key("Escape")
+            for _ in range(abs(step)):
+                await p.key("ArrowDown" if step > 0 else "ArrowUp")
+            await self.sleep(0.4)
+            now = next((x for x in (await p.fields()).get("fields", []) if x["i"] == now["i"] and x["label"] == f["label"]), None)
+            if not now or now.get("chosen") != ans.value:
+                return False
         if f.get("search") and f.get("near"):        # a search with one hit is chosen by the site itself: is it the right one?
             return bool(now) and norm(now.get("value") or "") == norm(ans.value)
         return bool(now) and not now.get("empty")
@@ -1513,8 +1738,11 @@ class Playbook:
             tid = self._task("captcha", f"CAPTCHA after Submit ({summ.get('captchaKind') or 'challenge'})",
                              "Solve it on the CAPTCHA screen, then answer Solved.", ["Solved", "Skip row"], url)
             return Outcome("captcha", "after submit", self.steps, tid)
-        if await self._confirmed(p, sent=True):
-            return await self._finish(p, "submitted")
+        for n in range(8 if pc_site(url) else 1):    # Paycom saves every job and school first: up to half a minute
+            if n:
+                await self.sleep(3)
+            if await self._confirmed(p, sent=True):
+                return await self._finish(p, "submitted")
         if (code := await self._mailed_code(p, url)) is not None:
             return code
         # Messages in the inner parts of a page (SmartRecruiters) are seen only by the summary: refused, so nothing was sent.

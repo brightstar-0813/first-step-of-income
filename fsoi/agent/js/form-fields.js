@@ -14,7 +14,7 @@
   };
   walk(document, 0);
   const TEXT = new Set(['text', 'email', 'tel', 'url', 'number', 'date', 'search', 'month', '']);
-  const vis = e => e.offsetParent !== null || e.id === 'fileData-resume' && !!document.querySelector('#easyApplyForm') || (e.type === 'file' && e.closest('label,div')?.offsetParent !== null);
+  const vis = e => e.offsetParent !== null || e.id === 'resumator-resume-value' && !!document.querySelector('#resumator-resume')?.offsetParent || e.id === 'fileData-resume' && !!document.querySelector('#easyApplyForm') || (e.type === 'file' && e.closest('label,div')?.offsetParent !== null);
   const clean = t => (t || '').replace(/\s+/g, ' ').trim();
   const byId = (e, id) => { try { return e.getRootNode().getElementById?.(id) || e.ownerDocument.getElementById(id); } catch (x) { return null; } };
   // Ashby: the question and its "required" mark sit on the entry around the controls, not on the input.
@@ -89,6 +89,12 @@
   const deepAll = (root, sel) => [...root.querySelectorAll(sel), ...[...root.querySelectorAll('*')].flatMap(x => x.shadowRoot ? deepAll(x.shadowRoot, sel) : [])];
   const tekNames = { firstName: 'First Name', lasttName: 'Last Name', lastName: 'Last Name', phone: 'Phone Number', email: 'Email Address', street1: 'Street Address', city: 'City', zipcode: 'Zip/Postal Code',
     state: 'State', country: 'Country', phoneType: 'Phone Type' };
+  // Paycom: "2 * . Can you provide ...?" stands some boxes above the controls, which have only a number for a name.
+  const paycom = /(^|\.)paycomonline\.net$/i.test(location.hostname);
+  const payQ = e => { for (let n = e, i = 0; n.parentElement && i < 16; n = n.parentElement, i++) {
+    const before = clean([...n.parentElement.children].slice(0, [...n.parentElement.children].indexOf(n)).map(x => x.innerText).join(' ')), m = before.match(/^\d+\s*(\*?)\s*\.\s*(.+)/);
+    if (m) return { q: m[2].slice(0, 1500), must: !!m[1] };
+  } return null; };
   const fields = [], seen = new Set();
   for (const r of roots) for (const e of r.querySelectorAll('input,select,textarea,spl-radio-group,[role=combobox],ul.cx-select-pills-container[role=radiogroup],[data-automation-id^="formField"] button[aria-haspopup=listbox],button.slds-button[aria-haspopup=true]')) {
     const choice = e.type === 'checkbox' && [...(entry(e)?.querySelectorAll('button[class*="_option_"]') || [])].some(vis);   // Ashby hides the box behind Yes / No
@@ -156,6 +162,10 @@
       if (gh) Object.assign(f, { resume: '#resume', question: 'Resume/CV', required: gh.getAttribute('aria-required') === 'true' || /\*\s*$/.test(document.getElementById('upload-label-resume')?.textContent || ''),
         empty: f.empty && !/\.(pdf|docx?|txt|rtf)\b/i.test(gh.innerText) });
       // Eightfold (Netflix): the box names the file once it is there; before that it lists only the endings it takes.
+      // JazzHR keeps its file box hidden until "Attach resume" is pressed.
+      const jazz = e.id === 'resumator-resume-value' && e.closest('#resumator-resume');
+      if (jazz) Object.assign(f, { resume: '#resumator-resume-value', question: 'Resume/CV', required: !!jazz.querySelector('label .asterisk'),
+        empty: f.empty && !document.querySelector('#resumator-two-stage-resume-toggle')?.offsetParent && !document.querySelector('#resumator-resumetext-value')?.value.trim() });
       const drop = e.closest('.upload-resume-dropzone');
       if (drop) Object.assign(f, { resume: '.upload-resume-dropzone input[type=file]', question: 'Resume/CV', required: true, empty: f.empty && !/[\w)-]\.(pdf|docx?|txt|rtf)\b/i.test(drop.innerText) });
       // Ashby empties the input as well; the box around it names the file.
@@ -256,9 +266,28 @@
     if (tekBox) f.question = tekNames[tekBox] || labelOf(e);
     // TEKsystems careers: the country code has a box of its own, and Next does not go on with "+1 ..." in this one.
     if (e.id === 'phoneWidget1.phoneNumber') Object.assign(f, { national: true, empty: f.empty || /^\s*\+/.test(e.value) });
+    const pq = paycom && (/^questions-/.test(e.name || e.id || '') || tag === 'textarea') && payQ(e);
+    if (pq) Object.assign(f, { question: pq.q, required: pq.must });
+    const pu = pq && (e.id || '').match(/^questions-\d+-field-(month|day|year)$/);      // one question, three boxes
+    if (pu) Object.assign(f, { question: `${pq.q} (${pu[1]})`, unit: pu[1] });
+    if (paycom && e.id === 'personal-information-referral-source-field') Object.assign(f, { required: true, empty: !clean(e.selectedOptions[0]?.text).replace(/^Referral Source$/, '') || undefined, question: 'How did you hear about this job? (Referral Source)' });
+    if (paycom && e.id === 'personal-information-state-field') f.required = true;      // not marked; without it Submit does nothing
+    // Its city and ZIP boxes for a past job, school or reference are not about the person's home: named after whom they belong to.
+    const pe = paycom && (e.id || '').match(/^(employment|education|(?:personal-)?reference)-(?!has-opted).*-field-(\d+)/);
+    if (paycom && f.kind === 'radio' && /^opt in for texts/i.test(f.question || '')) f.required = true;        // not marked, yet "Entry must be provided"
+    if (paycom && /-middle-name-field$/.test(e.id || '') && /\d/.test(e.value)) f.empty = true;      // a street address got in there
+    if (pe) {
+      const who = document.getElementById(`${pe[1]}-${pe[1] === 'employment' ? 'employer' : 'institution'}-name-field-${pe[2]}`)?.value?.trim() || (/reference/.test(pe[1]) ? 'Reference' : pe[1] === 'employment' ? 'Employer' : 'School');
+      Object.assign(f, { of: who, question: `${who}: ${labelOf(e)}` });
+      const sp = e.id.match(/^(?:employment|education)-(city|state|zipcode)-field-\d+$/);
+      if (sp) Object.assign(f, { spot: sp[1], value: tag === 'select' ? clean(e.selectedOptions[0]?.text) : e.value });
+      const dp = e.id.match(/^(employment|education)-(start|end)-date-field-(\d+)-(month|day|year)$/);
+      if (dp) Object.assign(f, { value: e.value, past: { work: dp[1] === 'employment', n: +dp[3], part: dp[2], unit: dp[4], title: document.getElementById(`employment-job-title-field-${dp[3]}`)?.value?.trim() } });
+    }
     seen.add(e);
     // Ashby's date box takes a whole date only: a year alone looks filled in, but jumps to December of the year before.
     if (f.kind === 'text' && /ashby-application-form-input-date/.test(e.className)) Object.assign(f, { day: true, empty: !/^\d{1,2}\/\d{1,2}\/\d{4}$/.test(e.value.trim()) });
+    if (f.kind === 'select' && tag === 'select') f.chosen = clean(e.selectedOptions[0]?.text);
     f.label = f.question || labelOf(e);
     // Lever: the employer's own questions stand beside the controls; the control itself is only called cards[...][field0].
     const lv = /^cards\[/.test(e.name || '') && clean(e.closest('.application-question')?.querySelector('.application-label')?.innerText);
@@ -273,8 +302,9 @@
     // Greenhouse: the text under a question ("AI Policy") says what one agrees to.
     const more = /^question_/.test(e.id) && clean(document.getElementById(`${e.id}-description`)?.innerText);
     if (more && !f.full) f.full = `${f.label}: ${more}`.slice(0, 1500);
+    if (/^\s*(today|yesterday)\b.{0,12}\d:\d\d.*thinking\s*$/i.test(e.value || '')) f.empty = true;        // Apply Assist was read before it had written anything
     // "If you answered Yes, ...": what the question before it was answered with.
-    if (/^if you (answered|selected|said)\b/i.test(f.label)) f.before = clean(e.closest('.field-wrapper')?.previousElementSibling?.querySelector('.select__single-value')?.innerText).slice(0, 160) || undefined;
+    if (/^if (you (answered|selected|said)|yes to the (above|previous|preceding) question)\b/i.test(f.label)) f.before = clean(e.closest('.field-wrapper')?.previousElementSibling?.querySelector('.select__single-value')?.innerText).slice(0, 160) || undefined;
     // Eightfold puts gender, race and orientation under one and the same heading: the choices say which it is.
     if (/^self-id questions$/i.test(f.label) && f.options) f.label += ': ' + (f.options.some(o => /^(wo)?man$/i.test(o)) ? 'gender' : f.options.some(o => /^white\b/i.test(o)) ? 'race and ethnicity' :
       f.options.some(o => /^heterosexual\b/i.test(o)) ? 'sexual orientation' : 'other');
@@ -315,5 +345,5 @@
   }
   return { url: location.href.slice(0, 200), title: document.title.slice(0, 100),
     fields: fields.map((f, i) => ({ i, kind: f.kind, label: f.label, full: f.full, required: f.required, empty: f.empty,
-      options: f.options, before: f.before, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, city: f.city, street: f.street, long: f.long, letters: f.letters, swap: f.swap, fresh: f.fresh, day: f.day, split: f.split, national: f.national, town: f.town, listed: f.listed, words: f.words, inputType: f.inputType })).slice(0, 120) };
+      options: f.options, before: f.before, parts: f.parts, near: f.near, value: f.value, search: f.search, resume: f.resume, cover: f.cover, terms: f.terms, suggest: f.suggest, city: f.city, street: f.street, long: f.long, letters: f.letters, swap: f.swap, fresh: f.fresh, day: f.day, split: f.split, national: f.national, of: f.of, past: f.past, spot: f.spot, unit: f.unit, chosen: f.chosen, town: f.town, listed: f.listed, words: f.words, inputType: f.inputType })).slice(0, 300) };
 }

@@ -84,6 +84,57 @@ async def account_link(cdp, scripts, site: str, context_id: str | None, *, old: 
     return ""
 
 
+PAYCOM_SUBJECT = "password setup"     # "<company> Password setup"; a "Password Reset Request" does not count
+
+
+async def paycom_link(cdp, scripts, key: str, context_id: str | None, *, tries: int = 4, sleep=asyncio.sleep) -> str:
+    """The "create a password" link Paycom mailed for this employer's portal (``key``); "" = none. Never logged."""
+    tids = outlook_targets(await cdp.targets(), context_id)
+    if not tids:
+        return ""
+    link = ""
+    async with Page(cdp, tids[0], scripts=scripts) as p:
+        await p.front()
+        await _awake(p)                              # else the rows further down stay blank
+        at, now = urlparse(await p.url()), await p.run("paycom-mail", key, PAYCOM_SUBJECT) or {}
+        if now.get("link"):
+            return str(now["link"])                  # that mail is open already
+        if not at.path.startswith("/mail/inbox") or not now.get("rows"):         # another folder, or a list that lost its text in the background
+            await p.goto(f"https://{at.hostname}/mail/inbox")
+            await sleep(6)
+        opened: set[str] = set()
+        for n in range(tries):
+            if n:
+                await sleep(5)
+            for tab in ("", "other", "focused"):
+                if tab and not (await p.click(css="[role=tab]", text=f"^{tab}$", settle=2)).get("clicked"):
+                    continue
+                for look in range(6):                # down the list, which holds only the mails on screen
+                    if look:
+                        await p.run("paycom-mail", key, PAYCOM_SUBJECT, "more")
+                        await sleep(2.5)
+                    row = next((r for r in (await p.run("paycom-mail", key, PAYCOM_SUBJECT) or {}).get("rows") or [] if r["id"] not in opened), None)
+                    if not row:
+                        continue
+                    opened.add(row["id"])
+                    await p.run("paycom-mail", key, PAYCOM_SUBJECT, row["id"])
+                    await sleep(1)
+                    row = next((r for r in (await p.run("paycom-mail", key, PAYCOM_SUBJECT) or {}).get("rows") or [] if r["id"] == row["id"]), row)
+                    await p.click_at(row["x"], row["y"])
+                    await sleep(3)
+                    link = str((await p.run("paycom-mail", key, PAYCOM_SUBJECT) or {}).get("link") or "")
+                    if link:
+                        break
+                    await p.goto(f"https://{at.hostname}/mail/inbox")            # another employer's: in a narrow window it hides the list
+                    await sleep(5)
+                if link:
+                    break
+            if link:
+                break
+        await p.click(css="[role=tab]", text="^focused$")
+    return link
+
+
 async def _code_look(p: Page, company: str, old: str, sleep) -> dict:
     """The newest code mail in Outlook's Focused or Other list; {} = none but ``old``. Its list stays open."""
     for tab in ("", "other", "focused"):             # "" = the list on screen now

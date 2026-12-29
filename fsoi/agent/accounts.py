@@ -1,4 +1,4 @@
-"""Accounts the agent makes for a person on employers' Workday and SuccessFactors sites (``create_accounts = true`` in the facts).
+"""Accounts the agent makes for a person on employers' Workday, SuccessFactors and Paycom sites (``create_accounts = true`` in the facts).
 
 One random password per site. It is kept in Windows Credential Manager under ``FSOI:<person>:<site>`` and nowhere else:
 never in a log, a card, the hub or a file. ``accounts.json`` holds only site, state and failed sign-ins.
@@ -37,6 +37,13 @@ def sf_site(url: str) -> str | None:
     u = urlparse(url or "")
     name, company = (u.hostname or "").lower(), (parse_qs(u.query).get("company") or [""])[0]
     return f"{name}/{company}" if u.scheme == "https" and SF_RE.match(name) and re.fullmatch(r"[A-Za-z0-9_-]{2,40}", company) else None
+
+
+def pc_site(url: str) -> str | None:
+    """Paycom (user, 2026-12-28): one host for all employers; the long key in the path tells them apart."""
+    u = urlparse(url or "")
+    m = re.search(r"/portal/([0-9a-f]{32})(/|$)", u.path, re.I)
+    return f"www.paycomonline.net/{m[1].lower()}" if m and u.scheme == "https" and u.hostname == "www.paycomonline.net" else None
 
 
 def new_password(length: int = 20) -> str:

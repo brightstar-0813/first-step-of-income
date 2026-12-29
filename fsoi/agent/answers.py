@@ -131,7 +131,7 @@ OWN_WORDS_RE = re.compile(r"\b(without|not|don.?t|never|avoid|refrain from|no)\b
                           r"\b(answers?|responses?)\b.{0,60}\b(without|not|don.?t|no)\b.{0,40}\b(a\.?i\.?|chat ?gpt|llms?)\b", re.I)
 
 
-IF_YES_RE = re.compile(r"^\W*if you (answered|selected|said)\b.*\bnot applicable\b.{0,20}\bn/?a\b", re.I | re.S)
+IF_YES_RE = re.compile(r"^\W*if you (answered|selected|said)\b.*\bnot applicable\b.{0,20}\bn/?a\b|^\W*if yes to the (above|previous|preceding) question\b", re.I | re.S)
 
 
 # Apply Assist talking about the resume or its own gaps instead of answering: nothing an employer may ever read.
@@ -454,6 +454,17 @@ def lives_elsewhere(text: str, at: dict) -> bool:
     return bool(named) and all(a in US_STATES and a != at["abbr"] for a in named) and not re.search(r"\b(relocat\w*|willing|within|or remote)\b", text, re.I)
 
 
+OTHERS_RE = re.compile(r"\b(city|municipality|state|province|region|zip|postal|county|country|street|address|phone|e-?mail|name)\b", re.I)
+HERE_RE = re.compile(r"\W*(are|do) you (currently |presently |now )?(live|living|reside|residing|located|based) in (the )?(united states|u\.?s\.?a?\.?)( of america)?( at present| currently| now| today)?\W*(required)?\W*$", re.I)
+
+
+def lives_in_us(text: str, at: dict) -> str:
+    """"Are you living in the United States at present?" and nothing else asked with it. "" = another question, or no country known."""
+    if not at.get("country") or not HERE_RE.match(text):
+        return ""
+    return "yes" if at["country"] == "United States" else "no"
+
+
 def apply_where(options: list[str], at: dict) -> int | None:
     """Which of the job's locations to apply for: the person's own city, else the one remote choice."""
     own = location_choice(options, at)
@@ -599,7 +610,14 @@ class Answerer:
         if re.search(r"\b(base (pay|salary)|on.target earnings|ote)\b", full, re.I) and re.search(r"\breflects?\b", full, re.I):
             hit = [i for i in real if re.search(r"\bbase\b", options[i], re.I) and not re.search(r"\b(on.target|ote|bonus|commission)\b", options[i], re.I)]
             return hit[0] if len(hit) == 1 else None         # the facts name a yearly base salary
+        if re.search(r"\b(type of employment|employment type)\b.{0,20}\b(desired|preferred|seeking|sought|looking)\b", full, re.I):
+            hit = [i for i in real if re.fullmatch(r"full time( employment)?", norm(options[i]))]
+            return hit[0] if len(hit) == 1 else None
         yes = [i for i in real if norm(options[i]) == "yes"]
+        # "Is your desired compensation range between $200,000 - $260,000?": what is asked for is the lowest pay the job names.
+        if len(yes) == 1 and re.search(r"\b(desired|expected) (salary|pay|compensation)( range)? (is )?(between|within|in)\b", full, re.I) and (low := posted_salary_floor(full)):
+            least = int(self.facts.get("salary_year") or DEFAULT_SALARY_YEAR)
+            return yes[0] if low["per"] == "year" and low["value"] >= least else None
         if len(yes) == 1 and (re.search(r"\baccept the (listed|posted|stated|advertised) (salary|pay|compensation) range\b", full, re.I)
                               or re.search(r"\bin.?person interview\b.{0,80}\btravel\b", full, re.I)):
             return yes[0]
@@ -637,6 +655,24 @@ class Answerer:
         key = next((k for rx, k in ((r"(from|start|first)\b", "start"), (r"(to|end|last)\b", "end"), (r"school|university|college", "school"),
                                     (r"degree", "degree"), (r"field of study|major", "major")) if re.match(rx, what, re.I)), None)
         return same[0].get(key) or None if len(same) == 1 and key else None
+
+    def spot(self, f: dict) -> str | None:
+        """City, state or ZIP of an employer or school from the user's answers. The box is called "ZIP / Postal Code" until the entry
+        has a country, then "ZIP Code"."""
+        names = {"city": "City / Municipality", "state": "State / Province / Region", "zipcode": "ZIP / Postal Code"}
+        name = names.get(f.get("spot") or "")
+        return self.facts.saved.get(norm(f"{f['of']}: {name}")) if name else None
+
+    def past_date(self, f: dict, first: int = 1) -> str | None:
+        """Month, day or year of a job or school as the resume has it. Paycom reads "November 2024" as 10/31/2024. Schools stand in the
+        resume's order, the first as number ``first``. None = not clear which one it is."""
+        at, pr = f["past"], self.facts.data.get("profile") or {}
+        if at["work"]:
+            same = [x for x in pr.get("jobs") or [] if norm(x["company"]) == norm(f["of"]) and norm(x["title"]) == norm(at.get("title") or "")]
+        else:
+            same = [x for x in (pr.get("schools") or [])[max(at["n"] - first, 0):][:1] if norm(x["school"]) == norm(f["of"])]
+        day = same[0].get(at["part"]) if len(same) == 1 else None
+        return dict(zip(("month", "day", "year"), day.split("/")))[at["unit"]] if day and day.count("/") == 2 else None
 
     def listed(self, f: dict, today: datetime | None = None) -> str | None:
         """Taleo's lists start empty, so entry N is the Nth job or school of the resume, the newest first. None = not known;
@@ -745,7 +781,7 @@ class Answerer:
         """A question that wants sentences, answered with a few words."""
         label = f.get("label") or ""
         return f.get("kind") == "textarea" and 0 < (f.get("words") or 0) < 6 and bool(re.match(
-            r"\W*(why|describe|tell us|explain|walk us through)\b", label, re.I)) and norm(label) not in self.facts.saved and not self.facts.qa(label)
+            r"\W*(why|describe|tell us|explain|walk us through|please indicate (your )?education)\b", label, re.I)) and norm(label) not in self.facts.saved and not self.facts.qa(label)
 
     def only_user(self, f: dict) -> bool:
         """A statement about AI in this very application, or words only the user can write, that the user has not answered yet."""
@@ -770,6 +806,15 @@ class Answerer:
         kind = f.get("kind")
         options = f.get("options") or []
         cat, full = classify(label), f.get("full") or label
+        if f.get("of") and OTHERS_RE.search(label.split(": ", 1)[-1]):
+            own = self.facts.saved.get(norm(label)) or self.spot(f)      # an employer's, school's or reference's address: never the person's own
+            idx = pick_option(options, own) if own and options else None
+            return Answer(options[idx] if options else own, "you", idx) if own and (idx is not None or not options) else Ask("where this was is not in the person's facts", "identity")
+        if f.get("unit") and self.facts.saved.get(norm(label)) is None:
+            now = datetime.now()                     # "Date available for employment?": the facts say from now on
+            if re.match(r"\W*(date (you are |you're )?available|(earliest |available |desired )?start(ing)? date|when (can|could) you start|today.?s date)\b", full, re.I):
+                return Answer({"month": f"{now:%m}", "day": f"{now:%d}", "year": f"{now:%Y}"}[f["unit"]], "standard")
+            return Ask("a date that is not in the person's facts")
         if "?" not in full and cat != "sms" and AGREEMENT_RE.search(full):
             cat = "agreement"                        # said further down in a long statement
         if cat == "unknown" and kind == "radio" and re.match(r"\W*(are you (currently )?(subject to|bound by)|do you have an(y)? agreements? in place)\b", full, re.I) and classify(full) == "noncompete":
@@ -802,6 +847,10 @@ class Answerer:
             yes = [i for i, o in enumerate(options) if norm(o) == "yes"]
             if len(yes) == 1:
                 return Answer(options[yes[0]], "facts", yes[0])
+        if options and self.facts.saved.get(norm(label)) is None and (us := lives_in_us(full, self.facts.place())):
+            hit = [i for i, o in enumerate(options) if norm(o) == us]
+            if len(hit) == 1:
+                return Answer(options[hit[0]], "facts", hit[0])
         if options and self.facts.saved.get(norm(label)) is None and lives_elsewhere(full, self.facts.place()) and {"yes", "no"} == {norm(o) for o in options}:
             no = [norm(o) for o in options].index("no")
             return Answer(options[no], "facts", no)
@@ -829,6 +878,9 @@ class Answerer:
             return Answer(options[said], "standard", said)
         if f.get("before") and re.match(r"\W*no\b", f["before"], re.I) and IF_YES_RE.search(full) and kind in ("text", "textarea"):
             return Answer("N/A", "standard")         # it only asks for more when the question before it was answered with Yes
+        if kind in ("text", "textarea") and re.search(r"\bgovernment official mentioned above\b", full, re.I) \
+                and any("government official" in q and norm(a) == "no" for q, a in self.facts.saved.items()):
+            return Answer("N/A", "standard")         # there is none
         means = applying_means(full) if self.facts.data.get("accept_agreements") is True and self.facts.saved.get(norm(label)) is None else None
         if means and options and (kind != "checkbox" or len(options) == 1):
             idx = pick_option(options, "No") if means == "no" else 0 if kind == "checkbox" else accept_choice(options)

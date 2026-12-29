@@ -59,10 +59,14 @@
   const says = (b, re) => vis(b) && re.test((b.innerText || b.value || '').trim());
   const guest = all('a,button').some(b => says(b, /\b(as (a )?guest|without (an account|(signing|logging) in|registering))\b/i));
   const asGuest = (!inputs.length && all('button,a,[role=button]').some(b => says(b, /^(apply|continue) (without (an )?account|as (a )?guest)$/i))) || undefined;
+  // Paycom: "Apply" opens a box for name, e-mail and phone; its "Continue To Application" needs no account, whatever the page's head offers.
+  const pay = /(^|\.)paycomonline\.net$/i.test(location.hostname), payBox = pay && all('button').some(b => says(b, /^continue to application$/i));
+  const applyBox = (pay && !inputs.length && all('button').some(b => says(b, /^apply$/i))) || undefined;
+  const trackBox = (pay && !inputs.length && all('button').some(b => says(b, /^track application$/i))) || undefined;       // begun or sent before
   const login = !guest && inputs.length > 0 && inputs.length <= 4 && all('form').some(f =>
     inputs.some(e => f.contains(e)) && [...f.querySelectorAll('button,input[type=submit]')].some(b => says(b, /^(log ?in|sign ?in)$/i)));
   // Workday (Etsy) first asks how to sign in: Apple, Google, LinkedIn or e-mail. There is no box to fill in yet.
-  const account = login || all('#fbclc_createAccountButton').some(vis) || all('[data-automation-id="SignInWithEmailButton"]').some(vis) || /\/(sign-?up|register|registration|create-?account|onboarding|my-profile)(\/|$)/i.test(location.pathname) ||
+  const account = payBox || applyBox || trackBox ? undefined : login || all('#fbclc_createAccountButton').some(vis) || all('[data-automation-id="SignInWithEmailButton"]').some(vis) || /\/(sign-?up|register|registration|create-?account|onboarding|my-profile)(\/|$)/i.test(location.pathname) ||
     (inputs.length > 0 && inputs.length <= 8 && all('button,input[type=submit]').some(b => vis(b) &&
       /^(create (an |my |your )?account|sign up|register)$/i.test((b.innerText || b.value || '').trim()))) || undefined;
   // Himalayas is a job board: its job page only leads to the employer's form ("I'm ready to apply", after Apply now).
@@ -120,7 +124,10 @@
   // Workday keeps the files of an earlier visit, and each visit uploads the resume again.
   const files = all('[data-automation-id="file-upload-item"]').map(e => (e.querySelector('[data-automation-id="file-upload-item-name"]')?.innerText || '').trim());
   const sameFiles = files.length > 1 && files[0] && files.every(n => n === files[0]) ? { name: files[0], n: files.length } : undefined;
-  return { sameFiles, closed, errors, url: location.href.slice(0, 150), inputs: inputs.length, asGuest, account, phoneCheck, resumeAsk: (!!document.querySelector('.upload-resume-dropzone') && all('[role=dialog] button').some(b => vis(b) && /^i acknowledge$/i.test((b.innerText || '').trim()))) || undefined, cookieBar: all('#onetrust-banner-sdk').some(vis) || all('#onetrust-banner-sdk button').some(vis) || undefined, board, follow, title: document.title.slice(0, 80),
+  // Paycom lists what it misses at the very end: "1 Error Personal Information - Referral Source".
+  const payErr = pay && document.body.innerText.replace(/\s+/g, ' ').match(/\b\d+ Errors? ((Personal Information|Education|Employment|(Professional|Personal) References?|Questions|Authorization|Voluntary)\b.{0,300})$/);
+  if (payErr) errors.push(payErr[1]);
+  return { sameFiles, closed, errors, url: location.href.slice(0, 150), inputs: inputs.length, asGuest, applyBox, trackBox, account, phoneCheck, resumeAsk: (!!document.querySelector('.upload-resume-dropzone') && all('[role=dialog] button').some(b => vis(b) && /^i acknowledge$/i.test((b.innerText || '').trim()))) || undefined, cookieBar: all('#onetrust-banner-sdk').some(vis) || all('#onetrust-banner-sdk button').some(vis) || undefined, board, follow, title: document.title.slice(0, 80),
     emptyRequired: [...new Set(empty.map(lab))].slice(0, 30),
     panel: document.querySelector('[data-brightstar-autofill-panel]')?.innerText.slice(0, 800),
     captcha: kinds.length > 0, captchaSolved: solved.length > 0 || undefined,

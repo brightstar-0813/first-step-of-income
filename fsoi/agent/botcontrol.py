@@ -52,6 +52,8 @@ BOT_SETTINGS = {
 # The bot re-reads the engine in the middle of a job, and the source filter rebuilds the queue.
 _IDLE_ONLY = ("engine", "filter")
 _TEMPLATE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
+# "Today 7:43 AM ThinkingThinking": the bot copied the chat before the answer was there.
+UNWRITTEN_RE = re.compile(r"^\s*(today|yesterday)\b.{0,12}\d:\d\d|thinking\W*$", re.I)
 _BUSY = re.compile(r"^(Loading jobs from sheet|Refreshing CSV|Parsing CSV|Checking Google Sheet|"
                    r"Google Sheet not configured|Sheet duplicate check failed)")
 _LOADED = re.compile(r"^(Loaded \d|Sheet \(.*rows|Refreshed|Pinned CSV unchanged|CSV unchanged|No CSV changes|Refresh done)")
@@ -150,9 +152,9 @@ class BotControl:
                     await asyncio.sleep(2)
                     waited += 2
                     st = await p.run("assist-state") or {}
-                    if not st.get("busy"):
+                    if not st.get("busy") and not UNWRITTEN_RE.search(str(st.get("answer") or "")):
                         break
-                answer = "" if st.get("busy") or norm(st.get("question") or "") != norm(ask) else str(st.get("answer") or "")
+                answer = "" if st.get("busy") or UNWRITTEN_RE.search(str(st.get("answer") or "")) or norm(st.get("question") or "") != norm(ask) else str(st.get("answer") or "")
             finally:
                 await p.click(css="#customQaClear")
         last = norm(str((await self.extra(person)).get("lastCompany") or ""))
