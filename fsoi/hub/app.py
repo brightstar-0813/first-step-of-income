@@ -123,6 +123,13 @@ def create_app(db: HubDB, admin_key: str = "", require_key: bool = False) -> Fas
         require_admin(request)
         return hub.db.tasks(status, min(limit, 500))
 
+    @app.post("/api/tasks/clear")
+    async def clear_tasks(request: Request):
+        require_admin(request)
+        require_user_intent(request)
+        kinds = (await request.json()).get("kinds")
+        return {"cleared": hub.db.clear_tasks([str(k) for k in kinds][:10] if isinstance(kinds, list) else None)}
+
     @app.post("/api/devices/{device_id}/tasks/{task_id}/answer")
     async def answer(device_id: str, task_id: str, request: Request):
         require_admin(request)

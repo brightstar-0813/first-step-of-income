@@ -136,3 +136,16 @@ def test_agent_reconnects_over_a_dead_connection(setup):
         ws.send_text(P.make(P.HELLO, device_id=dev, token=token, version=P.VERSION, agent_version="t"))
         assert P.parse(ws.receive_text())["type"] == P.WELCOME
         assert not isinstance(client.app.state.hub.agents[dev], Dead)
+
+
+def test_finished_tasks_are_cleared_and_open_ones_never(setup):
+    db, _, client = setup
+    for i in range(1, 9):
+        db.save_task("vps-1", {"id": f"Q{i}", "kind": "mail" if i == 8 else "question", "status": "open" if i == 1 else "done", "created": float(i)})
+    ids = lambda q="": [t["id"] for t in client.get(f"/api/tasks{q}").json()]
+    assert ids("?limit=3") == ["Q1", "Q8", "Q7"]     # the oldest, but open: always there
+    assert client.post("/api/tasks/clear", json={}).status_code == 403
+    go = {"X-FSOI-Intent": "user"}
+    assert client.post("/api/tasks/clear", json={"kinds": ["mail"]}, headers=go).json() == {"cleared": 1} and "Q8" not in ids()
+    assert client.post("/api/tasks/clear", json={}, headers=go).json() == {"cleared": 6} and ids() == ["Q1"]
+    assert len(ids("?status=cleared")) == 7          # nothing is deleted

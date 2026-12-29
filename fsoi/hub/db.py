@@ -96,13 +96,21 @@ class HubDB:
                 (device_id, str(task["id"]), task.get("person"), task.get("kind"), task.get("status"),
                  task.get("created") or time.time(), time.time(), json.dumps(task)))
 
+    def clear_tasks(self, kinds: list[str] | None = None) -> int:
+        """Take the finished tasks off the list. They stay in the database; open ones are never touched."""
+        where, args = "status NOT IN ('open','cleared')", tuple(kinds or ())
+        if args:
+            where += f" AND kind IN ({','.join('?' * len(args))})"
+        with self._lock:
+            cur = self._con.execute(f"UPDATE tasks SET status='cleared' WHERE {where}", args)
+            self._con.commit()
+            return cur.rowcount
+
     def tasks(self, status: str | None = None, limit: int = 200) -> list[dict]:
-        sql = "SELECT device_id, task FROM tasks"
-        args: tuple = ()
-        if status:
-            sql += " WHERE status=?"
-            args = (status,)
-        sql += " ORDER BY created DESC LIMIT ?"
+        """Newest first, the open ones before all others: no limit may hide a question. Cleared ones only when asked for."""
+        sql = "SELECT device_id, task FROM tasks WHERE " + ("status=?" if status else "status<>'cleared'")
+        args: tuple = (status,) if status else ()
+        sql += " ORDER BY status='open' DESC, created DESC LIMIT ?"
         out = []
         for r in self._q(sql, args + (limit,)):
             t = json.loads(r["task"])

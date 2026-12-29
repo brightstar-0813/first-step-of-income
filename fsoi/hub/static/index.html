@@ -489,6 +489,7 @@ function answerField(t, f, i) {
     : `<input class="input" ${at} value="${esc(v)}" placeholder="${f.kind === "combobox" ? "The choice, as the list shows it (Yes, No…)" : f.kind === "date" ? "MM/DD/YYYY" : ""}">`;
   return `<label style="display:grid;gap:4px"><span style="font-size:13px;font-weight:600">${esc(f.full || f.label)}</span>${f.draft ? `<span class="muted" style="font-size:12px">Draft written by Apply Assist. Correct it or delete it if it is not true: it is sent under your name.</span>` : ""}${input}</label>`;
 }
+const plainNotice = t => t.kind === "notice" && !(t.options || []).length && !(t.fields || []).length;     // only tells something: nothing waits for an answer
 function taskItem(t, withScreen) {
   const open = t.status === "open";
   const opts = (t.options || []).map(o => `<button class="btn sm" data-answer="${esc(o)}" data-tid="${esc(t.id)}" data-dev="${esc(t.device_id)}">${esc(ROW_LABEL[o] || o)}</button>`).join("");
@@ -502,7 +503,7 @@ function taskItem(t, withScreen) {
     ${fields.length ? `<div style="display:grid;gap:10px;max-width:720px" data-fields="${esc(t.id)}">${fields.map((f, i) => answerField(t, f, i)).join("")}
         <div class="toolbar"><button class="btn sm primary" data-answers="${esc(t.id)}" data-dev="${esc(t.device_id)}">Save answers and finish the form</button>
           <span class="muted" style="font-size:12px">Saved on the device for ${esc(pretty(t.person))} and reused when the same question comes up.</span></div></div>` : ""}
-    ${open && row ? `<div class="answer">${screenBtn}${opts}</div>` : open ? `<div class="answer">${screenBtn}${opts}
+    ${open && plainNotice(t) ? `<div class="answer"><button class="btn sm" data-answer="Dismissed" data-tid="${esc(t.id)}" data-dev="${esc(t.device_id)}">Dismiss</button></div>` : open && row ? `<div class="answer">${screenBtn}${opts}</div>` : open ? `<div class="answer">${screenBtn}${opts}
         <input class="input" data-free="${esc(t.id)}" placeholder="Type an answer…" style="flex:1;min-width:180px">
         <button class="btn primary sm" data-answer-free="${esc(t.id)}" data-dev="${esc(t.device_id)}">Send</button></div>`
       : `<div class="muted">${esc(t.status)}${t.answer ? `: ${esc(t.answer)}` : ""}</div>`}</div>`;
@@ -510,10 +511,21 @@ function taskItem(t, withScreen) {
 
 function viewTasks(kinds) {
   const list = tasks.filter(t => !kinds || kinds.includes(t.kind));
-  const open = list.filter(t => t.status === "open"), done = list.filter(t => t.status !== "open").slice(0, 30);
-  return `<section class="panel"><div class="panel-h"><h2>Open</h2><span class="chip ${open.length ? "err" : "ok"}">${open.length}</span></div>
-      ${open.length ? open.map(t => taskItem(t, true)).join("") : `<div class="empty">Nothing waiting for you.</div>`}</section>` +
-    (done.length ? `<section class="panel"><div class="panel-h"><h2>Recent</h2></div>${done.map(t => taskItem(t)).join("")}</section>` : "");
+  const open = list.filter(t => t.status === "open"), done = list.filter(t => t.status !== "open"), notes = open.filter(plainNotice).length;
+  const o = taskCut(open, "open"), d = taskCut(done, "done");
+  return `<section class="panel"><div class="panel-h"><h2>Open</h2><span class="chip ${open.length ? "err" : "ok"}">${open.length}</span><div class="spacer"></div>
+      ${notes > 1 ? `<button class="btn sm" data-dismissall="${esc((kinds || []).join())}">Dismiss ${notes} notices</button>` : ""}</div>
+      ${open.length ? o.map(t => taskItem(t, true)).join("") : `<div class="empty">Nothing waiting for you.</div>`}${taskPager(open.length, "open")}</section>` +
+    (done.length ? `<section class="panel"><div class="panel-h"><h2>Recent</h2><span class="chip">${done.length}</span><div class="spacer"></div>
+      <button class="btn sm" data-cleartasks="${esc((kinds || []).join())}">Clear finished</button></div>${d.map(t => taskItem(t)).join("")}${taskPager(done.length, "done")}</section>` : "");
+}
+const taskPage = { open: 1, done: 1, size: 10 };
+function taskCut(list, which) {                        // the list got shorter: back to its last page
+  const { size } = taskPage, p = taskPage[which] = Math.min(Math.max(1, taskPage[which]), Math.max(1, Math.ceil(list.length / size)));
+  return list.slice((p - 1) * size, p * size);
+}
+function taskPager(total, which) {
+  return total > 10 ? pager({ page: taskPage[which], pages: Math.ceil(total / taskPage.size), total, size: taskPage.size }, `data-tasklist="${which}" data-taskpage`, 'data-tasksize="1"', [10, 25, 50], which === "open" ? "Open tasks, pages" : "Recent tasks, pages") : "";
 }
 
 // ---------- CAPTCHA screen ----------
@@ -718,13 +730,14 @@ function showBids() {                                  // redraw, but keep the c
   render(true);
   if (pos) { const el = document.getElementById("bidq"); if (el) { el.focus(); el.setSelectionRange(...pos); } }
 }
-function bidPager() {
-  const { page, pages, total, size } = bids, from = total ? (page - 1) * size + 1 : 0;
+const bidPager = () => pager(bids, "data-bidpage", 'id="bidsize"', [25, 50, 100], "Pages");
+function pager({ page, pages, total, size }, attr, sizeAttr, sizes, name) {
+  const from = total ? (page - 1) * size + 1 : 0;
   const nums = [...new Set([1, page - 1, page, page + 1, pages])].filter(n => n >= 1 && n <= pages);
-  const go = (n, label, off, on) => `<button class="btn sm ${on ? "primary" : ""}" data-bidpage="${n}" ${off ? "disabled" : ""} ${on ? 'aria-current="page"' : ""} aria-label="${typeof label === "number" ? `Page ${label}` : label}">${label}</button>`;
+  const go = (n, label, off, on) => `<button class="btn sm ${on ? "primary" : ""}" ${attr}="${n}" ${off ? "disabled" : ""} ${on ? 'aria-current="page"' : ""} aria-label="${typeof label === "number" ? `Page ${label}` : label}">${label}</button>`;
   return `<div class="panel-b toolbar" style="border-top:1px solid var(--line)"><span class="muted" style="font-size:12.5px">${from}–${Math.min(page * size, total)} of ${total}</span>
-    <label class="muted" style="font-size:12.5px;margin-left:10px">Rows <select class="input" id="bidsize" style="padding:2px 6px">${[25, 50, 100].map(n => `<option ${n === size ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-    <div style="flex:1"></div><nav class="toolbar" aria-label="Pages">${go(page - 1, "Previous", page <= 1)}${nums.map((n, i) => (i && n - nums[i - 1] > 1 ? `<span class="muted">…</span>` : "") + go(n, n, false, n === page)).join("")}${go(page + 1, "Next", page >= pages)}</nav></div>`;
+    <label class="muted" style="font-size:12.5px;margin-left:10px">Rows <select class="input" ${sizeAttr} style="padding:2px 6px">${sizes.map(n => `<option ${n === size ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+    <div style="flex:1"></div><nav class="toolbar" aria-label="${name}">${go(page - 1, "Previous", page <= 1)}${nums.map((n, i) => (i && n - nums[i - 1] > 1 ? `<span class="muted">…</span>` : "") + go(n, n, false, n === page)).join("")}${go(page + 1, "Next", page >= pages)}</nav></div>`;
 }
 function viewBids() {
   if (!devices.length) return `<div class="panel"><div class="empty">No devices.</div></div>`;
@@ -844,7 +857,7 @@ function render(force) {
 }
 
 async function load() {
-  try { [devices, tasks, events] = await Promise.all([api("/api/devices"), api("/api/tasks"), api("/api/events?limit=300")]); }
+  try { [devices, tasks, events] = await Promise.all([api("/api/devices"), api("/api/tasks?limit=500"), api("/api/events?limit=300")]); }
   catch (e) { if (key) toast(e.message, true); return false; }
   render(true);
   return true;
@@ -887,6 +900,23 @@ document.addEventListener("click", async e => {
   if (ds.bidstatus !== undefined) return loadBids({ status: ds.bidstatus, page: 1 });
   if (ds.bidpage) return loadBids({ page: Number(ds.bidpage) });
   if (ds.bidreload) return loadBids({});
+  if (ds.taskpage) { taskPage[ds.tasklist] = Number(ds.taskpage); return render(true); }
+  if (ds.cleartasks !== undefined) {
+    if (!(await ask("Clear the finished tasks?", "They disappear from this list for good. Open tasks and Bid Tracking stay as they are.", { ok: "Clear finished" }))) return;
+    b.disabled = true;
+    try { const r = await api("/api/tasks/clear", { kinds: ds.cleartasks ? ds.cleartasks.split(",") : null }); toast(`${r.cleared} finished task${r.cleared === 1 ? "" : "s"} cleared`); }
+    catch (err) { b.disabled = false; return toast(/^(404|405)|not (found|allowed)/i.test(err.message) ? "The hub needs a restart to load this." : err.message, true); }
+    return load();
+  }
+  if (ds.dismissall !== undefined) {
+    const kinds = ds.dismissall ? ds.dismissall.split(",") : null, list = tasks.filter(t => t.status === "open" && plainNotice(t) && (!kinds || kinds.includes(t.kind)));
+    b.disabled = true;
+    for (const t of list) {
+      try { await api(`/api/devices/${encodeURIComponent(t.device_id)}/tasks/${encodeURIComponent(t.id)}/answer`, { answer: "Dismissed" }); }
+      catch (err) { toast(`${t.id}: ${err.message}`, true); break; }
+    }
+    return load();
+  }
   if (ds.orch) {
     if (ds.mode === "drive" && !(await ask(`Let the agent drive ${pretty(ds.orch)}?`,
         "It starts the batch by itself while jobs are pending (until you press Pause or Stop), works on every form the bot couldn't finish, submits only if Allow auto submit is on, and asks you only what it can't know. Your answers are saved and reused.", { ok: "Enable drive" }))) return;
@@ -901,7 +931,7 @@ document.addEventListener("click", async e => {
     const args = { ...JSON.parse(ds.args || "{}"), ...(ds.person ? { person: ds.person } : {}) };
     const res = await cmd(ds.dev, ds.cmd, args, null, !!ds.quiet);
     b.disabled = false;
-    if (res && ds.cmd === "mail.scan") { toast(`Mail scan: ${JSON.stringify(res).slice(0, 200)}`); tasks = await api("/api/tasks"); render(true); }
+    if (res && ds.cmd === "mail.scan") { toast(`Mail scan: ${JSON.stringify(res).slice(0, 200)}`); tasks = await api("/api/tasks?limit=500"); render(true); }
     if (res && ds.cmd === "bot.load_jobs") toast(res.status);
     if (res && ds.cmd !== "refresh") cmd(ds.dev, "refresh", {}, null, true);
     return;
@@ -1029,6 +1059,7 @@ document.addEventListener("click", async e => {
 });
 
 document.addEventListener("change", e => {
+  if (e.target.dataset.tasksize) { taskPage.size = Number(e.target.value); taskPage.open = taskPage.done = 1; return render(true); }
   if (e.target.id === "bidsize") { const size = Number(e.target.value); e.target.blur(); return loadBids({ size, page: 1 }); }
   if (e.target.id === "biddev") { const dev = e.target.value; e.target.blur(); bids = null; return loadBids({ dev, person: "", page: 1 }); }
   if (e.target.dataset.cappick) { capPick[e.target.dataset.cappick] = e.target.value; e.target.blur(); return render(true); }
