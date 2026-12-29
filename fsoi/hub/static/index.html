@@ -126,6 +126,17 @@
   .tail { white-space: pre-wrap; font-size: 12px; max-height: 14rem; overflow: auto; margin: 0; background: var(--panel-2);
           border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
 
+  /* bid tracking: one line per cell, the full text in a tooltip */
+  .bids table { min-width: 940px; }
+  .bids th, .bids .nw { white-space: nowrap; overflow-wrap: normal; }
+  .bids .cut { max-width: 0; }
+  .bids .cut > .one { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bids .sub { font-size: 11.5px; margin-top: 3px; color: var(--muted); }
+  .bids a { color: var(--accent); }
+  #tip { position: fixed; z-index: 60; max-width: min(440px, calc(100vw - 24px)); background: var(--text); color: var(--bg); border-radius: 8px;
+         padding: 8px 11px; font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; box-shadow: var(--shadow); pointer-events: none; }
+  #tip[hidden] { display: none; }
+
   /* tasks */
   .task { border-top: 1px solid var(--line); padding: 14px 16px; display: grid; gap: 8px; }
   .task:first-child { border-top: 0; }
@@ -164,6 +175,7 @@
 <body>
 <div id="root"></div>
 <div id="toasts" role="status" aria-live="polite"></div>
+<div id="tip" role="tooltip" hidden></div>
 <dialog id="confirm"><form method="dialog">
   <div class="d-b"><h3 id="c-title">Confirm</h3><div id="c-text" class="muted"></div></div>
   <div class="d-f"><button class="btn" value="no">Cancel</button><button class="btn primary" id="c-ok" value="yes">Confirm</button></div>
@@ -673,7 +685,7 @@ function viewCaptures() {
 const BID_ST = { applied: ["Applied", "ok"], waiting: ["Needs attention", "warn"], working: ["In progress", "info"], ready: ["Resume ready", "info"],
   pending: ["Pending", ""], failed: ["Failed", "err"], skipped: ["Skipped", ""], closed: ["Job closed", ""], removed: ["Not applied", ""] };
 const bidQ = { dev: "", person: "", q: "", status: "", page: 1, size: 25 };
-let bids = null, bidErr = "", bidBusy = false, bidSeq = 0, bidTimer = 0;
+let bids = null, bidErr = "", bidBusy = false, bidSeq = 0, bidTimer = 0, bidShown = "";
 
 async function loadBids(patch) {
   Object.assign(bidQ, patch || {});
@@ -698,6 +710,9 @@ async function loadBids(patch) {
 }
 function showBids() {                                  // redraw, but keep the cursor in the search box
   if (tab !== "bids" || !document.getElementById("view")) return;
+  const now = JSON.stringify([bids, bidErr, bidBusy, bidQ, devices.length]);
+  if (now === bidShown && document.querySelector(".bids")) return;                   // nothing new: an open tooltip stays
+  bidShown = now;
   const a = document.activeElement, pos = a?.id === "bidq" ? [a.selectionStart, a.selectionEnd] : null;
   if (pos) bidQ.typed = a.value;
   render(true);
@@ -721,9 +736,9 @@ function viewBids() {
   const href = u => /^https?:\/\//i.test(u || "") ? u : "";
   const row = r => { const [label, cls] = BID_ST[r.status] || [r.status, ""], u = href(r.url), name = r.title || "Title not recorded";
     return `<tr><td><b>${esc(r.company || "—")}</b>${r.location ? `<div class="muted" style="font-size:11.5px">${esc(r.location)}</div>` : ""}</td>
-      <td>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">${esc(name)}</a>` : esc(name)}${r.salary ? `<div class="muted" style="font-size:11.5px">${esc(r.salary)}</div>` : ""}</td>
-      <td><span class="chip ${cls}"><i></i>${esc(label)}</span>${r.note ? `<div class="muted" style="font-size:11.5px;margin-top:3px" title="${esc(r.note)}">${esc(r.note.length > 110 ? r.note.slice(0, 110) + "…" : r.note)}</div>` : ""}</td>
-      <td>${esc(r.source || "—")}</td><td>${esc(r.score ?? "—")}</td><td style="white-space:nowrap">${r.at ? when(r.at) : "—"}</td></tr>`; };
+      <td class="cut">${u ? `<a class="one" data-tip href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>` : `<span class="one" data-tip tabindex="0">${esc(name)}</span>`}${r.salary ? `<div class="muted" style="font-size:11.5px">${esc(r.salary)}</div>` : ""}</td>
+      <td class="cut"><span class="chip ${cls}"><i></i>${esc(label)}</span>${r.note ? `<div class="one sub" data-tip tabindex="0">${esc(r.note)}</div>` : ""}</td>
+      <td class="nw">${esc(r.source || "—")}</td><td class="nw">${esc(r.score ?? "—")}</td><td class="nw">${r.at ? when(r.at) : "—"}</td></tr>`; };
   return `<div class="toolbar" role="group" aria-label="Profile" style="margin-bottom:14px">${bids.people.map(p =>
       `<button class="btn ${p.person === bids.person ? "primary" : ""}" data-bidperson="${esc(p.person)}" aria-pressed="${p.person === bids.person}">${esc(pretty(p.person))} · ${p.applied} of ${p.total} applied</button>`).join("")}<div style="flex:1"></div>${devs}</div>
     <div class="kpis">${k("Applied today", bids.today)}${k("Applied, last 7 days", bids.week)}${k("Applied in total", me.applied ?? 0)}${k("All jobs", me.total ?? 0)}</div>
@@ -731,7 +746,7 @@ function viewBids() {
       <input class="input" id="bidq" type="search" placeholder="Search company, title, location, source…" aria-label="Search bids" value="${esc(bidQ.typed ?? bidQ.q)}" style="width:min(320px,100%)">
       <button class="btn sm" data-bidreload="1">Reload</button></div>
     <div class="panel-b toolbar" role="group" aria-label="Status" style="border-bottom:1px solid var(--line)">${tab_("", "All", all)}${Object.entries(BID_ST).filter(([s]) => by[s] || bidQ.status === s).map(([s, [l]]) => tab_(s, l, by[s] || 0)).join("")}</div>
-    ${bids.rows.length ? `<div class="tbl-wrap"><table><thead><tr><th>Company</th><th>Job</th><th>Status</th><th>Source</th><th>ATS score</th><th>Date</th></tr></thead><tbody>${bids.rows.map(row).join("")}</tbody></table></div>${bidPager()}`
+    ${bids.rows.length ? `<div class="tbl-wrap bids"><table><thead><tr><th style="width:18%">Company</th><th style="width:34%">Job</th><th style="width:34%">Status</th><th>Source</th><th>ATS score</th><th>Date</th></tr></thead><tbody>${bids.rows.map(row).join("")}</tbody></table></div>${bidPager()}`
       : `<div class="empty">${bidQ.q || bidQ.status ? "No bids match this search." : "No bids yet for this profile."}</div>`}</section>`;
 }
 
@@ -794,6 +809,21 @@ function viewEvents() {
       : `<div class="empty">No events match.</div>`}</section>`;
 }
 
+// ---------- tooltip ----------
+// [data-tip] = the element's own text, shown in full only while it is cut off. Mouse, keyboard focus and tap.
+function showTip(el) {
+  const tip = document.getElementById("tip");
+  if (!el || el.scrollWidth <= el.clientWidth) { tip.hidden = true; return; }
+  tip.textContent = el.textContent; tip.hidden = false;
+  const r = el.getBoundingClientRect(), h = tip.offsetHeight, w = tip.offsetWidth;
+  tip.style.left = `${Math.max(12, Math.min(r.left, innerWidth - w - 12))}px`;
+  tip.style.top = `${r.bottom + 6 + h > innerHeight ? Math.max(6, r.top - h - 6) : r.bottom + 6}px`;
+}
+for (const ev of ["mouseover", "focusin"]) document.addEventListener(ev, e => showTip(e.target.closest?.("[data-tip]")));
+document.addEventListener("focusout", () => showTip(null));
+document.addEventListener("scroll", () => showTip(null), true);
+document.addEventListener("keydown", e => { if (e.key === "Escape") showTip(null); });
+
 // ---------- render ----------
 const VIEWS = { devices: viewDevices, bids: viewBids, tasks: () => viewTasks(), screen: viewScreen, captures: viewCaptures, mail: viewMail, components: viewComponents, events: viewEvents };
 function render(force) {
@@ -809,7 +839,7 @@ function render(force) {
   }
   document.getElementById("title").textContent = TABS.find(t => t[0] === tab)[1];
   document.getElementById("top-actions").innerHTML = tab === "devices" ? `<span class="muted" style="font-size:12px">Updated ${new Date().toLocaleTimeString()}</span>` : "";
-  document.getElementById("view").innerHTML = VIEWS[tab]();
+  document.getElementById("view").innerHTML = VIEWS[tab](); showTip(null);
   if (tab === "screen") drawFrame();
 }
 
