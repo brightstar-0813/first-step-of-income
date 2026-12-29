@@ -109,6 +109,9 @@ def find_apply_target(targets: list[dict], extra: dict, extension_id: str) -> st
     return None
 
 
+QUIET_FOR = 5 * 60             # a tab that does not answer
+
+
 class Orchestrator:
     def __init__(self, agent):
         self.agent = agent
@@ -131,6 +134,7 @@ class Orchestrator:
         self.passed: set[tuple[str, int]] = set()    # rows the batch was sent past
         self.tab_seen: dict[tuple, int] = {}         # (person, row, tab) -> the Chrome connection it was last seen open in
         self.hold_done: set[tuple] = set()
+        self.quiet: dict[str, float] = {}            # tab that gave no answer -> not looked at again before this time
         self.clear: dict[str, int] = {}              # CAPTCHA card -> looks in a row without its challenge
 
     def _load(self) -> dict:
@@ -354,7 +358,22 @@ class Orchestrator:
                      options=ROW_OPTIONS if target else ["Skip row"], target=target, row=row, key=row_key(person, row),
                      fields=fields if target else None)
 
+    def _no_answer(self, target: str) -> None:
+        """One page that hangs must not hold up the other jobs: its tab is left alone for a while."""
+        self.quiet[target] = time.time() + QUIET_FOR
+        log.warning("tab %s does not answer: left alone for %d minutes", target[:8], QUIET_FOR // 60)
+
+    def _is_quiet(self, target: str) -> bool:
+        return self.quiet.get(target, 0) > time.time()
+
     async def _page_sent(self, target: str, *, strict: bool) -> bool:
+        try:
+            return await self._confirmed(target, strict=strict)
+        except TimeoutError:
+            self._no_answer(target)
+            return False
+
+    async def _confirmed(self, target: str, *, strict: bool) -> bool:
         async with Page(self.agent.cdp, target, scripts=self.agent.scripts) as p:
             res = await p.run("confirm-check") or {}
             if not res.get("confirmed") or not strict:
@@ -374,7 +393,7 @@ class Orchestrator:
         screen = getattr(self.agent, "screen", None)
         tabs = [(t, c["row"]) for c in cards for t in [c["target"], *self._opened_from(targets, c["target"])]]
         for target, row in tabs:
-            if target not in now or is_linkedin(now[target]):
+            if target not in now or is_linkedin(now[target]) or self._is_quiet(target):
                 continue
             if self.urls.get(target) == now[target] and not (screen and screen.target == target):
                 continue
@@ -547,10 +566,14 @@ class Orchestrator:
         sites = [t for t in self.agent.tasks.open(person) if str(t.get("key") or "").startswith(f"{person}:site:")
                  and self.last_batch.get(person) == "idle"]           # a running batch looks at its sites itself
         for c in self._cards(person) + sites:
-            if c["kind"] != "captcha" or c.get("target") not in here:
+            if c["kind"] != "captcha" or c.get("target") not in here or self._is_quiet(c["target"]):
                 continue
-            async with Page(self.agent.cdp, c["target"], scripts=self.agent.scripts) as p:
-                s = await p.run("form-summary") or {}
+            try:
+                async with Page(self.agent.cdp, c["target"], scripts=self.agent.scripts) as p:
+                    s = await p.run("form-summary") or {}
+            except TimeoutError:
+                self._no_answer(c["target"])
+                continue
             self.clear[c["id"]] = 0 if not s or s.get("captcha") or s.get("captchaLikely") or s.get("phoneCheck") else self.clear.get(c["id"], 0) + 1
             if self.clear[c["id"]] < 2:              # one look can fall between two challenges
                 continue

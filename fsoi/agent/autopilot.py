@@ -26,6 +26,7 @@ PASSING_RE = re.compile(r"^Batch paused: ", re.I)
 FULL_RE = re.compile(r"unfinished forms are already waiting", re.I)          # the bot's limit of waiting forms
 FULL = 10
 BOT_CHECK_RE = re.compile(r"^CAPTCHA / bot protection: the site shows a bot-check page", re.I)    # released by Start
+BY_HAND_RE = re.compile(r"only Quick apply on", re.I)         # a try would find the same, and could close the box the user has open
 MAYBE_SENT_RE = re.compile(r"submit was clicked|submit pressed", re.I)
 
 
@@ -69,6 +70,8 @@ class Autopilot:
         tries = r.get("n", 0) if r.get("ver") == self.ver else 0
         unfilled = card.get("kind") == "captcha" and card.get("fields") and r.get("run") != self.run     # fill in what goes before it
         if r.get("final") or tries >= MAX_TRIES or (card.get("kind") == "captcha" and not unfilled) or BOT_CHECK_RE.search(detail):
+            return False
+        if BY_HAND_RE.search(str(card.get("title") or "")):
             return False
         if MAYBE_SENT_RE.search(detail) and not card.get("fields"):      # with a required field empty it was not sent
             return False

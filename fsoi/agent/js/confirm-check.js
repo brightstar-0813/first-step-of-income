@@ -15,6 +15,8 @@ async () => { // re-reads for up to ~4 s: Workday's "Application Submitted" dial
   // Its careers site goes to .../applythankyou, where only the page's title says it.
   const tek = () => /(^|\.)teksystems\.com$/i.test(location.hostname) && (/\/applythankyou\/?$/i.test(location.pathname) && /^thank you for applying\b/i.test(document.title) ? [document.title] : document.body.innerText.match(/thank you!?\s+we have everything needed for the time being/i) || null);
   let m = null;
-  for (let i = 0; i < 9 && !m && !urlOk; i++) { if (i) await new Promise((r) => setTimeout(r, 500)); urlOk = ok(); m = document.body.innerText.match(re) || oracle() || tek(); }
+  // Chrome lets a tab that is long in the background run only one timer a minute from the 5th in a row on: fewer, longer waits there.
+  const [looks, wait] = document.hidden ? [4, 1300] : [9, 500];
+  for (let i = 0; i < looks && !m && !urlOk; i++) { if (i) await new Promise((r) => setTimeout(r, wait)); urlOk = ok(); m = document.body.innerText.match(re) || oracle() || tek(); }
   if (urlOk && !m) m = document.body.innerText.match(re);
   return { url: location.href.slice(0, 150), confirmed: urlOk || !!m, text: m?.[0] || (urlOk ? green() ? 'Greenhouse /confirmation' : 'Dice /wizard/success' : undefined) }; }

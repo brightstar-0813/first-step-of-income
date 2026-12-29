@@ -82,6 +82,7 @@
   const board = jobicy || (/(^|\.)himalayas\.app$/i.test(location.hostname) ? {
     site: 'himalayas.app',
     listing: /^\/companies\/[^/]+\/jobs\/[^/]+\/?$/i.test(location.pathname),
+    quick: all('button').some(b => says(b, /^quick apply$/i)),       // the form is a box on Himalayas itself, no employer's page
     link: all('a[href*="/apply/"]').map(a => a.href).find(h => /^https:\/\/himalayas\.app\/apply\/[^/]/i.test(h)) || '' } : undefined);
   // A job page without a form of its own: where its Apply leads. An embedded Greenhouse form has its own address;
   // a board or careers page links to the employer's form. Two different targets = unclear, unless one is a known ATS.

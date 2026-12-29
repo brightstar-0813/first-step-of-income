@@ -54,6 +54,9 @@ SENT_RE = re.compile(r"application (was |has been )?(successfully )?(received|su
 
 # What the user can do with a row's card. Every row has at most one open card (key ``row_key``).
 ROW_OPTIONS = ["Submitted", "Retry row", "Skip row"]
+QUICK_TITLE = "only Quick apply on Himalayas"
+QUICK_HELP = ("This job has no form of the employer. Open the tab, press Quick apply, check the resume and the answers there and send it, "
+              "then answer Submitted. The agent leaves this page alone.")
 
 
 GUEST_RE = r"^(apply|continue) (without (an )?account|as (a )?guest)$"
@@ -752,6 +755,9 @@ class Playbook:
             await p.goto(link)                       # the tab wandered off to another page of the board
             await self.sleep(5)
             board = (await p.run("form-summary") or {}).get("board") or {}
+        if board.get("quick") and not board.get("link"):             # the page stays as it is: its box may be open
+            tid = self._task("handoff", QUICK_TITLE, QUICK_HELP, url=await p.url())
+            return Outcome("handoff", "Quick apply only", self.steps, tid)
         if site == "jobicy.com":
             for _ in range(3):                       # a full-screen advert can lie over the button and take the click
                 if "google_vignette" in (at := await p.url()):

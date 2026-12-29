@@ -375,3 +375,54 @@ def test_a_job_that_never_ends_does_not_hold_up_new_bot_code(tmp_path):
     assert a.update_stuck(P) and not a.update_stuck(P)            # one Stop, then time to take effect
     a.look(P, st("idle", "Stopped by user."))
     assert not a.held(P) and a.start_due(P, st("idle", "Stopped by user."))      # the agent's own Stop is no hold
+
+
+def test_quick_apply_on_the_board_is_left_to_the_user(tmp_path):
+    class Board:
+        async def run(self, name, *a):
+            return {"board": {"site": "himalayas.app", "listing": True, "quick": True, "link": ""}}
+
+        async def url(self):
+            return JOB                               # no goto, no click: the page is not touched
+
+    pb = Playbook(None, scripts=None, tasks=TaskStore(tmp_path / "t.json"), bot=None, answerer=None, person=P, row=1,
+                  job={"link": JOB}, target_id="T", submit_allowed=True)
+    out = asyncio.run(pb._open_form(Board()))
+    (card,) = pb.tasks.open()
+    assert out.status == "handoff" and "only Quick apply on Himalayas" in card["title"] and "Submitted" in card["detail"]
+    auto = Autopilot(tmp_path)
+    assert not auto.retry_due(P, 1, 5.0, card)       # not after a restart either: a try could close the user's open box
+    assert auto.retry_due(P, 1, 5.0, {**card, "title": "Row 1: needs you"})
+
+
+@pytest.mark.parametrize("kind", ["handoff", "captcha"])
+def test_a_tab_that_does_not_answer_holds_up_nothing_else(world, monkeypatch, kind):  # noqa: F811
+    looks = []
+
+    async def run(self, name, *a):
+        looks.append((self.t, name))
+        if self.t == "T5":
+            raise TimeoutError
+        return {}
+    monkeypatch.setattr(orch_mod.Page, "run", run)
+
+    async def go():
+        world.orch.modes[P] = "drive"
+        world.agent.tasks.add(person=P, kind=kind, title="Row 5: x", target="T5", row=5, key=row_key(P, 5))
+        orch = world.orch
+        assert not await orch._sent_by_user(P) and not await orch._captcha_passed(P)
+        n = len(looks)
+        assert n == 1 and orch._is_quiet("T5")
+        orch.urls.clear()
+        assert not await orch._sent_by_user(P) and not await orch._captcha_passed(P) and len(looks) == n
+        orch.quiet["T5"] = 0                         # later it is looked at again
+        assert not await orch._sent_by_user(P) and len(looks) == n + 1
+    asyncio.run(go())
+
+
+def test_the_sent_check_never_waits_in_many_steps_in_a_background_tab():
+    """Chrome runs the 5th timer in a row of a tab long in the background only once a minute (Nebius, 2026-12-29)."""
+    import re
+    from fsoi.agent.actuator import agent_script
+    looks, wait = map(int, re.search(r"document\.hidden \? \[(\d+), (\d+)\]", agent_script("confirm-check")).groups())
+    assert looks - 1 < 5 and (looks - 1) * wait >= 3500          # still long enough for Workday's late dialog
