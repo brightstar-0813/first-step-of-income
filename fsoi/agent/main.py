@@ -209,6 +209,8 @@ class Agent:
             return {"tasks": self.tasks.all(int(a.get("limit", 100)))}
         if action == "capture.list":
             return {"captures": self.captures.list()}
+        if action == "capture.download":
+            return await asyncio.to_thread(self.captures.download, str(a["name"]))
         if action == "capture.run":
             return self.captures.run(str(a["name"]))
         if action == "capture.settings":

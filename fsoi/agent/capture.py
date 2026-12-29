@@ -22,6 +22,7 @@ tokens, long digit runs) before they leave the device.
 from __future__ import annotations
 
 import asyncio
+import base64
 import csv
 import json
 import os
@@ -50,6 +51,7 @@ SHEET_MODES = ("append", "replace")
 BOOL_KEYS = ("syncJobsSheet", "excludeBidTrackingSheet")
 LIST_KEYS = ("searchQueries", "roleTitles")
 NUM_KEYS = {"recentDays": (1, 60), "maxPages": (1, 50)}
+MAX_DOWNLOAD = 10_000_000               # bytes; base64 of it still fits in one 16 MB hub message
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -253,6 +255,15 @@ class CaptureManager:
         if not p.rows()["rows"]:
             raise FileNotFoundError(f"capture {name} has no jobs yet: run it first")
         return str(p.csv_path.resolve())
+
+    def download(self, name: str) -> dict:
+        """The jobs CSV of a capture as it is on disk, for the browser of whoever is at the dashboard."""
+        path = Path(self.csv_for_bot(name))
+        if path.stat().st_size > MAX_DOWNLOAD:
+            raise ValueError(f"the CSV of {name} is over {MAX_DOWNLOAD // 1_000_000} MB: too large to download here")
+        day = datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d_%H%M")
+        safe = re.sub(r"[^\w-]+", "_", name)
+        return {"filename": f"{safe}_jobs_{day}.csv", "data": base64.b64encode(path.read_bytes()).decode("ascii")}
 
     def is_running(self, name: str) -> bool:
         t = self.running.get(name)

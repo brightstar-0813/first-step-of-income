@@ -236,6 +236,13 @@ async function cmd(device, action, args, conf, quiet) {
   } catch (e) { toast(`${conf?.label || action}: ${e.message}`, true); return null; }
 }
 
+function saveFile(name, b64) {                        // through the browser, so it lands on the computer the dashboard is open on
+  const url = URL.createObjectURL(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type: "text/csv" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
 // ---------- sign-in ----------
 function viewLogin(expired) {
   document.getElementById("root").innerHTML = `<div class="login"><div class="panel">
@@ -651,6 +658,7 @@ function viewCaptures() {
             <td class="mono">${(c.schedule || []).length ? esc(c.schedule.join(", ")) : `<span class="muted">manual</span>`}</td>
             <td style="text-align:right;white-space:nowrap">
               ${c.track ? `<button class="btn sm ${open ? "primary" : ""}" data-capedit="${esc(c.name)}" data-dev="${esc(d.id)}" ${!d.online || c.running ? "disabled" : ""}>Settings</button>` : ""}
+              <button class="btn sm" data-capcsv="${esc(c.name)}" data-dev="${esc(d.id)}" title="Save this capture's jobs to the computer you are on" ${!d.online || c.running || !c.rows ? "disabled" : ""}>Download CSV</button>
               <button class="btn sm primary" data-caprun="${esc(c.name)}" data-dev="${esc(d.id)}" data-sheet="${c.sheet ? esc(c.sheet_mode || "append") : ""}" ${c.running || !d.online || c.exists === false ? "disabled" : ""}>Run</button></td></tr>
             ${(c.health || []).length ? `<tr><td colspan="6" style="padding-top:0">${capHealth(c.health)}</td></tr>` : ""}
             ${open ? `<tr><td colspan="6">${capSettings()}</td></tr>` : ""}
@@ -901,6 +909,13 @@ document.addEventListener("click", async e => {
     const r = await cmd(capEdit.dev, "capture.settings.set", { name: capEdit.name, settings: patch }, { label: `Settings ${capEdit.name}`, skip: true });
     b.disabled = false;
     if (r) { const dev = capEdit.dev; capEdit = null; delete captureCache[dev]; render(true); cmd(dev, "refresh", {}, null, true); }
+    return;
+  }
+  if (ds.capcsv) {
+    b.disabled = true;
+    const r = await cmd(ds.dev, "capture.download", { name: ds.capcsv }, { label: `Download ${ds.capcsv}`, skip: true }, true);
+    b.disabled = false;
+    if (r) { saveFile(r.filename, r.data); toast(`${r.filename} downloaded`); }
     return;
   }
   if (ds.caprun) {

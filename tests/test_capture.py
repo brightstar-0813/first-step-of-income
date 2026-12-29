@@ -152,3 +152,25 @@ def test_last_run_survives_an_agent_restart_and_csv_for_bot(tmp_path):
     m.is_running = lambda name: True
     with pytest.raises(PermissionError):
         m.csv_for_bot("ai")
+
+
+def test_download_is_the_exact_csv(tmp_path, monkeypatch):
+    import base64
+    cm = CaptureManager([{"name": "de", "track": "de", "home": str(tmp_path)}])
+    with pytest.raises(FileNotFoundError):                              # never run
+        cm.download("de")
+    with pytest.raises(KeyError):                                       # by name only, never a path
+        cm.download("../de")
+    f = tmp_path / "download" / "jobs_latest.csv"
+    f.parent.mkdir(parents=True)
+    raw = 'seq,title\r\n1,"Ingénieur, données"\r\n'.encode("utf-8")
+    f.write_bytes(raw)
+    got = cm.download("de")
+    assert base64.b64decode(got["data"]) == raw
+    assert got["filename"].startswith("de_jobs_") and got["filename"].endswith(".csv")
+    monkeypatch.setattr("fsoi.agent.capture.MAX_DOWNLOAD", 5)
+    with pytest.raises(ValueError):
+        cm.download("de")
+    monkeypatch.setattr(cm, "is_running", lambda name: True)
+    with pytest.raises(PermissionError):
+        cm.download("de")
