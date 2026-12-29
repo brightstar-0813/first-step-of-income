@@ -603,3 +603,17 @@ def test_a_site_that_wants_the_phone_verified_gets_one_card_and_the_batch_goes_o
         await world.tick()
         assert world.calls == [("start",)]
     asyncio.run(go())
+
+
+def test_the_card_says_why_the_page_refused_not_what_the_bot_said_before(world, monkeypatch):
+    async def go():
+        o = world.orch
+        page = orch_mod.Page
+
+        async def run_(self, name, *a):
+            return {"errors": ["This field is required"]} if name == "form-summary" else {}
+        monkeypatch.setattr(page, "run", run_)
+        await o._card(P, 5, "Uploaded resume. Reached Submit (Submit application). Stopped so you can review.")
+        (t,) = world.agent.tasks.open()
+        assert "Submit refused: 2 required fields are empty (Open to relocate?, Resume)" in t["detail"] and "Stopped so you can review" not in t["detail"]
+    asyncio.run(go())

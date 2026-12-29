@@ -33,7 +33,13 @@
       return clean(w?.querySelector('[data-automation-id="selectedItem"]')?.innerText || [...(w?.querySelectorAll('input') || [])].map(x => x.value).find(Boolean)); };
     return { name, title: part('jobTitle'), company: part('companyName'), school: part('school') || part('schoolName') };
   };
+  // Gravity UI (Nebius): the dropdown is a button, its hint is a placeholder part, and the label may point to an id nothing has.
+  const gsel = e => e.tagName === 'BUTTON' && e.getAttribute('role') === 'combobox' && !!e.closest('.g-select,[class*="select-control"]');
+  const boxQ = e => { for (let n = e.parentElement, i = 0; n && i < 6; n = n.parentElement, i++) {
+    const ls = n.querySelectorAll('label'); if (ls.length) return ls.length === 1 ? clean(ls[0].innerText) : '';
+  } return ''; };
   const labelOf = e => {
+    if (gsel(e) && !e.labels?.length) { const q = boxQ(e); if (q) return q.slice(0, 1500); }
     const lb = e.getAttribute('aria-labelledby');
     const cands = [e.labels?.[0]?.innerText, lb && lb.split(/\s+/).map(id => byId(e, id)?.innerText || '').join(' '),
       e.getAttribute('aria-label'), e.closest('fieldset')?.querySelector('legend')?.innerText,
@@ -184,6 +190,8 @@
       if (sr) Object.assign(f, { resume: 'spl-dropzone[data-test="resume-upload"] >>> input[type=file]', question: 'Resume/CV',
         empty: f.empty && !/\.(pdf|docx?|txt|rtf)\b/i.test(words(sr)) });
     }
+    else if (gsel(e)) { const said = e.querySelector('[class*="placeholder"]') ? '' : clean(e.innerText);
+      f = { kind: 'combobox', empty: !said, els: [e], required }; }
     else if (tag === 'button') f = { kind: 'combobox', empty: !clean(e.innerText) || /^select one$/i.test(clean(e.innerText)), els: [e],     // Workday
       required: required || /\brequired$/i.test(e.getAttribute('aria-label') || '') };
     else if (e.closest('[data-automation-id="multiSelectContainer"]')) f = { kind: 'combobox', els: [e], inputType: type || 'text',
@@ -320,7 +328,9 @@
       if (w?.querySelector('[data-automation-id="multiSelectContainer"]')) Object.assign(f, { search: true, value: clean(w.querySelector('[data-automation-id="selectedItem"]')?.innerText) });
     }
     if (f.kind === 'combobox' && tag === 'input' && e.value && /^country code\W*$/i.test(f.label)) Object.assign(f, { value: clean(e.value) });
+    if (gsel(e) && /^phone\b/i.test(f.label) && /country/i.test(e.id)) f.label = f.label.replace(/^phone( number)?/i, 'Phone country code');      // the number beside it has the same label
     f.required = f.required ?? required;
+    if (/\*\s*\(\s*required\s*\)\s*$/i.test(f.label)) { f.required = true; f.label = clean(f.label.replace(/\s*\*\s*\(\s*required\s*\)\s*$/i, '')); }
     if (!f.required && /\*\s*$/.test(f.label)) f.required = true;
     // Workday: "Acknowledged" under "Terms and Conditions" means nothing without the text above it.
     const terms = e.type === 'checkbox' && e.closest('[data-automation-id="formField-acceptTermsAndAgreements"]')?.closest('[role=group]');

@@ -13,7 +13,7 @@
   const inner = e => e.shadowRoot?.querySelector('[role^=menuitem]') || e;
   const all = [...(sf ? [...sf.querySelectorAll('lightning-menu-item')].map(inner) : bi ? bi.querySelectorAll('label.list-group-item') : (own || document).querySelectorAll('[role=option],.select__option[id*="-option-"],spl-select-option,.cx-select__list[role=grid] [role=gridcell]'))].filter(e => shown(e) && !e.closest('[aria-label="items selected" i],[data-automation-id="selectedItemList"]')), c = a?.getBoundingClientRect?.();
   // Workday: a button opens the list and Escape closes it (a second click could land on a choice).
-  const esc = !!a && (sfs || a.tagName === 'BUTTON' || /^(option|listbox)$/.test(a.getAttribute('role') || ''));
+  const esc = !!a && (sfs || a.tagName === 'BUTTON' || !!a.closest?.('.g-select-popup,.g-select-filter,.g-popup') || /^(option|listbox)$/.test(a.getAttribute('role') || ''));
   return { shut: (!sfs && said === 'false' && a?.tagName === 'INPUT' && a.getAttribute('role') === 'combobox') || undefined, open: said ? said === 'true' : all.length > 0, x: c ? c.x + c.width / 2 : 0, y: c ? c.y + c.height / 2 : 0, esc, keys: sfs || undefined, css: sf ? '[role^=menuitem]' : undefined, wheel: all.some(e => e.closest('.rc-virtual-list-holder')) || undefined,
     options: all.slice(0, sfs ? 400 : 80).map(e => {
       const r = e.getBoundingClientRect(), box = (e.closest('.rc-virtual-list-holder') || e.closest('[role=listbox],.cx-select__list,.select__menu-list'))?.getBoundingClientRect();

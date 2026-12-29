@@ -30,7 +30,7 @@ from .helped import Helped
 from .lock import LockHeld
 from .parked import Parked
 from .selffix import SelfFix
-from .playbook import ACCOUNT_HELP, CODE_RE, ROW_OPTIONS, SENT_RE, Playbook, card_fields, missing, row_key
+from .playbook import ACCOUNT_HELP, CODE_RE, ROW_OPTIONS, SENT_RE, Playbook, card_fields, missing, refusal, row_key
 
 log = logging.getLogger("fsoi.orchestrator")
 MODES = ("off", "observe", "drive")
@@ -38,6 +38,7 @@ MAIL_EVERY = 10 * 60
 JUNK_EVERY = 60 * 60               # employers' mail that Outlook took for junk
 ASK_SENT_AFTER = 30 * 60          # no confirmation mail by then: only the user knows whether the form was sent
 WAITING_RE = re.compile(r"unfinished forms are already waiting", re.I)       # the bot's own limit (set-aside.js)
+BOT_STOP_RE = re.compile(r"Reached (the final )?Submit\b.*Stopped so you can review", re.I)        # the bot leaves Submit to the agent
 RATE_RE = re.compile(r"rate limit|too many requests|429", re.I)
 EXCLUDED_HOSTS = ("chatgpt.com", "chat.openai.com", "claude.ai", "outlook.", "login.microsoftonline.com", "localhost",
                   "127.0.0.1", "slack.com", "mail.google.com")
@@ -335,6 +336,10 @@ class Orchestrator:
             was = {f["label"]: f for c in self._cards(person, row) for f in c.get("fields") or []}
             fields = [{**f, "options": f["options"] or (was.get(f["label"]) or {}).get("options") or []}
                       for f in card_fields(left)]        # a closed dropdown shows no choices: keep those read before
+            check = bool(summ.get("captcha") and not summ.get("captchaIdle"))
+            if BOT_STOP_RE.search(detail) and not account:       # the bot's own stop is old news once the page says more
+                detail = refusal(left, (summ.get("errors") or []) if left or summ.get("checkAsked") else [], check) or (
+                    f"Not sent yet: {len(left)} required field{' is' if len(left) == 1 else 's are'} empty." if left else detail)
             if any(f["kind"] == "file" for f in left):
                 detail += "\nA required file is missing."
             if summ.get("captcha") and not summ.get("captchaIdle"):
@@ -676,6 +681,8 @@ class Orchestrator:
             ag.event("playbook", f"{person} row {row}: {out.status} {out.detail[:120]}")
             if out.detail in ("no confirmation", "after submit"):
                 self.auto.final(person, row)
+            elif out.detail in ("form errors", "form filled"):       # the form is still there, unsent: it may be sent later
+                self.auto.unsent(person, row)
             if out.detail == "phone check":          # the site's one card says it; the row's own would only repeat it
                 self._close_cards(person, row, "phone check")
                 if self.auto.paused_on(person) == row and not self.auto.held(person) and (person, row) not in self.passed:

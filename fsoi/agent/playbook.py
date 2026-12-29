@@ -77,6 +77,19 @@ def missing(fields: list[dict]) -> list[dict]:
     return [f for f in fields if f.get("required") and f.get("empty")]
 
 
+def refusal(left: list[dict], errors: list[str], check: bool = False) -> str:
+    """Why the page did not take the form, in words for the card. Empty = the page shows no refusal."""
+    if not errors:
+        return ""
+    names = list(dict.fromkeys((f.get("label") or "a field")[:60] for f in left))
+    n, parts = len(names), []
+    if n:
+        parts.append(f"{n} required field{' is' if n == 1 else 's are'} empty ({', '.join(names[:8])}{', …' if n > 8 else ''})")
+    if check:
+        parts.append("the verification check is not solved")
+    return "Submit refused: " + (" and ".join(parts) or "; ".join(dict.fromkeys(errors))[:300]) + "."
+
+
 def suggestion_choice(options: list[str], code: str, place: dict | None) -> int | None:
     """"78701, Austin, TX, USA": the same code exists in other countries too, so country and state must fit."""
     names = {norm(str((place or {}).get(k) or "")) for k in ("state", "abbr")} - {""}
@@ -1608,11 +1621,15 @@ class Playbook:
         """Click the one option of the open menu that means ``value``; type to narrow a long or search menu."""
         seen_texts: list[str] = []
         menu: dict = {}
+        began = False
         for typed in dict.fromkeys(("", value[:60], (at or {}).get("city") or "")):
             if typed and menu.get("keys"):           # SuccessFactors looks for what is typed key by key, and loads long lists in parts
                 await p.type_keys(typed)
                 await self.sleep(2)
             elif typed:
+                if began:                            # else it is added to what was typed before
+                    await p.select_all()
+                began = True
                 await p.type_text(typed)
                 await self.sleep(1.2)
             else:
@@ -1734,6 +1751,15 @@ class Playbook:
             return Outcome("handoff", "no submit button", self.steps, tid)
         self.steps.append("submit")
         summ = await p.run("form-summary") or {}
+        # The page asks for its check, or marks required fields that are still empty: it was refused, whatever stood there before.
+        left = missing((await p.fields()).get("fields", [])) if summ.get("errors") else []
+        if summ.get("errors") and (summ.get("checkAsked") or left) and not any(CODE_RE.search(f.get("label") or "") for f in left):
+            check, fields = bool(summ.get("captcha") and not summ.get("captchaIdle")), card_fields(left)
+            kind = "question" if fields else "captcha" if check else "handoff"
+            does = "\nOpen the screen and solve the check; the agent then sends the form." if check else ""
+            tid = self._task(kind, "not sent: the form wants corrections" if left else "not sent: solve the verification check",
+                             refusal(left, summ["errors"], check) + does, ["Solved", "Skip row"] if kind == "captcha" else None, url, fields=fields)
+            return Outcome(kind, "form errors", self.steps, tid)
         if summ.get("captcha") and not summ.get("captchaIdle"):
             tid = self._task("captcha", f"CAPTCHA after Submit ({summ.get('captchaKind') or 'challenge'})",
                              "Solve it on the CAPTCHA screen, then answer Solved.", ["Solved", "Skip row"], url)

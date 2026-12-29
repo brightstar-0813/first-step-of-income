@@ -88,6 +88,11 @@ class Autopilot:
         r["final"] = True
         self._save()
 
+    def unsent(self, person: str, row: int) -> None:
+        """A later run found the form still waiting to be sent: the old doubt is over."""
+        if (self._of(person)["rows"].get(str(row)) or {}).pop("final", None):
+            self._save()
+
     def put_back(self, person: str, row: int) -> None:
         """A parked job is in the queue again: its tries start anew, and it is a reason to press Start."""
         self._of(person)["rows"].pop(str(row), None)
