@@ -18,6 +18,7 @@ import websockets
 from .. import protocol as P
 from . import config as config_mod
 from .answers import Facts
+from .bids import BidLog
 from .botreader import BotReader, ScriptLibrary
 from .cdp import CDPClient, CDPError
 from .chrome import read_active_port
@@ -57,6 +58,7 @@ class Agent:
         self.tasks = TaskStore(cfg.tasks_file, on_change=self._task_changed)
         self.alerts = Alerts(cfg.home, cfg.slack_webhook, cfg.hub_link)
         self.captures = CaptureManager(cfg.capture)
+        self.bids = BidLog(cfg.home / "bids.sqlite")
         self.llm_cfg = LLMConfig(**{k: v for k, v in cfg.llm.items() if k in LLMConfig.__dataclass_fields__})
         self.orch = Orchestrator(self)
         self.screen: Screencast | None = None
@@ -101,6 +103,16 @@ class Agent:
             log.info("attached to Chrome on port %s", ep.port)
         return self.cdp
 
+    def _log_bids(self, bots: list[dict]) -> None:
+        for b in bots:
+            got = b.pop("bids", None)
+            if not isinstance(got, dict) or got.get("person") != b.get("person"):      # another person was selected meanwhile
+                continue
+            try:
+                self.bids.sync(b["person"], got.get("jobs") or [], got.get("history") or [], self.orch.parked.of(b["person"]))
+            except Exception as e:  # noqa: BLE001 — the log must never stop the agent
+                log.warning("bid log: %s: %s", type(e).__name__, str(e)[:200])
+
     async def collect(self) -> dict:
         state = {"device_id": self.cfg.device_id, "ts": P.now(), "bots": [], "locks": self.locks.all()}
         try:
@@ -112,6 +124,7 @@ class Agent:
                 await asyncio.sleep(5)       # let the popup fill its menus before reading
             state["extension"] = kept.as_dict()
             state.update(await BotReader(cdp, self.policy, self.scripts, self.cfg.extension_id).snapshot())
+            self._log_bids(state["bots"])
             state["chrome"]["ok"] = True
         except (CDPError, RuntimeError, OSError, asyncio.TimeoutError) as e:
             state["chrome"] = {"ok": False, "error": str(e)[:300]}
@@ -207,6 +220,11 @@ class Agent:
             return {"refreshed": True}
         if action == "tasks.list":
             return {"tasks": self.tasks.all(int(a.get("limit", 100)))}
+        if action == "bids.list":
+            person = str(a.get("person") or "") or next(iter(sorted(self.policy.enabled)), "")
+            self.policy.require(person)
+            return {"people": self.bids.people(self.policy.enabled),
+                    **self.bids.list(person, str(a.get("q") or ""), str(a.get("status") or ""), int(a.get("page") or 1), int(a.get("size") or 25))}
         if action == "capture.list":
             return {"captures": self.captures.list()}
         if action == "capture.download":

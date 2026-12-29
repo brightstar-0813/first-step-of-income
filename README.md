@@ -65,11 +65,13 @@ Each feature can be used on its own or combined.
   - `screencast`: virtual screen — streams only the tab of an open form card or CAPTCHA; your clicks and
     keys are relayed as input events. Stops when the task is answered or after 15 min.
   - `capture`: runs capture projects (`node src\capture.js`), one at a time per project, output masked.
+  - `bids`: the bid log (`bids.sqlite`): every job per person and what became of it, kept when a new job list replaces the
+    bot's queue. `python -m fsoi.agent.bids import <backup.json>` adds older queues.
   - `mail`: reads the Outlook tab, turns unread positive job mail into `M<n>` cards. It never sends anything.
 - `fsoi/llm`: LLM gateway; provider from your choice: `follow-bot` (the bot's AI engine), `openai`, `anthropic`,
   `codex` (CLI) or `none`. Used only for open text questions, grounded on the profile summary. Keys from env only.
 - `fsoi/hub` (local PC): device registry (token hashes), agent WebSocket, REST, tasks table, UI tabs
-  Devices & bots · Tasks · CAPTCHA screen · Captures · Mail · Components · Events. Control actions need the UI's
+  Devices & bots · Bid tracking (per profile, with search and pages) · Tasks · CAPTCHA screen · Captures · Mail · Components · Events. Control actions need the UI's
   `X-FSOI-Intent: user` header (no cross-site posts).
 
 ## Setup

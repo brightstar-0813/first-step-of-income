@@ -91,6 +91,11 @@ class BotReader:
                 entry["settings"] = await self._on_target(t["targetId"], self.scripts.get("bot-settings"))
             except (CDPError, OSError) as e:
                 entry["error"] = str(e)[:200]
+            else:
+                try:
+                    entry["bids"] = await self._on_target(t["targetId"], self.scripts.get("bot-bids"))     # the agent takes it out for its bid log
+                except (CDPError, OSError):
+                    pass                        # the next poll reads it
             bots.append(entry)
         return {
             "bots": bots,

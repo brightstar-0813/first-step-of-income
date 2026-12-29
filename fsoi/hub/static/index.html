@@ -188,11 +188,12 @@ const pretty = p => String(p || "").split(/[-_]/).map(x => x ? x[0].toUpperCase(
 
 const ICON = {
   devices: '<path d="M4 5h16v10H4zM8 19h8M12 15v4"/>', tasks: '<path d="M9 11l2 2 4-4M5 4h14v16H5z"/>',
+  bids: '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
   screen: '<path d="M3 4h18v12H3zM7 20h10M9 9l2 2 4-4"/>', captures: '<path d="M4 6h16M4 12h16M4 18h10"/>',
   mail: '<path d="M3 6h18v12H3zM3 7l9 6 9-6"/>', components: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9zM12 12l8-4.5M12 12v9M12 12L4 7.5"/>', events: '<path d="M12 8v4l3 2M12 3a9 9 0 100 18 9 9 0 000-18z"/>',
 };
 const svg = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
-const TABS = [["devices", "Devices & bots"], ["tasks", "Tasks"], ["screen", "Live screen"], ["captures", "Captures"], ["mail", "Mail"], ["components", "Components"], ["events", "Events"]];
+const TABS = [["devices", "Devices & bots"], ["bids", "Bid Tracking"], ["tasks", "Tasks"], ["screen", "Live screen"], ["captures", "Captures"], ["mail", "Mail"], ["components", "Components"], ["events", "Events"]];
 
 let devices = [], tasks = [], events = [], tab = (location.hash.slice(1) || "devices");
 let frame = null, screenDev = null, captureCache = {}, compCache = {}, wsLive = false, evFilter = { level: "", q: "" };
@@ -279,7 +280,7 @@ function setNav() {
   if (l) { l.classList.toggle("on", wsLive); l.lastElementChild.textContent = wsLive ? "Live" : "Reconnecting…"; }
 }
 
-function selectTab(name) { tab = name; history.replaceState(null, "", `#${name}`); render(true); }
+function selectTab(name) { tab = name; history.replaceState(null, "", `#${name}`); render(true); if (name === "bids") loadBids(); }
 
 // ---------- Devices & bots ----------
 function batchChip(b) {
@@ -667,6 +668,73 @@ function viewCaptures() {
   }).join("");
 }
 
+// ---------- Bid Tracking ----------
+// One page of the agent's bid log (bids.list): the device searches and pages, so the browser never holds the whole list.
+const BID_ST = { applied: ["Applied", "ok"], waiting: ["Needs attention", "warn"], working: ["In progress", "info"], ready: ["Resume ready", "info"],
+  pending: ["Pending", ""], failed: ["Failed", "err"], skipped: ["Skipped", ""], closed: ["Job closed", ""], removed: ["Not applied", ""] };
+const bidQ = { dev: "", person: "", q: "", status: "", page: 1, size: 25 };
+let bids = null, bidErr = "", bidBusy = false, bidSeq = 0, bidTimer = 0;
+
+async function loadBids(patch) {
+  Object.assign(bidQ, patch || {});
+  const d = devices.find(x => x.id === bidQ.dev) || devices.find(x => x.online) || devices[0];
+  if (!d) return;
+  bidQ.dev = d.id;
+  const seq = ++bidSeq;
+  if (!d.online) { bids = null; bidErr = "This device is offline. Its bid history shows again when it is back."; return showBids(); }
+  bidBusy = true; if (patch) showBids();
+  try {
+    const { dev, ...args } = bidQ;
+    const r = await api(`/api/devices/${encodeURIComponent(dev)}/command`, { action: "bids.list", args });
+    if (seq !== bidSeq) return;                        // a newer search is on its way
+    if (r.ok === false) throw new Error(r.error);
+    bids = r.data; bidErr = ""; bidQ.person = bids.person; bidQ.page = bids.page;
+  } catch (e) {
+    if (seq !== bidSeq) return;
+    bids = null;
+    bidErr = /unknown action/.test(e.message) ? "The hub and agent need a restart to load Bid Tracking." : e.message;
+  }
+  bidBusy = false; showBids();
+}
+function showBids() {                                  // redraw, but keep the cursor in the search box
+  if (tab !== "bids" || !document.getElementById("view")) return;
+  const a = document.activeElement, pos = a?.id === "bidq" ? [a.selectionStart, a.selectionEnd] : null;
+  if (pos) bidQ.typed = a.value;
+  render(true);
+  if (pos) { const el = document.getElementById("bidq"); if (el) { el.focus(); el.setSelectionRange(...pos); } }
+}
+function bidPager() {
+  const { page, pages, total, size } = bids, from = total ? (page - 1) * size + 1 : 0;
+  const nums = [...new Set([1, page - 1, page, page + 1, pages])].filter(n => n >= 1 && n <= pages);
+  const go = (n, label, off, on) => `<button class="btn sm ${on ? "primary" : ""}" data-bidpage="${n}" ${off ? "disabled" : ""} ${on ? 'aria-current="page"' : ""} aria-label="${typeof label === "number" ? `Page ${label}` : label}">${label}</button>`;
+  return `<div class="panel-b toolbar" style="border-top:1px solid var(--line)"><span class="muted" style="font-size:12.5px">${from}–${Math.min(page * size, total)} of ${total}</span>
+    <label class="muted" style="font-size:12.5px;margin-left:10px">Rows <select class="input" id="bidsize" style="padding:2px 6px">${[25, 50, 100].map(n => `<option ${n === size ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+    <div style="flex:1"></div><nav class="toolbar" aria-label="Pages">${go(page - 1, "Previous", page <= 1)}${nums.map((n, i) => (i && n - nums[i - 1] > 1 ? `<span class="muted">…</span>` : "") + go(n, n, false, n === page)).join("")}${go(page + 1, "Next", page >= pages)}</nav></div>`;
+}
+function viewBids() {
+  if (!devices.length) return `<div class="panel"><div class="empty">No devices.</div></div>`;
+  const devs = devices.length > 1 ? `<select class="input" id="biddev" aria-label="Device">${devices.map(d => `<option value="${esc(d.id)}" ${d.id === bidQ.dev ? "selected" : ""}>${esc(d.label || d.id)}</option>`).join("")}</select>` : "";
+  if (!bids) return `<section class="panel"><div class="panel-h"><h2>Bids</h2><div class="spacer"></div>${devs}<button class="btn sm" data-bidreload="1">Reload</button></div><div class="empty">${esc(bidErr || "Loading…")}</div></section>`;
+  const by = bids.by || {}, all = Object.values(by).reduce((a, n) => a + n, 0), me = bids.people.find(p => p.person === bids.person) || {};
+  const k = (l, v) => `<div class="kpi"><div class="l">${l}</div><div class="v">${v}</div></div>`;
+  const tab_ = (v, label, n) => `<button class="btn sm ${bidQ.status === v ? "primary" : ""}" data-bidstatus="${v}" aria-pressed="${bidQ.status === v}">${label} ${n}</button>`;
+  const href = u => /^https?:\/\//i.test(u || "") ? u : "";
+  const row = r => { const [label, cls] = BID_ST[r.status] || [r.status, ""], u = href(r.url), name = r.title || "Title not recorded";
+    return `<tr><td><b>${esc(r.company || "—")}</b>${r.location ? `<div class="muted" style="font-size:11.5px">${esc(r.location)}</div>` : ""}</td>
+      <td>${u ? `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">${esc(name)}</a>` : esc(name)}${r.salary ? `<div class="muted" style="font-size:11.5px">${esc(r.salary)}</div>` : ""}</td>
+      <td><span class="chip ${cls}"><i></i>${esc(label)}</span>${r.note ? `<div class="muted" style="font-size:11.5px;margin-top:3px" title="${esc(r.note)}">${esc(r.note.length > 110 ? r.note.slice(0, 110) + "…" : r.note)}</div>` : ""}</td>
+      <td>${esc(r.source || "—")}</td><td>${esc(r.score ?? "—")}</td><td style="white-space:nowrap">${r.at ? when(r.at) : "—"}</td></tr>`; };
+  return `<div class="toolbar" role="group" aria-label="Profile" style="margin-bottom:14px">${bids.people.map(p =>
+      `<button class="btn ${p.person === bids.person ? "primary" : ""}" data-bidperson="${esc(p.person)}" aria-pressed="${p.person === bids.person}">${esc(pretty(p.person))} · ${p.applied} of ${p.total} applied</button>`).join("")}<div style="flex:1"></div>${devs}</div>
+    <div class="kpis">${k("Applied today", bids.today)}${k("Applied, last 7 days", bids.week)}${k("Applied in total", me.applied ?? 0)}${k("All jobs", me.total ?? 0)}</div>
+    <section class="panel" aria-busy="${bidBusy}"><div class="panel-h"><h2>${esc(pretty(bids.person))}</h2><span class="meta">${bidBusy ? "Loading…" : ""}</span><div class="spacer"></div>
+      <input class="input" id="bidq" type="search" placeholder="Search company, title, location, source…" aria-label="Search bids" value="${esc(bidQ.typed ?? bidQ.q)}" style="width:min(320px,100%)">
+      <button class="btn sm" data-bidreload="1">Reload</button></div>
+    <div class="panel-b toolbar" role="group" aria-label="Status" style="border-bottom:1px solid var(--line)">${tab_("", "All", all)}${Object.entries(BID_ST).filter(([s]) => by[s] || bidQ.status === s).map(([s, [l]]) => tab_(s, l, by[s] || 0)).join("")}</div>
+    ${bids.rows.length ? `<div class="tbl-wrap"><table><thead><tr><th>Company</th><th>Job</th><th>Status</th><th>Source</th><th>ATS score</th><th>Date</th></tr></thead><tbody>${bids.rows.map(row).join("")}</tbody></table></div>${bidPager()}`
+      : `<div class="empty">${bidQ.q || bidQ.status ? "No bids match this search." : "No bids yet for this profile."}</div>`}</section>`;
+}
+
 // ---------- Components ----------
 function compState(c) {
   if (c.error) return `<span class="chip err" title="${esc(c.error)}"><i></i>error</span>`;
@@ -727,7 +795,7 @@ function viewEvents() {
 }
 
 // ---------- render ----------
-const VIEWS = { devices: viewDevices, tasks: () => viewTasks(), screen: viewScreen, captures: viewCaptures, mail: viewMail, components: viewComponents, events: viewEvents };
+const VIEWS = { devices: viewDevices, bids: viewBids, tasks: () => viewTasks(), screen: viewScreen, captures: viewCaptures, mail: viewMail, components: viewComponents, events: viewEvents };
 function render(force) {
   if (!document.getElementById("view")) return;
   setNav();
@@ -767,6 +835,7 @@ document.addEventListener("input", e => {
     drafts[out.dataset.draft] = out.value = [...box.querySelectorAll("[data-many-box]:checked")].map(x => x.value).join(" | ");
   }
   if (e.target.dataset.draft) drafts[e.target.dataset.draft] = e.target.type === "checkbox" ? (e.target.checked ? e.target.value : "") : e.target.value;
+  if (e.target.id === "bidq") { bidQ.typed = e.target.value; clearTimeout(bidTimer); bidTimer = setTimeout(() => loadBids({ q: bidQ.typed.trim(), page: 1 }), 300); }
   if (e.target.id === "evq") { evFilter.q = e.target.value; const pos = e.target.selectionStart; render(true);
     const el = document.getElementById("evq"); el.focus(); el.setSelectionRange(pos, pos); }
 });
@@ -784,6 +853,10 @@ document.addEventListener("click", async e => {
   if (ds.tab) return selectTab(ds.tab);
   if (ds.signout) return signOut(false);
   if (ds.evlevel !== undefined) { evFilter.level = ds.evlevel; return render(true); }
+  if (ds.bidperson) return loadBids({ person: ds.bidperson, page: 1 });
+  if (ds.bidstatus !== undefined) return loadBids({ status: ds.bidstatus, page: 1 });
+  if (ds.bidpage) return loadBids({ page: Number(ds.bidpage) });
+  if (ds.bidreload) return loadBids({});
   if (ds.orch) {
     if (ds.mode === "drive" && !(await ask(`Let the agent drive ${pretty(ds.orch)}?`,
         "It starts the batch by itself while jobs are pending (until you press Pause or Stop), works on every form the bot couldn't finish, submits only if Allow auto submit is on, and asks you only what it can't know. Your answers are saved and reused.", { ok: "Enable drive" }))) return;
@@ -926,6 +999,8 @@ document.addEventListener("click", async e => {
 });
 
 document.addEventListener("change", e => {
+  if (e.target.id === "bidsize") { const size = Number(e.target.value); e.target.blur(); return loadBids({ size, page: 1 }); }
+  if (e.target.id === "biddev") { const dev = e.target.value; e.target.blur(); bids = null; return loadBids({ dev, person: "", page: 1 }); }
   if (e.target.dataset.cappick) { capPick[e.target.dataset.cappick] = e.target.value; e.target.blur(); return render(true); }
   if (e.target.name === "cs-out") document.getElementById("cs-sheet-fields").style.display = e.target.value === "csv" ? "none" : "grid";
 });
@@ -963,6 +1038,7 @@ function connect() {
     if (!d) return load();
     if (m.type === "state") { d.state = m.state; d.last_seen = Date.now() / 1000; }
     if (m.type === "device") d.online = m.online;
+    if (tab === "bids") { setNav(); if (m.id === bidQ.dev && !document.hidden && !bidBusy) loadBids(); return; }
     render();
   };
   ws.onclose = ev => { wsLive = false; setNav(); if (ev.code === 4401) return signOut(true); if (key) setTimeout(connect, 3000); };
@@ -971,7 +1047,7 @@ function connect() {
 async function start() {
   if (!key) return viewLogin(false);
   shell();
-  if (await load()) connect();
+  if (await load()) { connect(); if (tab === "bids") loadBids(); }
 }
 start();
 setInterval(() => { if (key && tab !== "screen") render(); }, 5000);

@@ -28,7 +28,8 @@ HUB_TYPES = {WELCOME, COMMAND, ERROR}
 
 # Read-only commands: anyone with hub access may send them.
 READ_ACTIONS = {"refresh", "ping", "tasks.list", "capture.list", "screen.start", "screen.stop", "screen.watch", "mail.scan",
-                "components.list", "components.check", "capture.settings", "capture.download"}
+                "components.list", "components.check", "capture.settings", "capture.download",
+                "bids.list"}                # {person?, q?, status?, page?, size?}  the bid log, one page
 # Commands that change something. The hub sends them only when the user clicks them; the agent
 # still checks its own guards (enabled person, operator lock, LinkedIn, submit policy).
 CONTROL_ACTIONS = {
