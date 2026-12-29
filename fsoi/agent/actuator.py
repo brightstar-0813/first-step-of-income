@@ -173,9 +173,12 @@ class Page:
         oid = res.get("result", {}).get("objectId")
         if not oid:
             raise CDPError(f"no file input {css}")
-        for files in ([], [path]):                  # clear first: the same path again fires no change event
-            await self.cdp.send("DOM.setFileInputFiles", {"files": files, "objectId": oid}, session_id=self.sid)
-            await asyncio.sleep(0.1)
+        # Clear first: the same path again fires no change event, and Chrome takes an empty list for "nothing to do".
+        await self.cdp.send("Runtime.callFunctionOn", {"objectId": oid, "functionDeclaration": "function(){if(this.files&&this.files.length)this.value=''}"},
+                            session_id=self.sid)
+        await asyncio.sleep(0.1)
+        await self.cdp.send("DOM.setFileInputFiles", {"files": [path], "objectId": oid}, session_id=self.sid)
+        await asyncio.sleep(0.1)
 
     async def panel(self) -> dict:
         """The bot's Autofill panel by element id: {id: {node, text, hidden, disabled}}; empty = not on this page. Its shadow

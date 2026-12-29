@@ -148,6 +148,8 @@ class FakeBot:
         params = params or {}
         if method == "Runtime.evaluate":
             return {"result": {"objectId": "o"}}
+        if method == "Runtime.callFunctionOn" and "this.value=''" in params["functionDeclaration"]:
+            self.files.append([])                      # the box is emptied, else the same path fires no change event
         if method == "DOM.setFileInputFiles":
             self.files.append(params["files"])
             if params["files"] and self.stamp:
