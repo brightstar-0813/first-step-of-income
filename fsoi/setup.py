@@ -204,7 +204,7 @@ def run(a: argparse.Namespace) -> int:
     if os.name == "nt":
         say("== Windows tasks")
         if check or a.no_tasks:
-            for t in ("FSOI-AllowRemoteDebugging", "FSOI-SessionWatch", "FSOI-Chrome", "FSOI-Agent", "FSOI-Hub"):
+            for t in ("FSOI-AllowRemoteDebugging", "FSOI-SessionWatch", "FSOI-Chrome", "FSOI-Agent", "FSOI-Hub", "FSOI-LiveStart"):
                 r = subprocess.run(["schtasks", "/Query", "/TN", t], capture_output=True, text=True)
                 say(f"  {t:26} {'registered' if r.returncode == 0 else 'not registered'}")
         else:

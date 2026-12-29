@@ -10,7 +10,9 @@
     disconnected session to the console (tscon) so Chrome keeps drawing. -ConsoleFallback is YOUR
     decision: it runs the task elevated and creates the opt-in file allow-console-fallback;
   - FSOI-Chrome: at logon, start Chrome with anti-throttle flags (if not running);
-  - FSOI-Agent: at logon and every 5 min (single instance), the First Step of Income agent.
+  - FSOI-Agent: at logon, the First Step of Income agent (single instance);
+  - FSOI-LiveStart: every 5 min, starts the agent and the hub in the live session if they are not running
+    (start-live.ps1).
   Older BidBot* watcher tasks (if any) are left as they are; they share the mutex with the FSOI ones,
   so only one watcher of each kind runs.
   Auto-logon after reboot is separate: set-autologon.ps1 (you enter the password yourself).
@@ -74,8 +76,9 @@ if (-not $NoChrome) {
 # agent
 if (-not (Test-Path $Python)) { throw "pythonw not found: $Python" }
 $a = New-ScheduledTaskAction -Execute $Python -Argument '-m fsoi.agent --log-file' -WorkingDirectory $RepoDir
-Register-ScheduledTask -TaskName 'FSOI-Agent' -Action $a -Trigger @($logon, (New-Repeat)) -Principal $limited -Settings $settings -Force | Out-Null
-'FSOI-Agent: logon + every 5 min'
+Register-ScheduledTask -TaskName 'FSOI-Agent' -Action $a -Trigger $logon -Principal $limited -Settings $settings -Force | Out-Null
+'FSOI-Agent: at logon'
+& (Join-Path $PSScriptRoot 'start-live.ps1') -Install
 
 foreach ($old in 'BidBotAllowRemoteDebugging', 'BidBotSessionWatch') {
     if (Get-ScheduledTask -TaskName $old -ErrorAction SilentlyContinue) { "note: older task $old kept (shares the mutex; only one watcher runs)" }

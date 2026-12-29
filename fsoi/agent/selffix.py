@@ -189,7 +189,9 @@ class SelfFix:
 def restart_script(home: Path, python: str = sys.executable) -> str:
     """Restart the agent's task; when it does not come up with the new code, take the change back and start the old one."""
     q = lambda s: "'" + str(s).replace("'", "''") + "'"
-    return (f"$f={q(Path(home) / 'agent-state.json')}; function Up {{ $t=Get-Date; Start-ScheduledTask FSOI-Agent; for($i=0;$i -lt 40;$i++){{ Start-Sleep 3; "
+    return (f"$f={q(Path(home) / 'agent-state.json')}; function Up {{ $t=Get-Date; "
+            f"powershell -NoProfile -ExecutionPolicy Bypass -File {q(REPO / 'vps' / 'start-live.ps1')} -Tasks FSOI-Agent | Out-Null; "
+            f"for($i=0;$i -lt 40;$i++){{ Start-Sleep 3; "
             f"if((Get-Item $f).LastWriteTime -gt $t.AddSeconds(8)){{return $true}} }}; $false }}; Stop-ScheduledTask FSOI-Agent; Start-Sleep 3; "
             f"if(-not (Up)){{ Stop-ScheduledTask FSOI-Agent; Set-Location {q(REPO)}; & {q(str(python).replace('pythonw', 'python'))} -m fsoi.agent.selffix undo; Up }}")
 

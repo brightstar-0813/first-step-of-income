@@ -243,7 +243,8 @@ vps\set-autologon.ps1       # YOU run this: prompts for the Windows password, st
 | `FSOI-AllowRemoteDebugging` | logon + every 5 min | clicks Chrome's "Allow remote debugging?" prompt (single instance) |
 | `FSOI-SessionWatch` | logon + every 5 min | logs the session state; with `-ConsoleFallback` (opt-in, runs elevated) an RDP disconnect → `tscon` to console, so Chrome keeps drawing |
 | `FSOI-Chrome` | logon | Chrome not running → starts it with `--disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows` and opens the bot window; a running Chrome is never restarted |
-| `FSOI-Agent` | logon + every 5 min | the agent (single instance; log `%LOCALAPPDATA%\FirstStepOfIncome\agent.log`) |
+| `FSOI-Agent` | logon | the agent (single instance; log `%LOCALAPPDATA%\FirstStepOfIncome\agent.log`) |
+| `FSOI-LiveStart` | startup + every 5 min | starts the agent and the hub if they are not running, always in the live Windows session (`vps\start-live.ps1`); a dead session left by a broken logoff no longer catches them. To keep one off, disable its task |
 
 After a reboot: auto-logon → console session → the tasks above. The anti-throttle flags only apply
 to a Chrome started by `start-chrome.ps1`; `runtime.log` says when a running Chrome lacks them.

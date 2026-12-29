@@ -76,5 +76,6 @@ def test_off_by_default_and_three_a_day(tmp_path):
 def test_the_restart_takes_the_change_back_when_the_agent_does_not_come_up(tmp_path):
     code = sf.restart_script(tmp_path / "it's", "C:/Python/pythonw.exe")
     assert "it''s" in code and code.index("Stop-ScheduledTask") < code.index("selffix undo") and "python.exe' -m" in code
+    assert "start-live.ps1" in code and "Start-ScheduledTask" not in code      # never into a dead Windows session
     r = subprocess.run(["powershell", "-NoProfile", "-Command", f"[scriptblock]::Create(@'\n{code}\n'@) | Out-Null; 'fine'"], capture_output=True, text=True)
     assert r.stdout.strip() == "fine", r.stderr                        # parsed only, never run
