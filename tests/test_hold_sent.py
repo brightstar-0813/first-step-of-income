@@ -170,3 +170,37 @@ def test_the_users_word_holds_the_job_back_when_its_tab_is_gone(world, monkeypat
         await world.tick()
         assert world.calls[-1] == ("applied", 5)     # only the mail marks it applied
     asyncio.run(go())
+
+
+def test_after_an_unclear_submit_the_inbox_is_asked_soon_and_the_card_says_so(world, monkeypatch):
+    waiting(world, monkeypatch, kind="handoff", detail="Open the screen and check it before sending again.", title="Row 5: Submit pressed, but no confirmation page seen")
+
+    async def go():
+        orch, looks = world.orch, []
+        real = orch_mod.mail.inbox
+
+        async def inbox(*a):
+            looks.append(1)
+            return await real(*a)
+        monkeypatch.setattr(orch_mod.mail, "inbox", inbox)
+        world.batch, world.mails = "idle", [{"from": "Other", "subject": "Hello", "preview": "", "when": NOW}]
+        orch.auto.final(P, 5)
+        aside = [{"row": 5, "at": 1}]
+        assert not await orch._sent_by_mail(P, aside) and looks == [1]
+        (card,) = world.agent.tasks.open()
+        assert orch_mod.MAIL_NOTE in card["detail"] and "before sending again" in card["detail"]
+        assert not await orch._sent_by_mail(P, aside) and looks == [1]
+        orch.mail_at[P] -= orch_mod.MAIL_SOON + 1            # two minutes on, not ten
+        await orch._sent_by_mail(P, aside)
+        assert looks == [1, 1]
+        orch.auto.clock = lambda: time.time() + orch_mod.ASK_SENT_AFTER + 1
+        orch.mail_at[P] = 0
+        await orch._sent_by_mail(P, aside)
+        (card,) = world.agent.tasks.open()
+        assert orch_mod.NO_MAIL_NOTE in card["detail"] and orch_mod.MAIL_NOTE not in card["detail"]
+        assert world.calls == [] and orch.auto.is_final(P, 5)        # no mail is no proof: nothing is sent again
+        world.mails, orch.mail_at[P] = [{"from": "Acme", "subject": "Thank you for applying", "preview": "", "when": NOW + 1000}], 0
+        assert await orch._sent_by_mail(P, aside)
+        await orch.running[P]
+        assert world.calls == [("applied", 5)]
+    asyncio.run(go())

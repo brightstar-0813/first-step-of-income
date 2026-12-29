@@ -88,8 +88,13 @@ class Autopilot:
     def final(self, person: str, row: int) -> None:
         """Submit was pressed and the result is unknown: only a person may send it again."""
         r = self._of(person)["rows"].setdefault(str(row), {})
-        r["final"] = True
+        r["final"], r["pressed"] = True, self.clock()
         self._save()
+
+    def since_submit(self, person: str, row: int) -> float | None:
+        """Seconds since Submit was pressed with an unknown result; None = no such doubt, or not known when."""
+        r = self._of(person)["rows"].get(str(row)) or {}
+        return self.clock() - r["pressed"] if r.get("final") and r.get("pressed") else None
 
     @staticmethod
     def refused(card: dict) -> bool:

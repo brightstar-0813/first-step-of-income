@@ -35,6 +35,10 @@ from .playbook import ACCOUNT_HELP, CODE_RE, ROW_OPTIONS, SENT_RE, Playbook, car
 log = logging.getLogger("fsoi.orchestrator")
 MODES = ("off", "observe", "drive")
 MAIL_EVERY = 10 * 60
+MAIL_SOON = 2 * 60                # just after a Submit without a confirmation page: that is when the employer's mail comes
+MAIL_SOON_FOR = 10 * 60           # each look keeps the agent busy for a while, so not longer
+MAIL_NOTE = "The agent looks for the employer's confirmation mail and marks the job applied when it comes."
+NO_MAIL_NOTE = "No confirmation mail in 30 minutes. Not every employer sends one: open the tab to see, then answer Submitted or Retry row."
 JUNK_EVERY = 60 * 60               # employers' mail that Outlook took for junk
 ASK_SENT_AFTER = 30 * 60          # no confirmation mail by then: only the user knows whether the form was sent
 WAITING_RE = re.compile(r"unfinished forms are already waiting", re.I)       # the bot's own limit (set-aside.js)
@@ -477,7 +481,9 @@ class Orchestrator:
         held = {int(r["row"]): r for r in self.parked.of(person, "sent") if not r.get("mailed") and not r.get("back")}
         at.update({row: r.get("since") or r["at"] * 1000 for row, r in held.items()})
         rows = sorted({int(t["row"]) for t in self._cards(person)} & set(at) | set(held))
-        if not rows or time.time() - self.mail_at.get(person, 0) < MAIL_EVERY:
+        ages = {row: age for row in rows if (age := self.auto.since_submit(person, row)) is not None}
+        every = MAIL_SOON if any(age < MAIL_SOON_FOR for age in ages.values()) else MAIL_EVERY
+        if not rows or time.time() - self.mail_at.get(person, 0) < every:
             return False
         self.mail_at[person] = time.time()
         bot, waiting = self.agent.botcontrol(), []
@@ -500,6 +506,11 @@ class Orchestrator:
         for row in [r for r in done if r in held]:
             self.parked.note(person, held[row]["link"], mailed=True)       # marked as soon as the batch does not run
         done = [r for r in done if r not in held]
+        for row, age in ages.items() if mails else []:             # the card says what the inbox told; nothing is ever sent again for want of a mail
+            for c in self._cards(person, row) if row not in done else []:
+                note = MAIL_NOTE if age < ASK_SENT_AFTER else NO_MAIL_NOTE
+                text = c["detail"].replace(MAIL_NOTE, "").replace(NO_MAIL_NOTE, "").strip()
+                self.agent.tasks.add(person=person, kind=c["kind"], title=c["title"], detail=f"{text}\n{note}".strip(), options=c["options"], row=row, key=c["key"])
         if done:
             self.mail_at[person] = 0                 # the next one at the next look
             self._spawn(person, done[0], lambda: self._mark_mailed(person, done[0]))
@@ -723,6 +734,7 @@ class Orchestrator:
             ag.event("playbook", f"{person} row {row}: {out.status} {out.detail[:120]}")
             if out.detail in ("no confirmation", "after submit"):
                 self.auto.final(person, row)
+                self.mail_at[person] = time.time() - MAIL_SOON + 45          # the first look in 45 seconds
             elif out.detail in ("form errors", "form filled"):       # the form is still there, unsent: it may be sent later
                 self.auto.unsent(person, row)
             if out.detail == "phone check":          # the site's one card says it; the row's own would only repeat it
