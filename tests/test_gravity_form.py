@@ -127,3 +127,25 @@ def test_a_city_search_is_typed_anew_not_added_to_the_first_try():
     m = Menu()
     assert asyncio.run(pb._pick(m, "Austin, TX", {"city": "Austin", "state": "Texas", "abbr": "TX", "country": "United States"}))
     assert m.picked == "Austin"
+
+
+def test_a_covered_tab_comes_to_the_front_before_a_dropdown_is_used():
+    class Tab:
+        hidden, fronts, keys = True, 0, 0
+
+        async def run(self, name, *a):
+            return {"open": self.hidden, "hidden": self.hidden or None, "esc": True}
+
+        async def front(self):
+            self.hidden, self.fronts = False, self.fronts + 1
+
+        async def key(self, *_a):
+            self.keys += 1
+
+    async def no_wait(_s):
+        pass
+    pb = Playbook(None, scripts=None, tasks=None, bot=None, answerer=None, person="person-a", row=1, job={}, target_id="T",
+                  submit_allowed=True, sleep=no_wait)
+    t = Tab()
+    asyncio.run(pb._close_menu(t))
+    assert (t.fronts, t.keys) == (1, 0)

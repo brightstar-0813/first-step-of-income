@@ -1544,10 +1544,20 @@ class Playbook:
         return next((x for x in (await p.fields()).get("fields", []) if x["label"] == f["label"] and x["kind"] == f["kind"]
                      and (x.get("empty") or filled)), None)
 
+    async def _seen_menu(self, p: Page) -> dict:
+        """The open menu, with the tab in front: the batch opens other tabs over it, and in a covered one a closed list stays drawn
+        and takes the next click (Nebius)."""
+        m = await p.run("menu-options") or {}
+        if m.get("hidden"):
+            await p.front()
+            await self.sleep(0.8)
+            m = await p.run("menu-options") or {}
+        return m
+
     async def _close_menu(self, p: Page) -> None:
         """No menu may stay open: the next click would land on one of its options."""
         for how in ("click", "Escape", "click", "Tab"):          # Workday's search lists close only when the box is left
-            m = await p.run("menu-options") or {}
+            m = await self._seen_menu(p)
             if not m.get("open"):
                 return
             if how == "Tab":
