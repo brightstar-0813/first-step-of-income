@@ -244,8 +244,15 @@ class Orchestrator:
                 tasks.close(t["id"], "applied")
             elif t["row"] in gone or (batch == "running" and t["row"] not in aside):
                 tasks.close(t["id"], "done in the bot")
+        if mode == "drive":
+            for t in self.agent.tasks.open(person):  # said to be sent, but its tab was gone: the next Start must not open it again
+                if t.get("row") in aside and t.get("key") == f"{person}:{t['row']}:mark":
+                    self._spawn(person, t["row"], lambda t=t: self._hold_said(person, t["row"], t["id"]))
+                    return
         for row, at in aside.items():
             cards = self._cards(person, row)
+            if cards and self.auto.refused(cards[0]):
+                self.auto.unsent(person, row)        # "Submit pressed, result unknown" is answered: it may be tried again
             again = mode == "drive" and bool(cards) and (self.auto.retry_due(person, row, at, cards[0])
                                                          or await self._waits_for_code(person, row, cards[0]))
             if mode == "drive" and cards and not again and self.auto.spent(person, row, at, cards[0]):
@@ -451,6 +458,18 @@ class Orchestrator:
         self._close_cards(person, row, "held back: it may have been sent")
         self.mail_at[person] = 0
         self.agent.event("hold", f"{person} row {row}: its complete form was closed, kept out of the queue until it is clear whether it was sent")
+
+    async def _hold_said(self, person: str, row: int, notice: str = "") -> bool:
+        """The user says it was sent, and no page is left to prove it: out of the queue, marked applied when the mail comes (rule 3)."""
+        key = (person, row, "said")
+        await self._hold_back(person, row, self.aside.get(person, {}).get(row) or time.time() * 1000, key)
+        rec = next((r for r in self.parked.of(person, "sent") if r["row"] == row), None)
+        if not rec:
+            return False
+        self.parked.note(person, rec["link"], asked=True)      # the user has said it already
+        if notice:
+            self.agent.tasks.close(notice, "kept out of the queue until the confirmation mail comes")
+        return True
 
     async def _sent_by_mail(self, person: str, aside: list[dict]) -> bool:
         """The user sent a waiting form and closed its tab: the employer's confirmation mail proves it. Looked up every ten minutes."""
@@ -859,6 +878,10 @@ class Orchestrator:
             here = {t["targetId"] for t in targets}
             tabs = [t for t in dict.fromkeys([sent_tab, target, *self._opened_from(targets, target or "")]) if t in here]
             if not tabs:
+                if not strict and await self._hold_said(person, row):
+                    if self._paused_here(extra, row):
+                        await self._resume(person)
+                    return
                 ag.tasks.add(person=person, kind="notice", title=f"Row {row}: tab gone — Mark applied in the bot yourself",
                              row=row, key=f"{person}:{row}:mark")
                 return

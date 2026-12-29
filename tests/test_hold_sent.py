@@ -146,3 +146,27 @@ def test_a_button_that_is_off_for_a_moment_is_pressed_again(world, monkeypatch):
         await world.tick()
         assert ("skipped", 5) in world.calls and len(world.orch.parked.of(P)) == 1
     asyncio.run(go())
+
+
+@pytest.mark.parametrize("before", [False, True])
+def test_the_users_word_holds_the_job_back_when_its_tab_is_gone(world, monkeypatch, before):
+    """Wintermeyer, 2026-12-29: "Submitted" with the tab closed left the job in the queue, and the next Start would open it again."""
+    waiting(world, monkeypatch, kind="handoff", detail="Tab: x", title="Row 5: only Quick apply on Himalayas")
+
+    async def go():
+        await world.tick()
+        world.closed.append("T5")
+        if before:                                   # an older agent only left a notice
+            world.agent.tasks.close(world.agent.tasks.open()[0]["id"], "Submitted")
+            world.agent.tasks.add(person=P, kind="notice", title="Row 5: tab gone", row=5, key=f"{P}:5:mark")
+            await world.tick()
+        else:
+            await world.answer("Submitted")
+        (rec,) = world.orch.parked.of(P)
+        assert world.calls == [("skipped", 5)] and rec["why"] == "sent" and rec["asked"] and not world.agent.tasks.open()
+        world.batch, world.orch.mail_at[P] = "idle", 0
+        world.mails = [{"from": "Acme", "subject": "Thank you for applying", "preview": "", "when": NOW + 1000}]
+        await world.tick()
+        await world.tick()
+        assert world.calls[-1] == ("applied", 5)     # only the mail marks it applied
+    asyncio.run(go())

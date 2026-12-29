@@ -133,3 +133,15 @@ def test_own_answer_replaces_a_different_one_on_the_page():
     assert wrong("Sign up to receive SMS*", "I do not consent") and not wrong("Sign up to receive SMS*", "I consent")
     assert wrong("Drug test?*", "No") and not wrong("Drug test?*", "Yes") and not wrong("Drug test?*", "")
     assert not wrong("Another question", "No")
+
+
+def test_authorized_without_sponsorship_is_a_yes_for_who_needs_none():
+    ask = lambda q, **f: Answerer(Facts({"work_authorized": "Yes", "sponsorship": "No", **f})).decide({"label": q, "kind": "radio", "options": ["Yes", "No"]})
+    for q in ("Are you legally authorized to work in the United States without sponsorship?",
+              "Are you authorized to work in the US without the need for visa sponsorship now or in the future?",
+              "Can you work in the United States without employer sponsorship?"):
+        assert ask(q).value == "Yes" and ask(q, sponsorship="Yes").value == "No"
+        assert isinstance(ask(q, work_authorized=None), Ask)
+    assert ask("Will you now or in the future require sponsorship to work in the United States?").value == "No"
+    assert ask("Are you unable to work in the US without sponsorship?").value == "No"
+    assert isinstance(ask("Are you legally authorized to work in the US and will you require sponsorship?"), Ask)      # two questions in one

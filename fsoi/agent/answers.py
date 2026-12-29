@@ -311,6 +311,12 @@ class Facts:
         return None
 
 
+# "Are you authorized to work in the US without sponsorship?": a Yes says that none is needed.
+WITHOUT_RE = re.compile(r"\b(authori[sz]ed|able|eligible|permitted|allowed|can you|right|authori[sz]ation)\b.{0,120}\bwithout\b.{0,60}\bsponsor", re.I | re.S)
+# Two questions in one ("... and will you require sponsorship?"): one Yes or No cannot answer both.
+BOTH_RE = re.compile(r"\b(authori[sz]ed|eligible|permitted|able|right) to (lawfully |legally )?work\b.{0,120}\b(and|or)\b,? (if so,? )?(do|will|would) you\b.{0,60}\bsponsor", re.I | re.S)
+
+
 def norm(s: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9+#$ ]", " ", (s or "").lower())).strip()
 
@@ -996,6 +1002,12 @@ class Answerer:
             years = self.facts.qa("total years of experience") or str((self.facts.data.get("profile") or {}).get("years") or "")
             if (n := re.search(r"\d+", years)) and int(n[0]) >= 8:
                 value = "Yes"
+        if value is None and cat == "sponsorship" and ((both := bool(BOTH_RE.search(label))) or WITHOUT_RE.search(label)) \
+                and not re.search(r"\b(unable|cannot|can.?t|not (able|authori[sz]ed|eligible|permitted|allowed))\b", label, re.I):
+            may, needs = norm(self.facts.get("work_authorized") or ""), norm(self.facts.get("sponsorship") or "")
+            if both or may not in ("yes", "no") or needs not in ("yes", "no"):
+                return Ask("work authorization and sponsorship in one question", "sponsorship")
+            value = "Yes" if may == "yes" and needs == "no" else "No"
         if value is None and cat in BACKBONE:
             value = self.facts.years(label) if cat == "years" else self.facts.get(cat)
             if cat == "authorization" and value is None:

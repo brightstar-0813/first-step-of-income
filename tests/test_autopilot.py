@@ -426,3 +426,15 @@ def test_the_sent_check_never_waits_in_many_steps_in_a_background_tab():
     from fsoi.agent.actuator import agent_script
     looks, wait = map(int, re.search(r"document\.hidden \? \[(\d+), (\d+)\]", agent_script("confirm-check")).groups())
     assert looks - 1 < 5 and (looks - 1) * wait >= 3500          # still long enough for Workday's late dialog
+
+
+@pytest.mark.parametrize("detail,again", [("Submit refused: 1 required field is empty (City).", True), ("Submit pressed, but no confirmation page seen.", False)])
+def test_a_form_the_page_clearly_refused_is_tried_again_by_itself(world, detail, again):  # noqa: F811
+    async def go():
+        world.orch.modes[P] = "drive"
+        world.orch.auto.final(P, 5)
+        world.agent.tasks.add(person=P, kind="handoff", title="Row 5: 1 answer missing", detail=detail, target="T5", row=5, key=row_key(P, 5),
+                              fields=[{"label": "City", "kind": "text", "options": []}] if again else [])
+        await world.tick()
+        assert world.calls == ([("drive", 5, True)] if again else []) and world.orch.auto.is_final(P, 5) != again
+    asyncio.run(go())

@@ -91,6 +91,11 @@ class Autopilot:
         r["final"] = True
         self._save()
 
+    @staticmethod
+    def refused(card: dict) -> bool:
+        """The page itself shows its errors and empty required fields: this form was surely not sent."""
+        return str(card.get("detail") or "").startswith("Submit refused: ") and bool(card.get("fields"))
+
     def unsent(self, person: str, row: int) -> None:
         """A later run found the form still waiting to be sent: the old doubt is over."""
         if (self._of(person)["rows"].get(str(row)) or {}).pop("final", None):
