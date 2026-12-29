@@ -39,6 +39,7 @@ from .. import components as comps_mod
 from ..llm import LLM, LLMConfig
 
 AGENT_VERSION = "0.3.0"
+HUNG_POLLS = 4
 IDLE_BATCH = {"idle", "done", "complete", "completed", "stopped", "none", "null", ""}
 
 log = logging.getLogger("fsoi.agent")
@@ -58,6 +59,7 @@ class Agent:
         self.tasks = TaskStore(cfg.tasks_file, on_change=self._task_changed)
         self.alerts = Alerts(cfg.home, cfg.slack_webhook, cfg.hub_link)
         self.captures = CaptureManager(cfg.capture)
+        self._hung: dict[str, int] = {}                  # bot window -> polls in a row without an answer
         self.bids = BidLog(cfg.home / "bids.sqlite")
         self.llm_cfg = LLMConfig(**{k: v for k, v in cfg.llm.items() if k in LLMConfig.__dataclass_fields__})
         self.orch = Orchestrator(self)
@@ -103,6 +105,15 @@ class Agent:
             log.info("attached to Chrome on port %s", ep.port)
         return self.cdp
 
+    async def _close_hung(self, cdp: CDPClient, bots: list[dict]) -> None:
+        """A bot window that has not answered for ``HUNG_POLLS`` polls is closed; the keeper opens a new one. The batch
+        itself runs in the bot's service worker, not in the window."""
+        self._hung = {b["target"]: self._hung.get(b["target"], 0) + 1 for b in bots if b.get("hung")}
+        for short, n in self._hung.items():
+            if n >= HUNG_POLLS:
+                self.event("bot-window", "the bot window did not answer for some minutes (a prompt left open?): opening it again", "warn")
+                await cdp.send("Target.closeTarget", {"targetId": self._full_target(await cdp.targets(), short)})
+
     def _log_bids(self, bots: list[dict]) -> None:
         for b in bots:
             got = b.pop("bids", None)
@@ -125,6 +136,7 @@ class Agent:
             state["extension"] = kept.as_dict()
             state.update(await BotReader(cdp, self.policy, self.scripts, self.cfg.extension_id).snapshot())
             self._log_bids(state["bots"])
+            await self._close_hung(cdp, state["bots"])
             state["chrome"]["ok"] = True
         except (CDPError, RuntimeError, OSError, asyncio.TimeoutError) as e:
             state["chrome"] = {"ok": False, "error": str(e)[:300]}

@@ -6,6 +6,7 @@ always wins. Only enabled people are read.
 """
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +72,10 @@ class BotReader:
                 who = await self._on_target(t["targetId"], PERSON_JS) or {}
             except CDPError as e:
                 entry["error"] = str(e)[:200]
+                bots.append(entry)
+                continue
+            except asyncio.TimeoutError:        # a prompt left open in it, or it is frozen; the rest of Chrome is fine
+                entry.update(error="the bot window does not answer", person=None, enabled=None, loading=True, hung=True)
                 bots.append(entry)
                 continue
             person = who.get("person")

@@ -485,17 +485,24 @@ class BotControl:
             await p.front()                                         # Chrome holds back a hidden tab's prompt
             await self.cdp.send("Page.enable", session_id=p.sid)
             click = asyncio.create_task(p.click(css=css))           # returns only once the prompt is answered
-            for _ in range(20):
+            answered = False
+            for _ in range(240):                                    # 60 s: a late prompt left open would block the whole bot window
                 await asyncio.sleep(0.25)
-                if click.done():
+                if click.done() and not click.exception():
                     break
                 try:
                     await self.cdp.send("Page.handleJavaScriptDialog", {"accept": True, "promptText": reason[:80]},
                                         session_id=p.sid)
+                    answered = True
                     break
-                except CDPError:                                    # not open yet
+                except (CDPError, asyncio.TimeoutError):            # not open yet
                     continue
-            hit = await click
+            try:
+                hit = await click
+            except asyncio.TimeoutError:                            # the click waited longer for the prompt than it may
+                if not answered:
+                    raise
+                hit = {"clicked": True}
         if not hit.get("clicked"):
             raise RuntimeError(f"Mark skipped is {hit.get('reason') or 'not visible'} in the bot window")
         for _ in range(10):
